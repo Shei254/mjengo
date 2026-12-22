@@ -48,7 +48,9 @@ def config_from_answers(a):
     sc = a.get("screens") or {}
     if sc.get("command") or sc.get("reference"):
         cfg["screens"] = {k: sc[k] for k in ("command", "reference") if sc.get(k)}
-    if not sc.get("has_screens") and not sc.get("command"):
+    if sc.get("sizes") and list(sc["sizes"]) != d["screens"]["sizes"]:
+        cfg.setdefault("screens", {})["sizes"] = list(sc["sizes"])
+    if not sc.get("has_screens") and not sc.get("command"):  # no screens at all: no UX or UI review either
         cfg["surface_reviewers"] = {"ui": None}
     if a.get("workers") and a["workers"] != ["claude"]:
         cfg["workers"] = {"sources": list(a["workers"])}

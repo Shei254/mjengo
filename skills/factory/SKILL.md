@@ -28,7 +28,8 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | --- | --- |
 | `factory-job` | the only writer of `job.json`; every stage change, and the tracker's side effects (labels, comments, the worktree, the merge) |
 | `factory-gate` | runs a round's checks (or every suite) in a job's worktree → `round-N/checks.md` |
-| `factory-route` | intake's risk and surfaces → the job's reviewers and their models |
+| `factory-route` | intake's risk and surfaces → the job's reviewers and their models (no `ui` reviewer without `screens.command`) |
+| `factory-screens` | the screens a spec names, taken by the project's screenshot command through the runner and paired with the reference design |
 | `factory-round-checks`, `factory-full-checks` | the tests a change touches; every suite. The gate runs them; the same content is never run twice (a red result is kept until `--fresh`) |
 | `test-queue` | the machine-wide queue heavy local runs wait in (`test-queue status`) |
 | `factory-task-check` | the fixed check: what a change may not do, whatever the tests say |
@@ -249,7 +250,15 @@ the conversation. Never run the project's tools yourself except through `factory
      changed-file globs and the command that tests them (`{files}` stands for the matching changed files); files no
      target matches are covered by the full run only.
    - **Screens**: whether the app has screens; if so the screenshot command (may be none) and an optional reference
-     design (a folder or file the builder compares screens with). Without screens the UI reviewer is switched off.
+     design (a folder of images, or a command that saves the reference's screens), and the widths (default 1280 and
+     360). The proposal's `screens.command` may come from a tool found in the project (Playwright, the Storybook
+     test-runner, Cypress) or a script such as `screenshots`; show the evidence, and **never run it, or any detected
+     command, without the user's yes**. Say that the command must follow the contract in docs/config.md ("Looking at
+     screens"): it reads `$MJENGO_SCREENS` and `$MJENGO_SIZES` and saves `<screen>@<width>.png` into
+     `$MJENGO_SCREENS_DIR`; a detected tool usually needs a small test or script of the project's that does so, so offer
+     to write one only if the user asks. Without a screenshot command the UI review is not routed (the UX review still
+     is); without any screens both are switched off. Answers go to `write` as `screens`: `has_screens`, `command`,
+     `reference`, `sizes`.
    - **Where checks run**: `local` (bash in the worktree; heavy runs take turns in the machine-wide test queue), or
      `remote` on ssh hosts shared by every project on this machine. For remote, show the hosts already in the hosts
      file (`factory-init hosts`, listed in the proposal) and ask which this project may use. To add a host, ask for its
