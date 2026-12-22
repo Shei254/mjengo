@@ -4,12 +4,16 @@ The answers have the shape `detect.detect` proposes (its "proposal"); every key 
 """
 
 import json
+import os
+import shlex
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
 import checks
 import common
+import runners
 
 GITIGNORE_LINES = [".factory/jobs/", ".factory/worktrees/"]
 
@@ -37,8 +41,8 @@ def config_from_answers(a):
             cfg["checks"]["full"] = {"commands": full}
     if a.get("runner") == "remote":
         cfg.setdefault("checks", {})["runner"] = "remote"
-    if a.get("hosts"):
-        cfg["hosts"] = list(a["hosts"])
+    if a.get("runner") == "remote" and a.get("hosts"):
+        cfg["hosts"] = list(a["hosts"])  # names from the machine-wide hosts file; none means every host in it
     sc = a.get("screens") or {}
     if sc.get("command") or sc.get("reference"):
         cfg["screens"] = {k: sc[k] for k in ("command", "reference") if sc.get(k)}
@@ -48,13 +52,18 @@ def config_from_answers(a):
         cfg["workers"] = {"sources": list(a["workers"])}
     if a.get("context_files") and a["context_files"] != d["context_files"]:
         cfg["context_files"] = list(a["context_files"])
+    worktree = {}
     if a.get("worktree_link"):
-        cfg["worktree"] = {"link": list(a["worktree_link"])}
+        worktree["link"] = list(a["worktree_link"])
+    if a.get("isolate"):
+        worktree["isolate"] = a["isolate"] if isinstance(a["isolate"], dict) else list(a["isolate"])
+    if worktree:
+        cfg["worktree"] = worktree
     return cfg
 
 
 def validate(cfg):
-    """What is wrong with the config, against docs/config.md; init may record the planned tracker and runner."""
+    """What is wrong with the config, against docs/config.md; init may record the planned tracker."""
     return common.problems(common.merge_config(cfg), allow_planned=True)
 
 
@@ -92,7 +101,7 @@ def create_label(repo, name):
 
 
 def dry_check(repo, cfg, timeout_minutes=15):
-    """Run each configured check command once on the base branch through the local runner.
+    """Run each configured check command once on the base branch through the configured runner.
 
     The base branch is checked out in a throwaway worktree (the project's own checkout when it is already on a clean base
     branch). Returns a list of {"name", "command", "ok", "seconds", "tail"}.
@@ -119,7 +128,7 @@ def dry_check(repo, cfg, timeout_minutes=15):
     results = []
     try:
         for command, name in names.items():
-            r = checks.run_check(command, cwd, timeout_minutes)
+            r = checks.run_check(command, cwd, timeout_minutes, runner=cfg["checks"]["runner"], hosts=cfg["hosts"])
             results.append({"name": name, "command": command, "ok": r.exit_code == 0, "seconds": r.seconds,
                             "tail": "\n".join(r.output.strip().splitlines()[-5:])})
     finally:
@@ -127,3 +136,29 @@ def dry_check(repo, cfg, timeout_minutes=15):
             common.run(["git", "worktree", "remove", "--force", str(cwd)], cwd=repo, check=False)
             shutil.rmtree(tmp, ignore_errors=True)
     return results
+
+
+def check_host(entry, timeout=30):
+    """Is this host reachable, can it make a folder in its workdir, and does it have rsync and timeout? A dict to show the
+    user: {"reachable", "detail", "rsync", "timeout", "workdir"}. Nothing is written."""
+    host = runners.parse_host(entry)
+    rundir = f"{host['workdir']}/runs/.check-{os.getpid()}"
+    ok, why = runners.probe(host, rundir, timeout=timeout)
+    out = {"name": host["name"], "ssh": host["ssh"], "workdir": host["workdir"], "slots": host["slots"],
+           "reachable": ok, "detail": why or "connected and made a folder in the workdir"}
+    if ok:
+        res = subprocess.run(runners.ssh_argv(host, "command -v rsync >/dev/null && echo rsync; command -v timeout >/dev/null && "
+                                              "echo timeout; rm -rf -- " + shlex.quote(rundir)),
+                             capture_output=True, text=True, timeout=timeout)
+        found = res.stdout.split()
+        out["rsync"], out["timeout"] = "rsync" in found, "timeout" in found
+    return out
+
+
+def add_host(entry, force=False, path=None):
+    """Write the host into the hosts file after its reachability check; returns (written, the check). An unreachable host
+    is written only when force is set."""
+    check = check_host(entry)
+    if not check["reachable"] and not force:
+        return None, check
+    return runners.write_hosts(entry, path), check

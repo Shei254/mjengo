@@ -1,43 +1,61 @@
 """Running a check: the one seam between the factory and where its tests run.
 
-Every check the factory runs (a round's targeted tests, the full suites) goes through `run_check`.
-Today it runs the configured command with bash in the job's worktree, on this machine.
-M3 replaces the body with runners (local queue, remote hosts, a content-keyed result cache); callers
-keep the same call and the same Result.
+Every check the factory runs (a round's targeted tests, the full suites, init's dry check) goes through run_check:
+a named check (unit, typecheck, lint, e2e, or a targeted command) on a worktree's exact content, and back come the
+exit code, the log and an artifacts folder. Placement is the runner's business (lib/runners.py): local behind the
+machine-wide test queue, or on a remote host with a free slot. With a cache folder, content already tested is not
+run again.
 """
 
-import os
+import shutil
 import subprocess
-import time
-from dataclasses import dataclass
+from pathlib import Path
 
+import runners
 from common import ConfigError
+from runners import Result, ResultCache  # noqa: F401  (Result is part of this module's interface)
+
+RUNNERS = ("local", "remote")
 
 
-@dataclass
-class Result:
-    exit_code: int
-    output: str
-    seconds: int
-    timed_out: bool = False
+def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="command", cache_dir=None, fresh=False,
+              log_path=None, hosts=None, artifacts_dir=None, wait_minutes=60, who=""):
+    """Run one check command on the content of cwd.
+
+    kind           unit, typecheck, lint, e2e or command: the slot it needs (light for typecheck and lint, e2e for
+                   e2e, heavy otherwise)
+    cache_dir      a project's results folder: the same content and command already run is answered from it (red as
+                   well as green) unless fresh is true; a run that never reached the command's verdict is not kept
+    hosts          for the remote runner, names from .factory/config.json to restrict the hosts file to
+    artifacts_dir  where the command's $MJENGO_ARTIFACTS is collected (default: next to the cache entry)
+    """
+    if runner not in RUNNERS:
+        raise ConfigError(f"checks.runner {runner!r} isn't one of {', '.join(RUNNERS)}")
+    cache = ResultCache(cache_dir) if cache_dir else None
+    key = None
+    if cache:
+        key = runners.content_key(cwd, command)
+        hit = None if fresh else cache.get(key)
+        if hit:
+            return hit
+        if artifacts_dir is None:
+            artifacts_dir = Path(cache_dir) / "artifacts" / key[:16]
+            shutil.rmtree(artifacts_dir, ignore_errors=True)  # a fresh run's artifacts replace the old ones
+    seconds = timeout_minutes * 60
+    if runner == "remote":
+        res = runners.run_remote(command, cwd, seconds, env=env, kind=kind, hosts=runners.load_hosts(hosts),
+                                 log_path=log_path, artifacts_dir=artifacts_dir, wait_s=wait_minutes * 60, who=who)
+    else:
+        res = runners.run_local(command, cwd, seconds, env=env, kind=kind, log_path=log_path, artifacts_dir=artifacts_dir)
+    if artifacts_dir and not res.artifacts and Path(artifacts_dir).is_dir() and any(Path(artifacts_dir).iterdir()):
+        res.artifacts = str(artifacts_dir)
+    res.key = key
+    if cache:
+        cache.put(key, res, command, kind)
+    return res
 
 
-def run_check(command, cwd, timeout_minutes, runner="local", env=None):
-    """Run one check command in cwd; stdout and stderr come back merged in Result.output."""
-    if runner != "local":
-        raise ConfigError(f"checks.runner {runner!r} isn't available yet: only \"local\" is")
-    start = time.monotonic()
-    try:
-        res = subprocess.run(["bash", "-c", command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, timeout=timeout_minutes * 60, env={**os.environ, **(env or {})})
-        code, output, timed_out = res.returncode, res.stdout, False
-    except subprocess.TimeoutExpired as e:
-        partial = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        code, output, timed_out = 124, partial + f"\n[timed out after {timeout_minutes} min]\n", True
-    return Result(code, output, int(time.monotonic() - start), timed_out)
-
-
-# ---- content keys: never test the same content twice -----------------------------------------------
+# ---- the whole-suite key: a clean tree that passed every suite ---------------------------------------------
 
 
 def clean_tree(cwd):
@@ -58,3 +76,8 @@ def mark_green(jobs_dir, tree):
     if tree:
         with open(jobs_dir / ".green-trees", "a") as f:
             f.write(tree + "\n")
+
+
+def results_dir(jobs_dir):
+    """Where a project keeps its results by content key."""
+    return Path(jobs_dir) / ".results"
