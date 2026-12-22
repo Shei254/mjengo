@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# test-queue: one heavy run at a time on this machine, across every project and every Claude session, so two
+# suites that each want most of the memory never run together.
+#
+#   test-queue <command...>   wait for the queue, then run the command. A single argument runs through bash -c.
+#   test-queue status         who holds the queue and who is waiting
+#
+# The queue is an flock on $TEST_QUEUE_DIR/lock (default ~/.cache/test-queue/lock): the kernel lets it go when the
+# holder exits, however it exits, so a crashed run never leaves the queue stuck. A run waits at most
+# TEST_QUEUE_WAIT seconds (default 1800), then gives up with exit code 75 and names the holder.
+#
+# The lock file, the holder and waiting files and the exit code are the same as the long-standing script of this
+# name that some machines already have in ~/.local/bin, so either one can serve and runs still take turns.
+
+set -u
+
+dir="${TEST_QUEUE_DIR:-$HOME/.cache/test-queue}"
+wait_seconds="${TEST_QUEUE_WAIT:-1800}"
+lock="$dir/lock"
+holder_file="$dir/holder"
+waiting_dir="$dir/waiting"
+log="$dir/log"
+mkdir -p "$waiting_dir"
+
+took() { echo "$(( (SECONDS - $1) / 60 )) min $(( (SECONDS - $1) % 60 )) s"; }
+
+holder() {
+  if [ -s "$holder_file" ]; then cat "$holder_file"; else echo "a run that did not say who it is"; fi
+}
+
+project() {
+  # The repository's own name, also from inside a worktree of it.
+  local common
+  if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    basename "$(dirname "$common")"
+  else
+    basename "$PWD"
+  fi
+}
+
+if [ "${1:-}" = status ]; then
+  exec 9>>"$lock"
+  if flock -n 9; then
+    echo "free"
+  else
+    echo "held by: $(holder)"
+  fi
+  for f in "$waiting_dir"/*; do
+    [ -e "$f" ] || continue
+    pid=$(basename "$f")
+    if kill -0 "$pid" 2>/dev/null; then echo "waiting: $(cat "$f")"; else rm -f "$f"; fi
+  done
+  exit 0
+fi
+
+if [ $# -eq 0 ]; then
+  echo "usage: test-queue <command...> | test-queue status" >&2
+  exit 64
+fi
+
+if [ $# -eq 1 ]; then
+  run=(bash -c "$1")
+  what="$1"
+else
+  run=("$@")
+  what="$*"
+fi
+what=$(printf '%s' "$what" | tr '\n' ' ' | cut -c1-200)
+me="$(project), started $(date +%H:%M), pid $$: $what"
+
+exec 9>>"$lock"
+if ! flock -n 9; then
+  echo "$me" >"$waiting_dir/$$"
+  trap 'rm -f "$waiting_dir/$$"' EXIT
+  echo "test-queue: waiting; the queue is held by $(holder)" >&2
+  started=$SECONDS
+  if ! flock -w "$wait_seconds" 9; then
+    echo "test-queue: gave up after $(took "$started"); the queue is still held by $(holder)" >&2
+    exit 75
+  fi
+  rm -f "$waiting_dir/$$"
+  echo "test-queue: got the queue after $(took "$started")" >&2
+fi
+
+echo "$me" >"$holder_file"
+trap ': >"$holder_file"' EXIT
+echo "$(date '+%F %T') start $me" >>"$log"
+
+# A Gradle daemon outlives the run by up to 3 hours holding its heap, so the next run in the queue would start
+# against memory still taken. Queued Gradle runs go daemonless.
+export GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.daemon=false"
+
+# 9>&- : the command and anything it starts (a Gradle daemon, a dev server) must not hold the queue.
+"${run[@]}" 9>&-
+code=$?
+
+echo "$(date '+%F %T') end (exit $code) $me" >>"$log"
+if [ "$(wc -l <"$log")" -gt 2000 ]; then
+  tail -n 1000 "$log" >"$log.tmp" && mv "$log.tmp" "$log"
+fi
+exit $code
