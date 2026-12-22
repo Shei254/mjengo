@@ -2,7 +2,7 @@
   "hooks": {
     "SubagentStop": [
       {
-        "matcher": "builder|software-factory-multi:builder",
+        "matcher": "builder|mjengo:builder",
         "hooks": [
           {
             "type": "command",
