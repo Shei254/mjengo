@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-RuleTap's dashboard also showed worker usage, devserver load and the retro. Those depend on add-ons.
+An earlier dashboard also showed worker usage, devserver load and the retro. Those depend on add-ons.
 
 ## Decision
 

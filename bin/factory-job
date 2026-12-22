@@ -24,6 +24,8 @@ Usage:
   job tickets <job>              re-read a spec's tickets from GitHub after it was split or re-cut, before its gate
   job agents <job> <json>        record the routed agent set (called by factory-route)
   job files <job>                the building job whose spec names a file this job's spec names, if any
+  job plan <job>                 mark that a queued job's plan is being written (plan.started), so `queue` stops listing it
+                                 as `plan` while the writer runs; a marker older than 2 hours counts as dead
   job unlink <job>               remove the job worktree's links into the main checkout (config worktree.link),
                                  the safe way, before a dependency change installs in the worktree
   job sync <job>                 refresh reviews, gate and cost from the job's files
@@ -481,18 +483,66 @@ def spec_files(path):
     return {f for f in files if not common.path_matches(f, CONFIG["queue"]["ignore_files"])}
 
 
+def changed_files(job):
+    """The files a job has really changed on its branch: git diff against the merge base with the base branch, run in
+    the job's worktree, committed and uncommitted, new files included, without the `queue.ignore_files`. Empty when
+    the job has no worktree yet."""
+    wt = Path(job.get("worktree") or "")
+    if not wt.is_dir():
+        return set()
+    base = next((r for r in (f"origin/{BASE}", BASE) if sh(["git", "rev-parse", "--verify", "-q", r], cwd=wt,
+                                                         check=False).returncode == 0), None)
+    if not base:
+        return set()
+    mb = sh(["git", "merge-base", "HEAD", base], cwd=wt, check=False)
+    if mb.returncode != 0:
+        return set()
+    diff = sh(["git", "diff", "--name-only", mb.stdout.strip()], cwd=wt, check=False).stdout.split("\n")
+    new = sh(["git", "ls-files", "--others", "--exclude-standard"], cwd=wt, check=False).stdout.split("\n")
+    return {f for f in diff + new if f and not common.path_matches(f, CONFIG["queue"]["ignore_files"])}
+
+
+def claimed_files(job):
+    """What a job holds: the files its spec names plus the files it has really changed so far."""
+    return spec_files(job_dir(job["id"]) / "spec.md") | changed_files(job)
+
+
 def file_conflict(job):
-    """(other job id, first shared file) for a job building beside this one whose spec names a file this job's
-    spec names, else None. Jobs at spec or queued are never compared, so two jobs never wait on each other; a
-    job at needs-human frees its files."""
+    """(other job id, first shared file) for a job building beside this one that holds a file this job's spec names,
+    by its spec or by what it has changed on its branch, else None. Jobs at spec or queued are never compared, so
+    two jobs never wait on each other; a job at needs-human frees its files."""
     mine = spec_files(job_dir(job["id"]) / "spec.md")
     for other in all_jobs():
         if other["id"] == job["id"] or other["stage"] not in BUILDING:
             continue
-        shared = sorted(mine & spec_files(job_dir(other["id"]) / "spec.md"))
+        shared = sorted(mine & claimed_files(other))
         if shared:
             return other["id"], shared[0]
     return None
+
+
+PLAN_STALE_SECONDS = 2 * 3600
+
+
+def plan_wanted(job):
+    """True for a queued job with no plan.md and no live plan writer (plan.started younger than 2 hours)."""
+    d = job_dir(job["id"])
+    if (d / "plan.md").exists():
+        return False
+    marker = d / "plan.started"
+    return not (marker.exists() and datetime.now().timestamp() - marker.stat().st_mtime < PLAN_STALE_SECONDS)
+
+
+def cmd_plan(job):
+    require(job["stage"] == "queued", f"{job['id']} is {job['stage']}, not queued")
+    require(plan_wanted(job), "no plan is wanted: plan.md exists, or a writer started within 2 hours")
+    (job_dir(job["id"]) / "plan.started").write_text(now() + "\n")
+    print(job["id"])
+
+
+def has_workers():
+    """True when the project's worker sources go beyond Claude itself (add-ons)."""
+    return bool(set(CONFIG["workers"]["sources"]) - {"claude"})
 
 
 def advance(job, stage):
@@ -748,7 +798,10 @@ def cmd_queue():
                 other_rows.append(("wait", n, j["id"], j["stage"], "waiting for the author"))
         elif j["stage"] == "queued":
             hold = file_conflict(j)
-            if hold:
+            if hold and not has_workers() and plan_wanted(j):
+                # No workers to hand tasks to: the wait is spent writing the plan, so the build starts at once.
+                other_rows.append(("plan", n, j["id"], j["stage"], f"waiting for {hold[0]}: {hold[1]}; write plan.md"))
+            elif hold:
                 other_rows.append(("wait", n, j["id"], j["stage"], f"waiting for {hold[0]}: {hold[1]}"))
             else:
                 queued_rows.append(("resume", n, j["id"], j["stage"], "its files are free"))
@@ -1046,6 +1099,8 @@ def main(argv):
         elif cmd == "files" and len(args) == 1:
             hold = file_conflict(resolve(args[0]))
             print(f"{hold[0]}: {hold[1]}" if hold else "none")
+        elif cmd == "plan" and len(args) == 1:
+            cmd_plan(resolve(args[0]))
         elif cmd == "unlink" and len(args) == 1:
             cmd_unlink(resolve(args[0]))
         elif cmd == "sync" and len(args) == 1:

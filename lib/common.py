@@ -51,6 +51,9 @@ DEFAULTS = {
         "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
         "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
     },
+    "workers": {"sources": ["claude"]},
+    "hosts": [],
+    "screens": {"command": None, "reference": None, "sizes": [1280, 360]},
     "sync": {"max_attempts": 3},
     "repeats": {"patterns": [], "transient": []},
     "ports": {"base": 6100, "step": 10},
@@ -119,8 +122,23 @@ def deep_merge(base, extra):
     return out
 
 
-def problems(cfg):
-    """What is wrong with a merged config; an empty list when it is usable."""
+# Choices `/factory init` may record before the milestone that builds them (docs/config.md): the scripts still refuse
+# them until then.
+PLANNED_TRACKERS = {"markdown"}
+PLANNED_RUNNERS = {"remote"}
+
+
+def merge_config(user):
+    """The defaults with the project's settings over them. A `null` surface reviewer removes that surface."""
+    cfg = deep_merge(DEFAULTS, user)
+    if isinstance(cfg.get("surface_reviewers"), dict):
+        cfg["surface_reviewers"] = {k: v for k, v in cfg["surface_reviewers"].items() if v is not None}
+    return cfg
+
+
+def problems(cfg, allow_planned=False):
+    """What is wrong with a merged config; an empty list when it is usable. With allow_planned, the choices init
+    may record ahead of their milestone (a markdown tracker, a remote runner) pass."""
     bad = []
 
     def want(cond, msg):
@@ -131,9 +149,9 @@ def problems(cfg):
     want(cfg["merge_method"] in {"merge", "squash", "rebase"}, "merge_method must be merge, squash or rebase")
     for key in ("concurrency", "max_rounds", "max_tickets"):
         want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
-    want(cfg["tracker"].get("type") in {"github"},
+    want(cfg["tracker"].get("type") in ({"github"} | (PLANNED_TRACKERS if allow_planned else set())),
          f"tracker.type {cfg['tracker'].get('type')!r} isn't available yet: only \"github\" is (docs/adr/0008)")
-    want(cfg["checks"].get("runner") in {"local"},
+    want(cfg["checks"].get("runner") in ({"local"} | (PLANNED_RUNNERS if allow_planned else set())),
          f"checks.runner {cfg['checks'].get('runner')!r} isn't available yet: only \"local\" is (docs/adr/0003)")
     for name, models in {**cfg["routing"], **cfg["surface_reviewers"]}.items():
         want(isinstance(models, dict) and all(isinstance(m, str) for m in models.values()),
@@ -144,6 +162,17 @@ def problems(cfg):
     for c in cfg["checks"]["full"]["commands"]:
         want(isinstance(c, dict) and c.get("name") and c.get("command"),
              "each checks.full.commands entry needs name and command")
+    want(isinstance(cfg["workers"].get("sources"), list) and cfg["workers"]["sources"]
+         and all(isinstance(s, str) for s in cfg["workers"]["sources"]), "workers.sources must be a list of names")
+    want(isinstance(cfg["hosts"], list) and all(isinstance(h, str) and h for h in cfg["hosts"]),
+         "hosts must be a list of ssh host names")
+    want(cfg["checks"].get("runner") != "remote" or cfg["hosts"], "checks.runner remote needs at least one host in hosts")
+    s = cfg["screens"]
+    want(isinstance(s, dict) and (s.get("command") is None or isinstance(s["command"], str))
+         and (s.get("reference") is None or isinstance(s["reference"], str))
+         and isinstance(s.get("sizes"), list) and all(isinstance(n, int) and n > 0 for n in s["sizes"]),
+         "screens needs command and reference (text or null) and sizes (a list of widths)")
+    want(isinstance(cfg["labels"].get("queue"), str) and cfg["labels"]["queue"], "labels.queue must be a label name")
     want(isinstance(cfg["protected_paths"], list), "protected_paths must be a list of globs")
     return bad
 
@@ -159,7 +188,7 @@ def load_config(repo=None, validate=True):
             raise ConfigError(f"{path} is not valid JSON: {e}")
         if not isinstance(user, dict):
             raise ConfigError(f"{path} must hold a JSON object")
-    cfg = deep_merge(DEFAULTS, user)
+    cfg = merge_config(user)
     if validate:
         bad = problems(cfg)
         if bad:

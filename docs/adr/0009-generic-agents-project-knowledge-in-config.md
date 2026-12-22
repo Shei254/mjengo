@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-RuleTap's agents named its glossary, its decision records, its prototype, its test commands and its security hot spots. None of it belongs in a plugin.
+The agents it was adapted into named their project's glossary, its decision records, its prototype, its test commands and its security hot spots. None of it belongs in a plugin.
 
 ## Decision
 

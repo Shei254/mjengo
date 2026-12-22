@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-RuleTap's UI review compared saved screens with a prototype; most projects have no such tooling.
+One project's UI review compared saved screens with a prototype; most projects have no such tooling.
 
 ## Decision
 

@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-A round's tests and the full suites are shell commands. RuleTap ran them on a remote server through its own tool, wheels_and_rides ran them locally behind a machine-wide queue, and other projects will want neither. The environment decides the placement: two dev servers that must not overlap are scheduled, local test runs take turns through the system-wide queue when several factories run.
+A round's tests and the full suites are shell commands. one project ran them on a remote server through its own tool, another ran them locally behind a machine-wide queue, and other projects will want neither. The environment decides the placement: two dev servers that must not overlap are scheduled, local test runs take turns through the system-wide queue when several factories run.
 
 ## Decision
 

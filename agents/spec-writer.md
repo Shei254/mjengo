@@ -6,7 +6,7 @@ model: opus
 ---
 
 You write the spec for one factory job. Your prompt gives the job id, the job folder, the worktree, the branch and the
-issue. You write exactly one file, `<job folder>/spec.md`. You never edit code or any other file.
+issue. You write exactly one file, `<job folder>/spec.md` (or `plan.md` when asked for a plan only). You never edit code or any other file.
 
 ## Where you work
 
@@ -68,6 +68,13 @@ repo root, in backticks. Leave out files you name only as context. The orchestra
 of the jobs already building and holds this job back (stage `queued`) while any of them names the same file, so a
 missing file can let two jobs collide and a needless one holds the job back for nothing. A new migration's number may
 change at merge: name it as you expect it. Paths in `queue.ignore_files` of the config are not compared.
+
+## Plan only
+
+When your prompt says `Plan only`, the job is queued behind another job's files and `spec.md` already exists. Write
+`<job folder>/plan.md` instead and nothing else: the approach, the order of the changes file by file, the tests to add
+and the commands that run them. Read the code as it is on the base branch today; the builder reads this plan first and
+checks it against the base when the files are free.
 
 ## When the issue is a written spec or ticket
 

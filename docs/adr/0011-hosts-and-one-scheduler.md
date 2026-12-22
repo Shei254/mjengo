@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-A developer machine may run several projects' factories at once, and a server may serve several developers; RuleTap's runner and a shared test queue each solved a half.
+A developer machine may run several projects' factories at once, and a server may serve several developers; one project's remote runner and another's shared test queue each solved a half.
 
 ## Decision
 

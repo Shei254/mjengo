@@ -22,8 +22,8 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-Milestones M0 (this skeleton) and M1 (the core) are done. Not built yet, and the plugin says so rather than pretend:
-`/factory init` (M2), runners that send checks to other machines and a shared test queue (M3), markdown issues in
+Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes) and M2 (`/factory init`) are
+done. Not built yet, and the plugin says so rather than pretend: runners that send checks to other machines and a shared test queue (M3), markdown issues in
 the repository as a tracker (M4), screenshots for the UI reviewers (M5), and the opencode and second-account worker
 add-ons (M6). Today: GitHub Issues as the tracker, checks run on this machine in the job's worktree.
 
@@ -48,7 +48,7 @@ The repository is private until the pilot is done: Claude Code needs git credent
 
 ## Set a project up
 
-`/factory init` will read the repository and write the settings (M2). Until then, by hand:
+`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each, writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue label if you agree, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
    `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it.
@@ -80,7 +80,7 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | --- | --- |
 | `skills/factory/SKILL.md` | the orchestrator: every step, in order |
 | `agents/` | intake, spec-writer, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
-| `bin/` | `factory-job` (the only writer of job state), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-metrics`, `factory-dashboard` |
+| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-metrics`, `factory-dashboard` |
 | `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
 | `lib/` | the shared Python modules: settings, the checks seam, the tracker seam |
 | `GLOSSARY.md` | the words this project uses |

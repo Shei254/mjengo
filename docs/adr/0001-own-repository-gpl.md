@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-The factory began as zazencodes' GPL-3.0 reference, was adapted inside RuleTap and again inside wheels_and_rides, and the two copies drifted. Fixes made in one never reached the other.
+The factory began as zazencodes' GPL-3.0 reference, was adapted inside two different projects, and the copies drifted. Fixes made in one never reached the other.
 
 ## Decision
 

@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-Worktrees share the machine with the user's checkout and with each other. wheels_and_rides found that installing a module from a worktree into the shared local Maven repository handed one job's unmerged code to every other, and that `rm -r node_modules/` through a link emptied the main checkout.
+Worktrees share the machine with the user's checkout and with each other. One adopting project found that installing a module from a worktree into the shared local Maven repository handed one job's unmerged code to every other, and that `rm -r node_modules/` through a link emptied the main checkout.
 
 ## Decision
 

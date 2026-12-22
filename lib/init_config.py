@@ -1,0 +1,129 @@
+"""`/factory init`'s writing half: confirmed answers → .factory/config.json, .gitignore lines, the label, a dry check.
+
+The answers have the shape `detect.detect` proposes (its "proposal"); every key is optional.
+"""
+
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+import checks
+import common
+
+GITIGNORE_LINES = [".factory/jobs/", ".factory/worktrees/"]
+
+
+def config_from_answers(a):
+    """The config the answers describe. Only what differs from the defaults is written, so the file stays short."""
+    d = common.DEFAULTS
+    cfg = {}
+    if a.get("base_branch") and a["base_branch"] != d["base_branch"]:
+        cfg["base_branch"] = a["base_branch"]
+    for key in ("concurrency", "max_rounds"):
+        if key in a and a[key] != d[key]:
+            cfg[key] = a[key]
+    if a.get("tracker") and a["tracker"] != "github":
+        cfg["tracker"] = {"type": a["tracker"]}
+    if a.get("label") and a["label"] != d["labels"]["queue"]:
+        cfg["labels"] = {"queue": a["label"]}
+    full = [{"name": k, "command": c} for k, c in (a.get("checks") or {}).items() if c]
+    targets = [{k: t[k] for k in ("name", "match", "command") if k in t} for t in a.get("targets") or []]
+    if full or targets:
+        cfg["checks"] = {}
+        if targets:
+            cfg["checks"]["round"] = {"targets": targets}
+        if full:
+            cfg["checks"]["full"] = {"commands": full}
+    if a.get("runner") == "remote":
+        cfg.setdefault("checks", {})["runner"] = "remote"
+    if a.get("hosts"):
+        cfg["hosts"] = list(a["hosts"])
+    sc = a.get("screens") or {}
+    if sc.get("command") or sc.get("reference"):
+        cfg["screens"] = {k: sc[k] for k in ("command", "reference") if sc.get(k)}
+    if not sc.get("has_screens") and not sc.get("command"):
+        cfg["surface_reviewers"] = {"ui": None}
+    if a.get("workers") and a["workers"] != ["claude"]:
+        cfg["workers"] = {"sources": list(a["workers"])}
+    if a.get("context_files") and a["context_files"] != d["context_files"]:
+        cfg["context_files"] = list(a["context_files"])
+    if a.get("worktree_link"):
+        cfg["worktree"] = {"link": list(a["worktree_link"])}
+    return cfg
+
+
+def validate(cfg):
+    """What is wrong with the config, against docs/config.md; init may record the planned tracker and runner."""
+    return common.problems(common.merge_config(cfg), allow_planned=True)
+
+
+def write_config(repo, cfg, force=False):
+    """Write .factory/config.json. Raises Refused when it's invalid, or exists and force is not set."""
+    bad = validate(cfg)
+    if bad:
+        raise common.ConfigError("; ".join(bad))
+    path = common.state_dir(repo) / "config.json"
+    if path.exists() and not force:
+        raise common.Refused(f"{path} already exists: pass --force to replace it")
+    cfg = json.loads(json.dumps(cfg))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, indent=2) + "\n")
+    return path
+
+
+def update_gitignore(repo):
+    """Add the state folders to .gitignore; returns the lines it added."""
+    path = Path(repo) / ".gitignore"
+    have = path.read_text().splitlines() if path.exists() else []
+    add = [l for l in GITIGNORE_LINES if l not in have]
+    if add:
+        text = path.read_text() if path.exists() else ""
+        sep = "" if not text or text.endswith("\n") else "\n"
+        path.write_text(text + sep + "\n".join(add) + "\n")
+    return add
+
+
+def create_label(repo, name):
+    """Create the issue label with gh; a label that exists already counts as done."""
+    res = common.run(["gh", "label", "create", name, "--description", "Build this issue with the software factory",
+                      "--force"], cwd=repo, check=False)
+    return res.returncode == 0, (res.stderr or res.stdout).strip()
+
+
+def dry_check(repo, cfg, timeout_minutes=15):
+    """Run each configured check command once on the base branch through the local runner.
+
+    The base branch is checked out in a throwaway worktree (the project's own checkout when it is already on a clean base
+    branch). Returns a list of {"name", "command", "ok", "seconds", "tail"}.
+    """
+    base = cfg["base_branch"]
+    names = {}
+    for c in cfg["checks"]["full"]["commands"]:
+        names[c["command"]] = c["name"]
+    for t in cfg["checks"]["round"]["targets"]:
+        names.setdefault(t["command"].replace("{files}", ""), t["name"])
+    here = common.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo, check=False).stdout.strip()
+    dirty = common.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=repo, check=False).stdout.strip()
+    tmp = None
+    if here == base and not dirty:
+        cwd = repo
+    else:
+        ref = next((r for r in (f"origin/{base}", base) if common.run(["git", "rev-parse", "--verify", "-q", r], cwd=repo,
+                                                                       check=False).returncode == 0), None)
+        if not ref:
+            raise common.Refused(f"base branch {base} not found; the dry check needs it")
+        tmp = Path(tempfile.mkdtemp(prefix="factory-dry-check-"))
+        cwd = tmp / "tree"
+        common.run(["git", "worktree", "add", "--detach", str(cwd), ref], cwd=repo)
+    results = []
+    try:
+        for command, name in names.items():
+            r = checks.run_check(command, cwd, timeout_minutes)
+            results.append({"name": name, "command": command, "ok": r.exit_code == 0, "seconds": r.seconds,
+                            "tail": "\n".join(r.output.strip().splitlines()[-5:])})
+    finally:
+        if tmp:
+            common.run(["git", "worktree", "remove", "--force", str(cwd)], cwd=repo, check=False)
+            shutil.rmtree(tmp, ignore_errors=True)
+    return results

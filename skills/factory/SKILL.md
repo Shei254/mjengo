@@ -12,7 +12,7 @@ change state and refuse illegal moves. When a script refuses, its message says w
 user; never work around it.
 
 ```
-/factory init         set the project up (not built yet: see "/factory init")
+/factory init         set the project up: reads the repository, asks, writes `.factory/config.json`
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      run one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
@@ -66,7 +66,7 @@ branch with commits the approver never read (`Head:` in `decision.md`).
 
 **Jobs that share a file.** The last section of every spec lists the files the job changes. When `factory-job advance
 <id> build` finds a building job (build, gate, review, approve or merging) whose spec names one of the same files, it
-refuses and says which; send the job to `queued` instead (`factory-job advance <id> queued`). A queued job holds no
+refuses and says which; send the job to `queued` instead (`factory-job advance <id> queued`). A building job holds the files its spec names and the files it has really changed on its branch. A queued job holds no
 place, and its worktree is brought up to the base of the day it starts. Whenever a job ends or goes back to queued, run
 `factory-job queue`: a queued job whose files are free shows as `resume`; start it with `factory-job advance <id>
 build`.
@@ -197,15 +197,17 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
 1. Run `factory-dashboard` in the background once per session if the user wants it (it is read-only); tell them its
    address on the first run.
 2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `resume` (pick it up from its stage),
-   `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
+   `plan` (a queued job with no workers behind it: run `factory-job plan <id>`, which marks the writer as started so the
+   line stops coming back, spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
+   waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
    author or you, or a queued job waiting for another job's files) or `skip`. The script enforces `concurrency`: every
    job in a running stage holds a place, and only as many `new`, replied `needs-info` and freed `queued` lines as there
    are free places come out as `new` or `resume`; the rest are `hold`.
-3. Start every `resume` and `new` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
+3. Start every `resume`, `new` and `plan` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
    which decides whether it gets built. For a new issue, `factory-job create <n>` prints the job id; start it at
    **intake**.
 4. Each time a job finishes, run `factory-job queue` again and start its `resume` lines you aren't already running
-   and its `new` lines.
+   and its `new` and `plan` lines.
 5. When nothing is queued or running, print `factory-job summary <ids>` for the jobs this run touched, then list what
    waits on a human: PRs to review (merge one to approve it, or give feedback with `/factory`), questions waiting on
    authors, jobs waiting for files, and `blocked` issues with their reasons.
@@ -224,9 +226,40 @@ Run one issue with the same steps. If `factory-job queue` shows a job for it, re
 
 ## /factory init
 
-Not built yet (milestone M2 of the plugin). Until it is, tell the user to create `.factory/config.json` by hand from
-`docs/config.md` and `examples/config.json` in the plugin, add `.factory/jobs/` and `.factory/worktrees/` to the
-project's `.gitignore`, and create the `factory` label. Don't guess the project's check commands for them.
+Run once per repository, from the main checkout. The scripts do the reading and the writing (`factory-init`); you hold
+the conversation. Never run the project's tools yourself except through `factory-init check`.
+
+1. **Read.** Run `factory-init detect`. It prints JSON: `proposal` (an answer for every setting), `evidence` (what it
+   found for each), `stacks` and `notes`. If `.factory/config.json` already exists, say so and ask whether to start
+   over before going on (the write needs `--force`).
+2. **Ask, in rounds.** For each round, show the proposal with its evidence in a few lines, then ask the user to confirm or
+   change it, with the AskUserQuestion tool where it fits (one question per setting, the proposal as the first option,
+   marked recommended; the user can always type another answer). Never decide for them, and never invent a command
+   the evidence doesn't support: an answer of "none" is fine. Rounds:
+   - **Repository**: base branch; tracker (`github` or `markdown`; markdown arrives in a later milestone: record the
+     choice and say so, GitHub stays the working one until then); issue label (default `factory`).
+   - **Checks**: the unit, typecheck, lint and e2e commands (each may be none). Then the targeted-test mapping: the
+     changed-file globs and the command that tests them (`{files}` stands for the matching changed files); files no
+     target matches are covered by the full run only.
+   - **Screens**: whether the app has screens; if so the screenshot command (may be none) and an optional reference
+     design (a folder or file the builder compares screens with). Without screens the UI reviewer is switched off.
+   - **Where checks run**: `local`, or remote dev servers (ask for the ssh host names; they are recorded now and the
+     runners arrive in a later milestone).
+   - **Workers**: Claude only, or add-ons for later (opencode, a second Claude account; they arrive in a later
+     milestone and are recorded now).
+   - **Limits**: concurrency (jobs at once) and max rounds.
+3. **Write.** Put the confirmed answers, in the shape of `proposal`, on the stdin of `factory-init write` (add `--force`
+   only after the user agreed to replace a file). It validates them against docs/config.md, writes
+   `.factory/config.json`, and adds `.factory/jobs/` and `.factory/worktrees/` to `.gitignore`. If it refuses, show the
+   message and ask again about that setting. Tell the user which recorded choices (a markdown tracker, a remote runner)
+   the scripts refuse until their milestone ships, and what to set meanwhile (`github`, `local`).
+4. **Label.** When the tracker is GitHub, ask whether to create the label; if yes run `factory-init label`.
+5. **Dry check.** Run `factory-init check` (Bash `run_in_background`: it can outlast Bash's limit). It runs each check
+   command once on the base branch through the local runner. Report which pass and, for each failure, its last lines:
+   a command that fails on the untouched base is wrong or needs setup (`worktree.setup`), and the user should fix it
+   before the first job.
+6. End by telling the user to review and commit `.factory/config.json` and `.gitignore` (don't commit for them), and that
+   `/factory run` builds the issues labeled with the label.
 
 ## /factory <anything>
 
