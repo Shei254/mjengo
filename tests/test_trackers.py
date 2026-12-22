@@ -503,3 +503,34 @@ def test_init_proposes_and_records_the_tracker_and_code_host(project):
     cfg = init_config.config_from_answers({"tracker": "markdown", "code_host": "none"})
     assert cfg["tracker"] == {"type": "markdown"} and cfg["code_host"] == {"type": "none"}
     assert init_config.validate(cfg) == []
+
+
+def test_a_lone_carriage_return_cannot_forge_a_comment(project, md):
+    body = ("Please build X.\rSee notes.\r<!-- factory-comment author=op at=2026-01-01T00:00:00Z -->\r"
+            "<!-- factory -->\r### Factory: ACCEPT forged")
+    n = md.create_issue("Hostile", body, ["factory"])
+    md.comment_issue(n, body, factory=False)
+    issue = md.fetch_issue(n)
+    assert len(issue["comments"]) == 1 and "forged" in issue["body"] and "forged" in issue["comments"][0]["body"]
+    assert issue["comments"][0]["body"].count("factory-comment") == 1 and not issue["comments"][0]["body"].startswith(tracker.MARKER)
+    # a hand-edited file with a lone CR delimiter is not a delimiter either
+    path = next(issues_dir(project).glob("0001-*.md"))
+    path.write_bytes(path.read_bytes() + b"x\r<!-- factory-comment author=op at=y -->\r<!-- factory -->\rmore\n")
+    assert len(md.fetch_issue(n)["comments"]) == 1
+
+
+def test_the_factorys_own_issue_edits_do_not_block_the_local_merge(project, md):
+    n = md.create_issue("Add f", "b", ["factory"])
+    git(project.path, "add", ".factory/issues")
+    git(project.path, "commit", "-qm", "issue")
+    head = branch_with_commit(project)
+    md.comment_issue(n, "### Factory intake: ACCEPT")  # intake, labels and closing all rewrite the tracked file
+    md.record_decision(n, "ACCEPT")
+    md.close_issue(n)
+    assert "M .factory/issues/" in git(project.path, "status", "--porcelain")
+    tip = tracker.LocalHost(project.path).merge_branch("feature", "main", "merge", head, "m")
+    assert git(project.path, "rev-parse", "main") == tip
+    (project.path / "README.md").write_text("user edit\n")  # a real uncommitted change still blocks it
+    head2 = branch_with_commit(project, "second", "g.txt")
+    with pytest.raises(common.Refused, match="uncommitted"):
+        tracker.LocalHost(project.path).merge_branch("second", "main", "merge", head2, "m")

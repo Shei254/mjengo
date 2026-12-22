@@ -270,7 +270,8 @@ class LocalHost(CodeHost):
         here = self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
         tmp = None
         if here == base:
-            if self.git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+            # The factory's own edits to the issue files (comments, labels, closing) are not the user's changes.
+            if self.git("status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){ISSUES_DIR}").stdout.strip():
                 raise Refused(f"{base} is checked out with uncommitted changes: commit or stash them, then merge again")
             cwd = self.repo
         else:
@@ -330,7 +331,8 @@ def slugify(title):
 
 def escape_text(text):
     """Make text safe to store between our delimiters: a line that looks like one gets a backslash in front."""
-    return "\n".join(ESCAPE_RE.sub(lambda m: "\\" + m.group(0), line) for line in text.replace("\r\n", "\n").split("\n"))
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # a lone CR is a line break to some readers
+    return "\n".join(ESCAPE_RE.sub(lambda m: "\\" + m.group(0), line) for line in text.split("\n"))
 
 
 def unescape_text(text):
@@ -378,7 +380,7 @@ class MarkdownTracker(Tracker):
         return path
 
     def _read(self, path):
-        lines = path.read_text().split("\n")
+        lines = path.read_bytes().decode("utf-8", "replace").split("\n")  # split on LF only, never on a lone CR
         if not lines or lines[0] != "---":
             raise Refused(f"{path.name}: no header")
         end = lines.index("---", 1) if "---" in lines[1:] else None
