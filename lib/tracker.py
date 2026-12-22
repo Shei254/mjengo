@@ -101,8 +101,9 @@ class GitHub:
     def pr_close(self, number):
         self.gh("pr", "close", str(number))
 
-    def pr_merge(self, number, method):
-        self.gh("pr", "merge", str(number), f"--{method}")
+    def pr_merge(self, number, method, head):
+        """Merge only if the PR's head is still `head`: whatever was pushed since was never tested."""
+        self.gh("pr", "merge", str(number), f"--{method}", "--match-head-commit", head)
 
 
 def get_tracker(config, repo):

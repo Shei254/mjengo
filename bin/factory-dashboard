@@ -161,6 +161,9 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        if host not in ("127.0.0.1", "localhost", "::1"):  # a page on another origin can't read job files by rebinding
+            return self.send(403, b"forbidden", "text/plain")
         path = unquote(urlparse(self.path).path)
         if path in ("/", "/dashboard.html"):
             return self.send(200, (PLUGIN / "dashboard" / "dashboard.html").read_bytes(), "text/html")
