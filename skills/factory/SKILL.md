@@ -252,16 +252,21 @@ new feature, ask.
   `factory-job reject <n>`. It saves `rejection.md`, posts the reason on the issue, removes the factory labels, closes
   the job's PR if it has one, and moves the job to Done. The issue stays open; to bring it back, delete
   `.factory/jobs/<id>` and add the `factory` label again.
-- **An answer to a `needs-info` question**: post their words on the issue with `gh issue comment <n> --body "<their
-  answer>"`, then `factory-job advance <id> intake` and go to **intake**.
+- **An answer to a `needs-info` question**: post their words on the issue, through a quoted heredoc so the shell
+  never interprets them (`gh issue comment <n> --body-file - <<'EOF'`, their words, `EOF`), then `factory-job advance <id> intake` and go to **intake**.
 - **A spec split or re-cut while its job is in `spec`, `build` or `needs-human`**: once its sub-issues are right, run
   `factory-job tickets <n>`. It refreshes the job's ticket list and `issue.md`; the gate then expects the PR to close
   those tickets.
 - **A new feature**: create the issue, then do **/factory run <n>** with the new number:
 
   ```bash
-  gh issue create --label factory --title "<short imperative title>" --body "<the feature, verbatim>"
+  gh issue create --label factory --title 'Short imperative title' --body-file - <<'EOF'
+  <the feature, verbatim>
+  EOF
   ```
+
+  Their words go only into a quoted heredoc or a file, never inside double quotes: backticks and `$(...)` in them
+  would run. A title with a single quote in it goes in through a variable set from a quoted heredoc.
 
 ## Guardrails
 

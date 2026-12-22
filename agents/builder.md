@@ -115,11 +115,30 @@ what the page showed.
 - Stage explicit paths, never `git add -A`. Leave the tree clean: `git status --porcelain` should print nothing when
   you finish.
 - Push with `git push -u origin <branch>`. Push only the job branch, never anything else.
-- If the branch has no PR yet, open it as a draft: `gh pr create --draft --base <base> --head <branch> --title
-  "<spec title> (#<issue>)" --body "<PR closing line>"`, where the closing line is the one in `issue.md`, copied
-  exactly: it closes the spec and each ticket, and the factory refuses a PR without it. After it, add a blank line,
-  your Summary, and a `## Review guide`: how to walk the spec, where to read first, and each choice the tickets left
-  open. Once it exists, just push; the PR updates itself. Never mark the PR ready and never merge it.
+- If the branch has no PR yet, open it as a draft. The title and body contain text from the issue and your own
+  Markdown (backticks, `$`), so never put them inside double quotes on the command line: the shell would run them.
+  Write both through quoted heredocs, then pass the files:
+
+  ```bash
+  body=$(mktemp)
+  cat > "$body" <<'EOF'
+  <PR closing line>
+
+  <your Summary>
+
+  ## Review guide
+  <how to walk the spec, where to read first, and each choice the tickets left open>
+  EOF
+  title=$(cat <<'EOF'
+  <spec title> (#<issue>)
+  EOF
+  )
+  gh pr create --draft --base <base> --head <branch> --title "$title" --body-file "$body"
+  ```
+
+  The first line of the body is the closing line from `issue.md`, copied exactly: it closes the spec and each
+  ticket, and the factory refuses a PR without it. Once the PR exists, just push; it updates itself. Never mark the
+  PR ready and never merge it.
 
 ## Write build.md
 
