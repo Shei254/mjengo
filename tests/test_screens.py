@@ -166,7 +166,7 @@ def test_a_reference_folder_makes_pairs_and_a_reference_command_does_too(project
 
 def test_a_reference_command_saves_the_reference_screens(project):
     ref_cmd = FAKE_SHOT.replace("built ", "design ")
-    res, out = shots(project, reference=ref_cmd, sizes=[360, 1280])
+    res, out = shots(project, reference={"command": ref_cmd}, sizes=[360, 1280])
     assert res.returncode == 0, res.stderr
     assert (out / "staff-list@1280.reference.png").read_text() == "design /staff/list 1280\n"
     assert "reference and built" in res.stdout
@@ -334,3 +334,52 @@ def test_init_records_the_command_the_reference_and_the_sizes():
     assert "screens" not in cfg and "ui" in common.merge_config(cfg)["surface_reviewers"]
     with pytest.raises(common.ConfigError):
         init_config.write_config(Path("/nonexistent-never-written"), {"screens": {"sizes": [-5]}})
+
+
+def test_a_reference_folder_that_is_not_in_the_worktree_is_no_reference_and_never_a_command(project):
+    marker = project.path.parent / "ran"
+    res, out = shots(project, reference=f"touch {marker}; prototype", sizes=[360])
+    assert res.returncode == 0, res.stderr
+    assert "is not in the worktree" in res.stderr and not marker.exists()
+    assert (out / "index@360.built.png").exists() and "no reference for this screen" in res.stdout
+
+
+def test_the_two_reference_forms_are_validated():
+    ok = [None, "design", {"folder": "d"}, {"command": "x"}]
+    for r in ok:
+        assert common.problems(common.merge_config({"screens": {"reference": r}})) == [], r
+    for r in (3, {}, {"folder": 1}, {"other": "x"}, {"folder": "a", "command": "b"}, []):
+        assert common.problems(common.merge_config({"screens": {"reference": r}})), r
+
+
+def test_a_symlinked_screens_folder_from_a_host_is_not_followed(tmp_path):
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "index@1280.png").write_text("LOCAL-SECRET")
+    raw = tmp_path / "raw" / "built"
+    raw.mkdir(parents=True)
+    (raw / "screens").symlink_to(secret)
+    assert not screens.inside(raw / "screens", raw)
+    (raw / "real").mkdir()
+    assert screens.inside(raw / "real", raw)
+
+
+@pytest.mark.skipif(not REAL_RSYNC, reason="rsync is not installed")
+def test_a_remote_command_that_links_screens_to_a_local_folder_gets_nothing_copied(fake_net, project, monkeypatch):
+    monkeypatch.setenv("MJENGO_STATE", str(fake_net / "sched-state"))
+    keep = os.environ.get("MJENGO_HOSTS")
+    try:
+        hosts_file(fake_net, host(fake_net, "h1"))
+        secret = fake_net / "secret"
+        secret.mkdir()
+        (secret / "index@360.png").write_text("LOCAL-SECRET")
+        cmd = f'rm -rf "$MJENGO_SCREENS_DIR"; ln -s {secret} "$MJENGO_SCREENS_DIR"'
+        project.config(checks={"runner": "remote"}, screens={"command": cmd, "sizes": [360]})
+        intake_job(project)
+        out = project.path.parent / "out"
+        res = project.run("factory-screens", "001-a", "--out", str(out))
+        assert res.returncode == 0, res.stderr
+        assert "NOT SAVED" in res.stdout and not list(out.glob("*.png"))
+        assert not [p for p in out.rglob("*") if p.is_file() and "LOCAL-SECRET" in p.read_text()]
+    finally:
+        os.environ["MJENGO_HOSTS"] = keep or ""

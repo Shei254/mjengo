@@ -187,9 +187,11 @@ def problems(cfg):
          "hosts must be a list of host names from the machine-wide hosts file")
     s = cfg["screens"]
     want(isinstance(s, dict) and (s.get("command") is None or isinstance(s["command"], str))
-         and (s.get("reference") is None or isinstance(s["reference"], str))
+         and (s.get("reference") is None or isinstance(s["reference"], str) or (
+             isinstance(s["reference"], dict) and len(s["reference"]) == 1
+             and isinstance(next(iter(s["reference"].values())), str) and next(iter(s["reference"])) in ("folder", "command")))
          and isinstance(s.get("sizes"), list) and all(isinstance(n, int) and n > 0 for n in s["sizes"]),
-         "screens needs command and reference (text or null) and sizes (a list of widths)")
+         "screens needs command (text or null), reference (null, a folder as text, or {\"folder\": text} or {\"command\": text}) and sizes (a list of widths)")
     want(isinstance(s, dict) and isinstance(s.get("sizes"), list) and s["sizes"] and len(s["sizes"]) <= 6
          and all(isinstance(n, int) and not isinstance(n, bool) and 100 <= n <= 8000 for n in s["sizes"]),
          "screens.sizes must list one to six widths between 100 and 8000")

@@ -10,7 +10,7 @@ Reads the screens from the `## Screens` section of the job's spec (one backtick-
 a remote host), so the pictures come back either way. The command reads `$MJENGO_SCREENS` (the names, space separated) and
 `$MJENGO_SIZES` (the widths) and saves `<stem>@<width>.png` into `$MJENGO_SCREENS_DIR`, where the stem is the name
 without its outer slashes and with the others as dashes (`/staff/list` is `staff-list`, `/` is `index`). A reference
-design is a folder of images with the same names, or a command that saves them the same way. In DIR (default: the machine's
+design is a folder of images with the same names (`"reference": "design"`, or `{"folder": "design"}`), or a command that saves them the same way (`{"command": "..."}`); a folder that is not in the worktree means no reference, never a command. In DIR (default: the machine's
 cache folder, never the worktree) come `<stem>@<width>.reference.png` and `<stem>@<width>.built.png`, which sort
 together, and `screens.md` / `screens.json` listing them. The listing is printed: paste it into build.md.
 Exit 0 when taken (a screen the command did not save is listed as NOT SAVED), 1 when it cannot be taken, 2 when the project
@@ -37,7 +37,7 @@ def main(argv):
             if screens.command(cfg):
                 print(f"screens: can take screens with: {screens.command(cfg)}")
                 ref = (cfg["screens"] or {}).get("reference")
-                print("reference design: " + (ref or "none") + f"; widths {cfg['screens']['sizes']}")
+                print("reference design: " + (json.dumps(ref) if ref else "none") + f"; widths {cfg['screens']['sizes']}")
                 return
             print("screens: no screenshot command; the UI review is not routed")
             sys.exit(2)
@@ -64,6 +64,9 @@ def main(argv):
             print("factory-screens: the spec names no screens (no `## Screens` section): nothing taken")
             return
         out = Path(out) if out else screens.default_out(repo, job_id)
+        warning = screens.reference_problem(cfg, job["worktree"])
+        if warning:
+            print(f"factory-screens: {warning}", file=sys.stderr)
         rows, _ = screens.take(cfg, job["worktree"], names, out, who=job_id)
         print(f"screens for {job_id} saved in {out} (listing: {out / 'screens.md'}):")
         print(screens.listing(rows, out))

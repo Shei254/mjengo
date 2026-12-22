@@ -92,7 +92,7 @@ def find_image(folder, name_stem, size, sized_only=True):
     return None
 
 
-def make_pairs(built_dir, reference_dir, names, sizes, out_dir):
+def make_pairs(built_dir, reference_dir, names, sizes, out_dir, reference_given=None):
     """Copy the saved screens into out_dir as <stem>@<size>.built.<ext> and, beside it, <stem>@<size>.reference.<ext>.
 
     Returns one entry per screen and size: {screen, size, built, reference, status}, the paths relative to out_dir.
@@ -101,6 +101,7 @@ def make_pairs(built_dir, reference_dir, names, sizes, out_dir):
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    given = bool(reference_dir) if reference_given is None else reference_given
     rows = []
     for name in names:
         s = stem(name)
@@ -114,7 +115,7 @@ def make_pairs(built_dir, reference_dir, names, sizes, out_dir):
             if ref and built:
                 row["reference"] = f"{s}@{size}.reference{ref.suffix.lower()}"
                 shutil.copyfile(ref, out_dir / row["reference"])
-            row["status"] = ("missing" if not built else "paired" if ref else "no-reference" if reference_dir else "built-only")
+            row["status"] = ("missing" if not built else "paired" if ref else "no-reference" if given else "built-only")
             rows.append(row)
     return rows
 
@@ -136,14 +137,42 @@ def write_manifest(out_dir, rows):
     (out_dir / "screens.md").write_text("# Screens\n\n" + listing(rows, out_dir) + "\n")
 
 
-def reference_is_folder(cfg, cwd):
-    """A reference that names an existing folder (in the worktree, or absolute) is a folder of images; else a command."""
+def reference_form(cfg):
+    """How the reference design is given: ("folder", path text), ("command", text) or None. A plain string is a folder;
+    a command is always written out as {"command": "..."}, so a mistyped folder is never run as a command."""
     ref = (cfg.get("screens") or {}).get("reference")
     if not ref:
         return None
-    p = Path(ref)
+    if isinstance(ref, str):
+        return "folder", ref
+    if ref.get("command"):
+        return "command", ref["command"]
+    return "folder", ref["folder"]
+
+
+def reference_folder(cfg, cwd):
+    """The reference folder (relative to the worktree, or absolute) when it exists, else None."""
+    form = reference_form(cfg)
+    if not form or form[0] != "folder":
+        return None
+    p = Path(form[1])
     p = p if p.is_absolute() else Path(cwd) / p
     return p.resolve() if p.is_dir() else None
+
+
+def reference_problem(cfg, cwd):
+    """A sentence when the reference is a folder that is not there (the screens are then taken without a reference)."""
+    form = reference_form(cfg)
+    if form and form[0] == "folder" and reference_folder(cfg, cwd) is None:
+        return (f"the reference folder {form[1]!r} is not in the worktree (a folder that is untracked or ignored is not "
+                "there): the screens are taken without a reference")
+    return None
+
+
+def inside(folder, root):
+    """A folder a run saved, only when it is a real folder under root: a symlink (fetched from a host) is never followed."""
+    folder, root = Path(folder), Path(root)
+    return folder.is_dir() and not folder.is_symlink() and folder.resolve().parent == root.resolve()
 
 
 def _wrap(cmd):
@@ -178,14 +207,15 @@ def take(cfg, cwd, names, out_dir, runner=None, hosts=None, timeout_minutes=30, 
             tail = "\n".join(res.output.strip().splitlines()[-15:])
             raise common.Refused(f"the {'screenshot' if label == 'built' else 'reference'} command failed "
                                  f"(exit {res.exit_code}{', not counted' if res.infra else ''}):\n{tail}")
-        return (Path(res.artifacts) if res.artifacts else raw / label) / "screens"
+        folder = (Path(res.artifacts) if res.artifacts else raw / label) / "screens"
+        return folder if inside(folder, folder.parent) and not folder.parent.is_symlink() else raw / "none"
 
     built = run("built", cmd)
-    ref_dir = reference_is_folder(cfg, cwd)
-    ref_cmd = (cfg["screens"].get("reference") if ref_dir is None else None)
-    if ref_cmd:
-        ref_dir = run("reference", ref_cmd)
-    rows = make_pairs(built, ref_dir, names, sizes, out_dir)
+    form = reference_form(cfg)
+    ref_dir = reference_folder(cfg, cwd)
+    if form and form[0] == "command":
+        ref_dir = run("reference", form[1])
+    rows = make_pairs(built, ref_dir, names, sizes, out_dir, reference_given=form is not None)
     write_manifest(out_dir, rows)
     shutil.rmtree(raw, ignore_errors=True)
     return rows, results

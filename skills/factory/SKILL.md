@@ -250,7 +250,7 @@ the conversation. Never run the project's tools yourself except through `factory
      changed-file globs and the command that tests them (`{files}` stands for the matching changed files); files no
      target matches are covered by the full run only.
    - **Screens**: whether the app has screens; if so the screenshot command (may be none) and an optional reference
-     design (a folder of images, or a command that saves the reference's screens), and the widths (default 1280 and
+     design (a folder of images, as text; or a command, recorded as `{"command": "..."}`), and the widths (default 1280 and
      360). The proposal's `screens.command` may come from a tool found in the project (Playwright, the Storybook
      test-runner, Cypress) or a script such as `screenshots`; show the evidence, and **never run it, or any detected
      command, without the user's yes**. Say that the command must follow the contract in docs/config.md ("Looking at

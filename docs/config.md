@@ -40,7 +40,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `checks.full.parallel` | `false` | Run the suites side by side. |
 | `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
-| `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, or a command that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |
+| `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, `{"folder": ...}`, or `{"command": ...}` that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |
 | `workers.sources` | `["claude"]` | Who builds. Only Claude exists until the add-ons (ADR 0010); with Claude alone, a queued job writes its `plan.md` while it waits. |
 | `sync.max_attempts` | `3` | How many times a merge's catch-up runs again because the base moved meanwhile, before the job goes to a human. |
 | `repeats.patterns` | `[]` | Extra regular expressions that match a line naming a failing test, with a named group `id` (or `file` and `name`), so "the same test failed twice" works for the project's test tool. Gradle, Vitest/Jest, Playwright, pytest and Go are built in. |
@@ -116,9 +116,11 @@ and saves `<stem>@<width>.png` there (`jpg` and `webp` also do), the stem being 
 the others as dashes: `/staff/list` is `staff-list`, `/` is `index`. Two names with one stem are refused. Names reach the
 command only through the environment, never spliced into its text.
 
-**The reference design.** `screens.reference` is either a folder (relative to the worktree, or absolute) of images named the
-same way (`<stem>@<width>.png`, or `<stem>.png` for every width), or a command, run the same way with the same
-variables, that saves the reference's screens under those names.
+**The reference design.** `screens.reference` is a folder of images, written as text (`"design"`) or `{"folder": "design"}`,
+relative to the worktree or absolute, named the same way (`<stem>@<width>.png`, or `<stem>.png` for every width); or a
+command, always written `{"command": "..."}`, run the same way with the same variables, that saves the reference's screens
+under those names. A text value is never run: a folder that is not in the worktree (untracked, ignored, mistyped) means
+the screens are taken without a reference, and the script says so.
 
 **The pairs.** In its output folder (default `~/.cache/mjengo/screens/<project>/<job>`, `$MJENGO_CACHE` moves it; never the
 worktree) the script writes `<stem>@<width>.built.png` and, beside it, `<stem>@<width>.reference.png`, plus `screens.md` and
