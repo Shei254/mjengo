@@ -41,6 +41,15 @@ Whatever a companion skill says, this file's output contract wins: the files you
 exactly the ones below, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
 does those through the scripts.
 
+## A single task
+
+When your prompt ends with `Single task: <task-id>.`, you are not building the job: no worker of the second account claimed
+one of the foreman's tasks, so it is yours. Read its brief (`factory-task show <task-id> --full` names it in
+`brief_file`) and the spec, and build only that task in the job worktree, test first, touching only the paths the task
+allows (`allowed` in the same output). Commit on the job branch; don't push, don't open a PR, don't write `build.md`, and don't run
+`factory-task` commands that change the task (the foreman reviews and merges it). Your reply is one line:
+`<task-id> built: <head sha>`, or `<task-id> blocked: <reason>`.
+
 ## Read first
 
 1. The project's context files (`context_files`): the canonical repo instructions. Follow them.
