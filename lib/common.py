@@ -1,0 +1,183 @@
+"""Shared by the factory scripts: where the plugin and the project are, and the project's settings.
+
+The project's settings are `.factory/config.json`, merged over DEFAULTS (docs/config.md lists every key).
+Nothing in the plugin names a project, a tool or a port: whatever varies is read from there.
+"""
+
+import copy
+import fnmatch
+import json
+import os
+import subprocess
+from pathlib import Path
+
+STATE_DIR = ".factory"
+
+
+class Refused(Exception):
+    """An operation the factory refuses. The message says why."""
+
+
+class ConfigError(Refused):
+    """.factory/config.json is missing something, or says something the plugin can't do."""
+
+
+PRICES = {
+    "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_write_5m": 5.0, "cache_write_1h": 8.0, "cache_read": 0.20},
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.20},
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01},
+}
+
+DEFAULTS = {
+    "base_branch": "main",
+    "merge_method": "merge",
+    "concurrency": 2,
+    "max_rounds": 3,
+    "max_tickets": 5,
+    "tracker": {"type": "github"},
+    "labels": {"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"},
+    "routing": {"low": {"code": "haiku"}, "medium": {"code": "sonnet"}, "high": {"code": "sonnet"}},
+    "surface_reviewers": {
+        "ui": {"ux": "sonnet", "ui": "sonnet"},
+        "security": {"security": "opus"},
+    },
+    "protected_paths": [".factory/config.json"],
+    "context_files": ["AGENTS.md", "CLAUDE.md"],
+    "agent_notes": {},
+    "worktree": {"link": [], "setup": None, "rules": []},
+    "queue": {"ignore_files": []},
+    "checks": {
+        "runner": "local",
+        "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
+        "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
+    },
+    "sync": {"max_attempts": 3},
+    "repeats": {"patterns": [], "transient": []},
+    "ports": {"base": 6100, "step": 10},
+    "dashboard": {"port": 8010},
+    "prices_usd_per_mtok": PRICES,
+}
+
+
+def plugin_root():
+    """The plugin's own folder: ${CLAUDE_PLUGIN_ROOT} when Claude Code sets it, else where this file lives."""
+    env = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    return Path(env).resolve() if env else Path(__file__).resolve().parents[1]
+
+
+def plugin_bin():
+    return plugin_root() / "bin"
+
+
+def run(cmd, cwd=None, check=True, input=None):
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, input=input)
+    if check and res.returncode != 0:
+        raise Refused(f"`{' '.join(map(str, cmd))}` failed: {(res.stderr or res.stdout).strip()}")
+    return res
+
+
+def repo_root(start=None):
+    """The project's main checkout, from anywhere inside it, a job's worktree included.
+
+    FACTORY_REPO overrides it. Otherwise it is the parent of git's common dir, so a script run in
+    .factory/worktrees/<job> still finds the project's .factory/ rather than the worktree's.
+    """
+    if os.environ.get("FACTORY_REPO"):
+        return Path(os.environ["FACTORY_REPO"]).resolve()
+    here = Path(start or os.getcwd())
+    res = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=here, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise Refused(f"{here} is not inside a git repository")
+    common = Path(res.stdout.strip())
+    common = common if common.is_absolute() else (here / common)
+    common = common.resolve()
+    if common.name == ".git":
+        return common.parent
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=here, capture_output=True, text=True)
+    return Path(top.stdout.strip()).resolve()
+
+
+def state_dir(repo):
+    return Path(repo) / STATE_DIR
+
+
+def jobs_dir(repo):
+    return state_dir(repo) / "jobs"
+
+
+def worktrees_dir(repo):
+    return state_dir(repo) / "worktrees"
+
+
+def deep_merge(base, extra):
+    out = copy.deepcopy(base)
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def problems(cfg):
+    """What is wrong with a merged config; an empty list when it is usable."""
+    bad = []
+
+    def want(cond, msg):
+        if not cond:
+            bad.append(msg)
+
+    want(isinstance(cfg["base_branch"], str) and cfg["base_branch"], "base_branch must be a branch name")
+    want(cfg["merge_method"] in {"merge", "squash", "rebase"}, "merge_method must be merge, squash or rebase")
+    for key in ("concurrency", "max_rounds", "max_tickets"):
+        want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
+    want(cfg["tracker"].get("type") in {"github"},
+         f"tracker.type {cfg['tracker'].get('type')!r} isn't available yet: only \"github\" is (docs/adr/0008)")
+    want(cfg["checks"].get("runner") in {"local"},
+         f"checks.runner {cfg['checks'].get('runner')!r} isn't available yet: only \"local\" is (docs/adr/0003)")
+    for name, models in {**cfg["routing"], **cfg["surface_reviewers"]}.items():
+        want(isinstance(models, dict) and all(isinstance(m, str) for m in models.values()),
+             f"routing and surface_reviewers entries map a reviewer to a model name: {name}")
+    for t in cfg["checks"]["round"]["targets"]:
+        want(isinstance(t, dict) and t.get("name") and t.get("match") and t.get("command"),
+             "each checks.round.targets entry needs name, match (a list of globs) and command")
+    for c in cfg["checks"]["full"]["commands"]:
+        want(isinstance(c, dict) and c.get("name") and c.get("command"),
+             "each checks.full.commands entry needs name and command")
+    want(isinstance(cfg["protected_paths"], list), "protected_paths must be a list of globs")
+    return bad
+
+
+def load_config(repo=None, validate=True):
+    repo = Path(repo) if repo else repo_root()
+    path = state_dir(repo) / "config.json"
+    user = {}
+    if path.exists():
+        try:
+            user = json.loads(path.read_text())
+        except ValueError as e:
+            raise ConfigError(f"{path} is not valid JSON: {e}")
+        if not isinstance(user, dict):
+            raise ConfigError(f"{path} must hold a JSON object")
+    cfg = deep_merge(DEFAULTS, user)
+    if validate:
+        bad = problems(cfg)
+        if bad:
+            raise ConfigError(f"{path}: " + "; ".join(bad))
+    return cfg
+
+
+def path_matches(path, patterns):
+    """fnmatch, where `*` also matches `/`; a pattern ending in `/` matches everything under it."""
+    for p in patterns:
+        if p.endswith("/") and path.startswith(p):
+            return True
+        if fnmatch.fnmatch(path, p):
+            return True
+    return False
+
+
+def die(tool, msg, code=1):
+    import sys
+    print(f"{tool}: {msg}", file=sys.stderr)
+    sys.exit(code)
