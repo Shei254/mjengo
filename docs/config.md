@@ -38,6 +38,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `checks.full.commands` | `[]` | Every suite: a list of `{"name", "command", "timeout_minutes"?, "kind"?}`. All run even when one fails. Results are kept by content (ADR 0004). |
 | `checks.full.timeout_minutes` | `180` | Per command, unless the suite says. |
 | `checks.full.parallel` | `false` | Run the suites side by side. |
+| `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
 | `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder or file the builder compares screens with), and the widths to save. Used from M5; `/factory init` records them. |
 | `workers.sources` | `["claude"]` | Who builds. Only Claude exists until the add-ons (ADR 0010); with Claude alone, a queued job writes its `plan.md` while it waits. |
