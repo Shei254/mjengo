@@ -54,6 +54,7 @@ DEFAULTS = {
         "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
     },
     "workers": {"sources": ["claude"]},
+    "companions": {"enabled": False},
     "hosts": [],
     "screens": {"command": None, "reference": None, "sizes": [1280, 360]},
     "sync": {"max_attempts": 3},
@@ -180,6 +181,8 @@ def problems(cfg):
              f"a check's kind must be one of {', '.join(sorted(CHECK_KINDS))}")
     want(isinstance(cfg["workers"].get("sources"), list) and cfg["workers"]["sources"]
          and all(isinstance(s, str) for s in cfg["workers"]["sources"]), "workers.sources must be a list of names")
+    want(isinstance(cfg["companions"], dict) and isinstance(cfg["companions"].get("enabled"), bool),
+         "companions must be an object with enabled: true or false")
     want(isinstance(cfg["hosts"], list) and all(isinstance(h, str) and h for h in cfg["hosts"]),
          "hosts must be a list of host names from the machine-wide hosts file")
     s = cfg["screens"]

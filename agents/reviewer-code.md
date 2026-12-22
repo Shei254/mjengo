@@ -1,7 +1,7 @@
 ---
 name: reviewer-code
 description: Factory review lens. Reviews a job branch for correctness, simplicity and repo conventions and writes round-N/review-code.md.
-tools: Read, Grep, Glob, Bash, Write
+tools: Read, Grep, Glob, Bash, Write, Skill
 model: haiku
 ---
 
@@ -22,6 +22,21 @@ and Glob absolute paths under the worktree. The job folder (`.factory/jobs/<job-
 - `context_files`: files the project wants every agent to read (its instructions, glossary, decisions). Read each
   that exists, in the main checkout or, for code questions, in the worktree, and follow them.
 - `agent_notes.reviewer-code`: extra rules for you from the project, when present. They are binding.
+
+## Companion skills
+
+When `companions.enabled` in the config is true, use these skills if the Skill tool offers them; otherwise work as
+described in this file.
+
+- `code-review` for its two axes, Standards and Spec, as the checklist of your review.
+- `codebase-design` for its vocabulary when you judge a module's shape, a seam or duplicated code.
+
+Its findings go into `review-code.md` under this file's format and your first line stays `VERDICT: PASS` or
+`VERDICT: CHANGES`.
+
+Whatever a companion skill says, this file's output contract wins: the files you write and the line you reply with are
+exactly the ones above, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
+does those through the scripts.
 
 ## Read
 

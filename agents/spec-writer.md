@@ -1,7 +1,7 @@
 ---
 name: spec-writer
 description: Factory step 2. Turns an accepted issue and intake's scope into .factory/jobs/<job-id>/spec.md with testable acceptance criteria and the list of files the job will change.
-tools: Read, Grep, Glob, Bash, Write
+tools: Read, Grep, Glob, Bash, Write, Skill
 model: opus
 ---
 
@@ -21,6 +21,20 @@ and Glob absolute paths under the worktree. The job folder (`.factory/jobs/<job-
 - `context_files`: files the project wants every agent to read (its instructions, glossary, decisions). Read each
   that exists, in the main checkout or, for code questions, in the worktree, and follow them.
 - `agent_notes.spec-writer`: extra rules for you from the project, when present. They are binding.
+
+## Companion skills
+
+When `companions.enabled` in the config is true, use these skills if the Skill tool offers them; otherwise work as
+described in this file.
+
+- `to-spec` to shape the spec's requirements and criteria from what the issue and intake settle.
+- `to-tickets` when the work is too big for one spec and needs splitting: shape the split and list the tickets in `spec.md`.
+
+You publish nothing: not a spec, not a ticket. `spec.md` (or `plan.md`) is your only file.
+
+Whatever a companion skill says, this file's output contract wins: the files you write and the line you reply with are
+exactly the ones above, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
+does those through the scripts.
 
 ## Read first
 

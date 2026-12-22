@@ -12,6 +12,8 @@ Usage:
   factory-init host-check               stdin: one host as JSON; test it (ssh, workdir, rsync) and print what was found; writes nothing
   factory-init host-add [--force]       stdin: one host as JSON; test it, and write it into the hosts file only when it is
                                         reachable (--force writes it anyway); prints the check
+  factory-init companions               print the companion plugin: source, licence, install commands, tested commit, and whether
+                                        this project has it switched on (the answer is written by `write`, as "companions": true|false)
   factory-init check                    run each configured check command once on the base branch, through the local
                                         runner, and say which pass
 
@@ -25,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import common  # noqa: E402
+import companions  # noqa: E402
 import detect  # noqa: E402
 import init_config  # noqa: E402
 import runners  # noqa: E402
@@ -57,6 +60,13 @@ def main(argv):
                 path, check = init_config.add_host(entry, force="--force" in rest)
                 print(json.dumps({"written": str(path) if path else None, "check": check}, indent=2))
                 sys.exit(0 if path else 1)
+        elif cmd == "companions" and not rest:
+            cfg = common.load_config(repo, validate=False)
+            print(json.dumps({"source": f"https://github.com/{companions.REPO}", "plugin": companions.PLUGIN,
+                              "license": companions.LICENSE, "tested_version": companions.TESTED_VERSION,
+                              "tested_sha": companions.TESTED_SHA, "install": companions.INSTALL,
+                              "install_from_marketplace": companions.INSTALL_FROM_MARKETPLACE,
+                              "enabled": companions.enabled(cfg), "uses": companions.USES}, indent=2))
         elif cmd == "label" and not rest:
             cfg = common.load_config(repo, validate=False)
             if cfg["tracker"]["type"] != "github":
