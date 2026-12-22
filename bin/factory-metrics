@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Per-spec numbers for the retro: is the factory getting better?
+
+Usage:
+  factory-metrics record <job-id>          add or refresh the job's row in .factory/jobs/metrics.jsonl (after it merged)
+  factory-metrics trend [--window N]       the last N merged specs against the N before: which numbers got worse
+  factory-metrics since <job-id> [--window N]   the N specs after <job-id> against the N up to it
+  factory-metrics show                     every row
+
+A row: rounds, cost_usd, minutes, findings (CHANGES findings per review). Lower is better for all of them.
+Worker-task numbers (rework rate, share of tasks that needed a stronger model) join the row with the worker
+add-ons (M6).
+"""
+
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+import repeats  # noqa: E402
+
+try:
+    JOBS = common.jobs_dir(common.repo_root())
+except common.Refused as e:
+    sys.exit(f"factory-metrics: {e}")
+FILE = JOBS / "metrics.jsonl"
+
+LOWER_IS_BETTER = ["rounds", "cost_usd", "minutes", "findings"]
+
+
+def rows():
+    if not FILE.exists():
+        return []
+    return [json.loads(l) for l in FILE.read_text().splitlines() if l.strip()]
+
+
+def minutes(job):
+    if not job.get("ended"):
+        return None
+    parse = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return int((parse(job["ended"]) - parse(job["started"])).total_seconds() // 60)
+
+
+def row_for(job):
+    d = JOBS / job["id"]
+    reviews, found = 0, 0
+    for f in sorted(d.glob("round-*/review-*.md")):
+        reviews += 1
+        found += len(repeats.findings(f.read_text())) if f.read_text().startswith("VERDICT: CHANGES") else 0
+    return {"job": job["id"], "issue": job["issue"], "stage": job["stage"], "ended": job.get("ended"),
+            "rounds": job["round"], "cost_usd": job.get("cost_usd", 0.0), "minutes": minutes(job),
+            "findings": round(found / reviews, 2) if reviews else 0.0}
+
+
+def record(job_id):
+    job = json.loads((JOBS / job_id / "job.json").read_text())
+    new = row_for(job)
+    kept = [r for r in rows() if r["job"] != job_id] + [new]
+    kept.sort(key=lambda r: r.get("ended") or "")
+    JOBS.mkdir(parents=True, exist_ok=True)
+    FILE.write_text("".join(json.dumps(r) + "\n" for r in kept))
+    print(json.dumps(new))
+
+
+def mean(rs, k):
+    vals = [r[k] for r in rs if r.get(k) is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def compare(before, after):
+    """{metric: (before, after)} for the metrics that got worse by more than 10%."""
+    worse = {}
+    for k in LOWER_IS_BETTER:
+        b, a = mean(before, k), mean(after, k)
+        if b is not None and a is not None and a > b * 1.1 and a - b > 1e-9:
+            worse[k] = (round(b, 2), round(a, 2))
+    return worse
+
+
+def merged():
+    return [r for r in rows() if r.get("stage") == "merged"]
+
+
+def main(argv):
+    window = int(argv[argv.index("--window") + 1]) if "--window" in argv else 3
+    if argv[:1] == ["record"] and len(argv) == 2:
+        record(argv[1])
+    elif argv[:1] == ["trend"]:
+        rs = merged()
+        if len(rs) < 2 * window:
+            print(f"not enough merged specs yet ({len(rs)} of {2 * window})")
+            return
+        print(json.dumps(compare(rs[-2 * window:-window], rs[-window:])))
+    elif argv[:1] == ["since"] and len(argv) >= 2:
+        rs = merged()
+        ids = [r["job"] for r in rs]
+        if argv[1] not in ids:
+            sys.exit(f"factory-metrics: {argv[1]} has no merged row")
+        i = ids.index(argv[1])
+        after = rs[i + 1:i + 1 + window]
+        if len(after) < window:
+            print(f"waiting: {len(after)} of {window} specs since {argv[1]}")
+            return
+        print(json.dumps(compare(rs[max(0, i + 1 - window):i + 1], after)))
+    elif argv[:1] == ["show"]:
+        for r in rows():
+            print(json.dumps(r))
+    else:
+        sys.exit(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

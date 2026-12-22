@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software factory</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #131b26; --panel: #18212d; --raised: #1f2a38; --line: #2a3749;
+    --ink: #e8edf4; --ink-2: #9aa8bb; --ink-3: #66768c;
+    --live: #5cc8e6; --pass: #53c556; --changes: #fbb315; --human: #ff6b6b; --merged: #9887ef;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 13px/1.45 var(--sans); }
+  a { color: var(--live); }
+  header.top { display: flex; align-items: center; gap: 28px; padding: 0 24px; height: 56px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0; font-size: 15px; font-weight: 650; }
+  nav { display: flex; gap: 2px; height: 100%; flex: 1; }
+  .tab { background: none; border: 0; padding: 0 14px; color: var(--ink-2); font: inherit; font-weight: 500; cursor: pointer;
+    border-bottom: 2px solid transparent; }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--live); }
+  .tab:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; }
+  #status { color: var(--ink-2); font-size: 12px; }
+  main { padding: 20px 24px; display: grid; gap: 16px; max-width: 1200px; }
+  .view { display: none; gap: 16px; } .view.on { display: grid; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .panel > header { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .panel h2 { margin: 0; font-size: 13px; font-weight: 650; } .sub { color: var(--ink-3); font-size: 12px; }
+  .body { padding: 6px 0; } .empty { padding: 10px 14px; color: var(--ink-3); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  th { color: var(--ink-3); font-weight: 500; font-size: 12px; } tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; }
+  tr.row { cursor: pointer; } tr.row:hover td { background: var(--raised); }
+  .id { font-family: var(--mono); font-size: 11.5px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11.5px; background: var(--raised); color: var(--ink-2); }
+  .pill.live { color: var(--live); } .pill.human { color: var(--human); } .pill.done { color: var(--merged); }
+  .pill.wait { color: var(--changes); }
+  .pass { color: var(--pass); } .changes { color: var(--changes); } .err { color: var(--human); padding: 10px 14px; }
+  .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--raised); min-width: 120px; }
+  .bar span { display: block; height: 100%; }
+  pre.doc { margin: 0; padding: 12px 14px; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--mono); }
+  .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .files button { background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px;
+    font: 12px var(--mono); cursor: pointer; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Software factory</h1>
+  <nav class="tabs" role="tablist" aria-label="Dashboard views">
+    <button class="tab" role="tab" data-tab="overview" aria-controls="v-overview">Overview</button>
+    <button class="tab" role="tab" data-tab="jobs" aria-controls="v-jobs">Jobs</button>
+  </nav>
+  <div id="status" role="status">Connecting…</div>
+</header>
+<main>
+  <section class="view" id="v-overview" role="tabpanel">
+    <div class="panel"><header><h2>Needs you</h2><span class="sub">escalated jobs and questions</span></header><div class="body" id="ov-needs"></div></div>
+    <div class="panel"><header><h2>Running now</h2><span class="sub">jobs in a working stage</span></header><div class="body" id="ov-run"></div></div>
+    <div class="panel"><header><h2>Waiting for files</h2><span class="sub">queued behind a building job</span></header><div class="body" id="ov-queued"></div></div>
+  </section>
+  <section class="view" id="v-jobs" role="tabpanel">
+    <div class="panel"><header><h2>Jobs</h2><span class="sub">click a job for its files</span></header><div class="body" id="jobs-board"></div></div>
+    <div class="panel" id="job-files" hidden><header><h2 id="job-title"></h2></header><div class="files" id="job-file-list"></div><pre class="doc" id="job-doc"></pre></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const LIVE = new Set(['intake', 'spec', 'build', 'gate', 'review', 'approve', 'merging'])
+const STAGE_KEYS = ['intake', 'spec', 'build', 'review', 'approve', 'merge']
+const STAGE_COLOR = { intake: 'var(--s1)', spec: 'var(--s2)', build: 'var(--s3)', review: 'var(--s4)', approve: 'var(--s5)', merge: 'var(--s6)' }
+const fmtS = (s) => { if (s == null) return '–'; const m = Math.round(s / 60); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') }
+const usd = (x) => (x == null ? '–' : '$' + Number(x).toFixed(2))
+const pill = (stage) => '<span class="pill ' + (LIVE.has(stage) ? 'live' : stage === 'needs-human' || stage === 'needs-info' ? 'human' : stage === 'queued' ? 'wait' : 'done') + '">' + esc(stage) + '</span>'
+const reviews = (r) => Object.entries(r || {}).map(([k, v]) => '<span class="' + (v === 'PASS' ? 'pass' : v === 'CHANGES' ? 'changes' : '') + '">' + esc(k) + ' ' + esc(v) + '</span>').join(' · ')
+const bar = (j) => {
+  const total = Object.values(j.stage_seconds || {}).reduce((a, b) => a + b, 0) || 1
+  return '<div class="bar" title="time in each stage">' + STAGE_KEYS.map((k) => '<span style="width:' + (100 * (j.stage_seconds[k] || 0) / total) + '%;background:' + STAGE_COLOR[k] + '"></span>').join('') + '</div>'
+}
+const table = (heads, rows, none) => '<table><thead><tr>' + heads.map((h) => '<th' + (h[1] ? ' class="num"' : '') + '>' + esc(h[0]) + '</th>').join('') + '</tr></thead><tbody>' +
+  (rows.join('') || '<tr><td colspan="' + heads.length + '" class="empty">' + esc(none) + '</td></tr>') + '</tbody></table>'
+const row = (j, cells) => '<tr class="row" data-job="' + esc(j.id) + '">' + cells.map((c) => '<td' + (c[1] ? ' class="' + c[1] + '"' : '') + '>' + c[0] + '</td>').join('') + '</tr>'
+const ident = (j) => '<span class="id">' + esc(j.id) + '</span> ' + esc(j.title)
+
+function render(state) {
+  const jobs = state.jobs
+  if (!Array.isArray(jobs)) { $('status').textContent = 'jobs: ' + (jobs && jobs.error || 'none'); return }
+  $('status').textContent = jobs.filter((j) => LIVE.has(j.stage)).length + ' running · ' + new Date(state.at).toLocaleTimeString()
+  const needs = jobs.filter((j) => j.stage === 'needs-human' || j.stage === 'needs-info')
+  $('ov-needs').innerHTML = table([['Job'], ['Stage'], ['PR']], needs.map((j) => row(j, [[ident(j)], [pill(j.stage)], [j.pr ? '#' + esc(j.pr) : '–']])), 'Nothing waits on you.')
+  const live = jobs.filter((j) => LIVE.has(j.stage))
+  $('ov-run').innerHTML = table([['Job'], ['Stage'], ['Round'], ['Reviews'], ['Time'], ['Stages']],
+    live.map((j) => row(j, [[ident(j)], [pill(j.stage)], [esc(j.round)], [reviews(j.reviews)], [fmtS(j.total_seconds)], [bar(j)]])), 'No job is running.')
+  const queued = jobs.filter((j) => j.stage === 'queued')
+  $('ov-queued').innerHTML = table([['Job'], ['Waiting for']], queued.map((j) => row(j, [[ident(j)], [esc(j.waiting_for)]])), 'No job waits for another.')
+  $('jobs-board').innerHTML = table([['Job'], ['Issue', 1], ['Stage'], ['Round', 1], ['Gate'], ['Reviews'], ['PR', 1], ['Cost', 1], ['Time', 1]],
+    jobs.map((j) => row(j, [[ident(j)], ['#' + esc(j.issue), 'num'], [pill(j.stage)], [esc(j.round), 'num'], [esc(j.gate || '–')], [reviews(j.reviews)],
+      [j.pr ? '#' + esc(j.pr) : '–', 'num'], [usd(j.cost_usd), 'num'], [fmtS(j.total_seconds), 'num']])), 'No jobs yet. Label an issue and run /factory run.')
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/state', { cache: 'no-store' })
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    render(await res.json())
+  } catch (e) { $('status').textContent = 'api/state: ' + e.message + ' (is factory-dashboard running?)' }
+}
+
+async function openFile(job, name) {
+  const res = await fetch('/jobs/' + encodeURIComponent(job) + '/' + name.split('/').map(encodeURIComponent).join('/'), { cache: 'no-store' })
+  $('job-doc').textContent = res.ok ? await res.text() : name + ': HTTP ' + res.status
+}
+async function openJob(id) {
+  $('job-files').hidden = false
+  $('job-title').textContent = id
+  const names = ['issue.md', 'intake.md', 'spec.md', 'build.md', 'decision.md', 'job.json']
+  const rounds = await (await fetch('/jobs/' + encodeURIComponent(id) + '/', { cache: 'no-store' })).text()
+  for (const m of rounds.matchAll(/href="(round-\d+)\/"/g)) for (const f of ['checks.md', 'fixed-check.md', 'review-code.md', 'review-ux.md', 'review-ui.md', 'review-security.md', 'full-checks.md', 'merge-failed.md']) names.push(m[1] + '/' + f)
+  const have = []
+  for (const n of names) { const r = await fetch('/jobs/' + encodeURIComponent(id) + '/' + n, { method: 'HEAD' }); if (r.ok) have.push(n) }
+  $('job-file-list').innerHTML = have.map((n) => '<button data-file="' + esc(n) + '">' + esc(n) + '</button>').join('')
+  $('job-file-list').onclick = (e) => { const f = e.target.dataset && e.target.dataset.file; if (f) openFile(id, f) }
+  if (have.length) openFile(id, have.includes('build.md') ? 'build.md' : have[0])
+}
+
+function show(tab) {
+  document.querySelectorAll('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)))
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === 'v-' + tab))
+}
+document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => show(t.dataset.tab)))
+document.addEventListener('click', (e) => { const tr = e.target.closest && e.target.closest('tr.row'); if (tr) { show('jobs'); openJob(tr.dataset.job) } })
+show('overview'); load(); setInterval(load, 5000)
+</script>
+</body>
+</html>
