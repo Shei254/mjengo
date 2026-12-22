@@ -231,11 +231,13 @@ def job_stage(repo, job):
         return None
 
 
-def job_released_at(repo, job):
+def job_caught_up_at(repo, job):
+    """When the job caught up with the base (recorded by factory-job), or 0."""
     try:
-        return (common.jobs_dir(repo) / job / "job.json").stat().st_mtime
-    except OSError:
-        return now()
+        v = json.loads((common.jobs_dir(repo) / job / "job.json").read_text()).get("caught_up_at")
+    except (OSError, ValueError):
+        return 0
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
 
 
 def repo_key(repo):
@@ -354,6 +356,16 @@ def worker_cooldown(rows, by):
 
 # ---- ordering ----------------------------------------------------------------------------------------------------
 
+def cancel_job(repo, job):
+    """Cancel every unfinished task of a job that has ended, so no worker starts one."""
+    with Locked():
+        for t in all_tasks(repo):
+            if t["job"] == job and not terminal(t):
+                t.update(claimed_by=None, token=None, lease_until=None)
+                hist(t, "cancelled", "factory-job", f"job {job} ended")
+                save(t)
+
+
 def terminal(t):
     return t["state"] in ("merged", "cancelled")
 
@@ -376,9 +388,13 @@ def waiting_on(t, tasks):
                 overlap(a, b) for a in t["allowed"] for b in x["allowed"]):
             out.append(("file", x["id"]))
     hold = t.get("hold_for")
-    if hold and job_stage(t["repo"], t["job"]) == "queued":
-        # Held for the waiting job's own sake: until it leaves queued, which is when it has caught up with the base the
-        # holding job changed. Once it builds, the hold is over, whatever the holding job is doing.
+    if job_stage(t["repo"], t["job"]) in ("merged", "rejected", None):
+        out.append(("job-ended", t["job"]))
+    if hold and (job_stage(t["repo"], t["job"]) == "queued"
+                 or (common.jobs_dir(t["repo"]) / t["job"] / "catch-up-conflict.md").exists()):
+        # Held for the waiting job's own sake: until it has caught up with the base the holding job changed, which is
+        # when it leaves queued, or, after a conflict, when the foreman reports it resolved. Then the hold is over,
+        # whatever the holding job is doing.
         out.append(("job", hold) if job_stage(t["repo"], hold) not in ("merged", "rejected", None) else ("catch-up", t["job"]))
     return out
 
@@ -393,7 +409,7 @@ def claimable_since(t, tasks):
         if x is not None and x.get("ended_at"):
             since = max(since, x["ended_at"])
     if t.get("hold_for"):
-        since = max(since, job_released_at(t["repo"], t["hold_for"]), job_released_at(t["repo"], t["job"]))
+        since = max(since, job_caught_up_at(t["repo"], t["job"]))
     return since
 
 

@@ -313,3 +313,76 @@ def test_a_catch_up_conflict_goes_to_the_foreman_not_a_refusal(p):
     assert p.job("002-b")["stage"] == "build"
     assert "conflicts" in (p.jobs / "002-b" / "catch-up-conflict.md").read_text()
     assert subprocess.run(["git", "status", "--porcelain"], cwd=wt, capture_output=True, text=True).stdout == ""
+
+
+def test_held_tasks_stay_held_after_a_conflicting_catch_up_until_the_foreman_reports_it_resolved(p):
+    import common
+    import taskqueue as Q
+    wt = queued_after_split(p, conflict=True)
+    cfg = common.load_config(p.path)
+    held = Q.add(p.path, cfg, "002-b", "held", "t", "b", ["src/a.py"], hold_for="001-a")
+    assert p.run("factory-job", "advance", "002-b", "build").returncode == 0
+    assert p.job("002-b")["stage"] == "build" and "caught_up_at" not in p.job("002-b")
+    assert Q.waiting_on(Q.load(held), Q.all_tasks()) == [("catch-up", "002-b")]
+    assert Q.claim(p.path, cfg, "w1")["id"] is None
+    r = p.run("factory-job", "caught-up", "002-b")
+    assert r.returncode != 0 and "uncommitted" not in r.stderr and "not merged" in r.stderr  # nothing resolved yet
+    subprocess.run(["git", "merge", "-q", "-X", "theirs", "main"], cwd=wt, check=True)
+    r = p.run("factory-job", "caught-up", "002-b")
+    assert r.returncode == 0, r.stderr
+    assert not (p.jobs / "002-b" / "catch-up-conflict.md").exists() and p.job("002-b")["caught_up_at"] > 0
+    assert Q.claim(p.path, cfg, "w1")["id"] == held
+    assert p.run("factory-job", "caught-up", "002-b").returncode != 0
+
+
+def test_a_clean_catch_up_records_when_it_happened(p):
+    queued_after_split(p, conflict=False)
+    before = __import__("time").time()
+    assert p.run("factory-job", "advance", "002-b", "build").returncode == 0
+    assert p.job("002-b")["caught_up_at"] >= before
+
+
+def test_the_fallback_clock_of_a_held_task_starts_at_the_recorded_catch_up_not_at_a_file_write(p, monkeypatch):
+    import common
+    import taskqueue as Q
+    cfg = common.load_config(p.path)
+    p.make_job("002-b", stage="queued", spec=spec_with("src/a.py"))
+    held = Q.add(p.path, cfg, "002-b", "held", "t", "b", ["src/a.py"], hold_for="001-a")
+    base = __import__("time").time()
+    monkeypatch.setattr(Q, "now", lambda: base)
+    job = p.job("002-b")
+    job.update(stage="build", caught_up_at=base)
+    (p.jobs / "002-b" / "job.json").write_text(json.dumps(job))
+    monkeypatch.setattr(Q, "now", lambda: base + 29 * 60)
+    (p.jobs / "002-b" / "job.json").write_text(json.dumps(job))  # a later save of job.json changes only its mtime
+    assert Q.fallback(p.path, "002-b", 30) == []
+    monkeypatch.setattr(Q, "now", lambda: base + 31 * 60)
+    assert [t["id"] for t in Q.fallback(p.path, "002-b", 30)] == [held]
+
+
+def test_a_rejected_job_cancels_its_tasks_and_workers_never_get_them(p):
+    import common
+    import taskqueue as Q
+    cfg = common.load_config(p.path)
+    p.make_job("002-b", stage="needs-human", spec=spec_with("src/z.py"))
+    a = Q.add(p.path, cfg, "002-b", "a", "t", "b", ["src/z.py"])
+    b = Q.add(p.path, cfg, "001-a", "b", "t", "b", ["src/q.py"])
+    job = p.job("002-b")
+    job["stage"] = "rejected"
+    (p.jobs / "002-b" / "job.json").write_text(json.dumps(job))
+    assert Q.waiting_on(Q.load(a), Q.all_tasks()) == [("job-ended", "002-b")]  # even before anything cancels it
+    assert Q.claim(p.path, cfg, "w1")["id"] == b
+    Q.cancel_job(p.path, "002-b")
+    assert Q.load(a)["state"] == "cancelled" and Q.load(b)["state"] == "claimed"
+
+
+def test_advancing_a_job_to_rejected_cancels_its_tasks(load, p):
+    import common
+    import taskqueue as Q
+    jm = load("factory-job", p)
+    jm.T = FakeTracker()
+    p.make_job("002-b", stage="needs-human", worktree=False, spec=spec_with("src/z.py"))
+    tid = Q.add(p.path, common.load_config(p.path), "002-b", "a", "t", "b", ["src/z.py"])
+    (p.jobs / "002-b" / "rejection.md").write_text("REJECT\nnot wanted\n")
+    jm.advance(jm.load("002-b"), "rejected")
+    assert Q.load(tid)["state"] == "cancelled"

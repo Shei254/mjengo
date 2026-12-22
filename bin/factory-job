@@ -28,6 +28,8 @@ Usage:
   job files <job>                the building job whose spec names a file this job's spec names, if any
   job holds <job> [--json]       every file this job's spec names that a building job holds, with that job (queued jobs: what
                                  the foreman holds tasks back for; docs/workers.md)
+  job caught-up <job>             the foreman merged the base into a queued job's branch after a conflicting catch-up: drop
+                                 catch-up-conflict.md and let the job's held tasks start
   job split <job>                mark that a queued job's foreman has started splitting it into tasks (split.started), so `queue`
                                  stops listing it as `split`; a marker older than 2 hours counts as dead
   job plan <job>                 mark that a queued job's plan is being written (plan.started), so `queue` stops listing it
@@ -582,6 +584,19 @@ def split_wanted(job):
     return not (marker.exists() and datetime.now().timestamp() - marker.stat().st_mtime < PLAN_STALE_SECONDS)
 
 
+def cmd_caught_up(job):
+    """The foreman resolved a conflicting catch-up: check the base is in the branch, drop the marker, release the held tasks."""
+    marker = job_dir(job["id"]) / "catch-up-conflict.md"
+    require(marker.exists(), f"{job['id']} has no catch-up conflict to resolve")
+    require(not git(job, "status", "--porcelain").stdout.strip(), "the worktree has uncommitted changes or an unfinished merge")
+    require(git(job, "merge-base", "--is-ancestor", BASEREF, "HEAD", check=False).returncode == 0,
+            f"{BASEREF} is not merged into {job['branch']} yet")
+    marker.unlink()
+    job["caught_up_at"] = datetime.now().timestamp()
+    save(job)
+    print(job["id"])
+
+
 def cmd_split(job):
     require(job["stage"] == "queued", f"{job['id']} is {job['stage']}, not queued")
     require(has_workers(), "workers.sources lists no worker source: nothing to split a job for")
@@ -686,8 +701,12 @@ def advance(job, stage):
                 if merged.returncode != 0:
                     git(job, "merge", "--abort", check=False)
                     (d / "catch-up-conflict.md").write_text(
-                        f"Merging {BASEREF} into {job['branch']} conflicts. Merge it yourself and resolve:\n\n"
+                        f"Merging {BASEREF} into {job['branch']} conflicts. Merge it yourself, resolve it, then run "
+                        f"`factory-job caught-up {job['id']}`; the job's held tasks start only after that.\n\n"
                         + merged.stdout.strip() + "\n")
+                    job.pop("caught_up_at", None)
+            if not (d / "catch-up-conflict.md").exists():
+                job["caught_up_at"] = datetime.now().timestamp()
             job["waiting_for"] = None
             next_round(job)
 
@@ -803,6 +822,8 @@ def advance(job, stage):
     if stage in TERMINAL and Path(job["worktree"]).exists():
         sh(["git", "worktree", "remove", "--force", job["worktree"]])
         sh(["git", "branch", "-D", job["branch"]], check=False)
+    if stage in TERMINAL and taskqueue.enabled(CONFIG):
+        taskqueue.cancel_job(REPO, job["id"])  # no worker starts a task of a job that has ended
     if stage in TERMINAL:
         envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
 
@@ -1236,6 +1257,8 @@ def main(argv):
                 print(json.dumps(held))
             else:
                 print("\n".join(f"{f}\t{j}" for f, j in held.items()) or "none")
+        elif cmd == "caught-up" and len(args) == 1:
+            cmd_caught_up(resolve(args[0]))
         elif cmd == "split" and len(args) == 1:
             cmd_split(resolve(args[0]))
         elif cmd == "plan" and len(args) == 1:
