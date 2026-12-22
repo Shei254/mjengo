@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SubagentStop": [
+      {
+        "matcher": "builder|software-factory-multi:builder",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/factory-gate\" --hook",
+            "timeout": 5400
+          }
+        ]
+      }
+    ]
+  }
+}
