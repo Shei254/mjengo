@@ -31,11 +31,13 @@ job or in an earlier retro.
 
 ## 3. Your earlier changes
 
-`factory-retro judge` lists each change you made that is still being watched:
-- `waiting`: leave it;
+Run `factory-retro judge` in your worktree (made from the latest base, so it holds the log). It lists each change you made that
+is still being watched, and judges it only on jobs merged after it reached the base:
+- `waiting`: leave it (it may be a PR not merged yet; when its PR was closed unmerged, `factory-retro mark <id> dropped`).
+  Judge can record `landed_after` in the log: that edit is committed with your change;
 - `kept`: `factory-retro mark <id> kept`;
-- `undo`: the numbers got worse after it. Undo it in your worktree (`git revert --no-commit <commit>` of the logged
-  commit, or restore the lines by hand), then `factory-retro mark <id> undone --numbers '<the worse numbers as JSON>'`.
+- `undo`: the numbers got worse after it. Undo it in your worktree (`git revert --no-commit <commit>` when the logged
+  commit is in your base, else `git diff <commit>^ <commit> -- <files> | git apply -R`; never overwrite lines someone else has changed since), then `factory-retro mark <id> undone --numbers '<the worse numbers as JSON>'`.
   `factory-retro add` refuses a topic that was undone: never propose it again.
 
 ## 4. Change, at most three things
@@ -61,8 +63,9 @@ To apply:
    Add `--base <base>` when there is no `origin`. After a ranking change run `factory-task models` there: it must
    still load. Then run `factory-round-checks` there, the checks any change goes through; a red result is yours to fix or drop.
 3. Commit with a short message. Log each change: `factory-retro add --topic <short-name> --job <job-id> --file <path>...
-   --cause '<evidence>' --metric <the number it should improve> --commit <sha>` (it writes `.factory/retro/changes.json`;
-   commit that too). Apply step 3's marks the same way.
+   --cause '<evidence>' --metric <the number it should improve> --commit <sha>` (run it in your worktree: it writes
+   `.factory/retro/changes.json` there, so the log travels with the PR, and it must be committed with it). Apply step 3's marks
+   the same way, also in the worktree.
 4. With a code host (`factory-job host` prints `github`): push the branch and open a PR to `<base>` with `factory-job pr`'s
    rules for quoting (heredocs, never double quotes around text), title "Factory retro: <job-id>". Never mark it ready
    for merge by yourself and never merge it: it goes through the project's checks and to the user like any PR.

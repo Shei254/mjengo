@@ -20,8 +20,9 @@ The loop:
    only the commands of its Verify table. Read the earlier reports beside the brief (report-r*.md), if any, first, to
    avoid what failed before. Your task id is <id>; your worker name is acct2 and your token is <token>: pass --by acct2
    --token <token> on every task-tool command. Your worktree is <worktree>: run every shell command as
-   cd <worktree> && <command>, and edit files only under it. Commit in the worktree; never push, never use gh,
-   never merge. Write your report, then run the task tool's done or block. When a task-tool command prints STOP, stop at
+   cd <worktree> && <command>, and edit files only under it. Run every git command that writes (add, commit, rm,
+   mv, restore) as git -C <worktree> <subcommand>, with the worktree's full path: any other form is refused. Commit in the
+   worktree; never push, never use gh, never merge. Write your report, then run the task tool's done or block. When a task-tool command prints STOP, stop at
    once. Your final reply is one line: <id> done, <id> blocked: <reason> or <id> stopped."
 
 4. When it returns, run show <id>. If the task is still claimed by acct2 (the subagent stopped early), start one more

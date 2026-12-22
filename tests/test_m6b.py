@@ -35,8 +35,7 @@ def test_the_settings_deny(rule):
 
 @pytest.mark.parametrize("name", ["task.json", "brief.md", "composed.md"])
 def test_the_settings_deny_editing_a_tasks_files(name):
-    for tool in ("Edit", "Write"):
-        assert f"{tool}(~/.local/state/mjengo/tasks/*/{name})" in SETTINGS["deny"]
+    assert f"Edit(~/.local/state/mjengo/tasks/*/{name})" in SETTINGS["deny"]
     assert "Edit(~/.local/state/mjengo/tasks/ledger.jsonl)" in SETTINGS["deny"]
     assert "Edit(.factory/config.json)" in SETTINGS["deny"]
 
@@ -52,10 +51,30 @@ def test_the_settings_allow_only_the_queue_commands_task_worktrees_and_reading()
         assert not re.match(r"(git push|gh|curl|wget|ssh|kill|pkill|sudo|rm|python|bash|sh|npm|pnpm)\b", body), rule
     edits = [r for r in allow if r.startswith(("Edit(", "Write("))]
     assert edits and all(
-        re.fullmatch(r"(Edit|Write)\((\.factory/worktrees/tasks/\*\*|~/\.local/state/mjengo/tasks/\*/report\.md)\)", r)
+        re.fullmatch(r"Edit\((\.factory/worktrees/tasks/\*\*|~/\.local/state/mjengo/tasks/\*/report\.md)\)", r)
         for r in edits), edits
     assert {"Read", "Glob", "Grep"} <= set(allow)
     assert not set(allow) & set(SETTINGS["deny"])
+
+
+WT = "@PROJECT@/.factory/worktrees/tasks/*"
+
+
+@pytest.mark.parametrize("verb", ["add", "commit", "rm", "mv", "restore"])
+def test_git_writes_are_allowed_only_inside_a_task_worktree(verb):
+    assert f"Bash(git -C {WT} {verb} *)" in SETTINGS["allow"]
+    assert f"Bash(git {verb} *)" in SETTINGS["deny"]  # a forgotten cd can't write to the project's own checkout
+    assert f"Bash(git {verb} *)" not in SETTINGS["allow"]
+    assert "Bash(git -C *..* *)" in SETTINGS["deny"]
+
+
+def test_no_allowed_command_writes_with_git_outside_a_task_worktree_or_runs_arbitrary_code():
+    for rule in SETTINGS["allow"]:
+        if rule.startswith("Bash(git"):
+            body = rule[5:-1]
+            writes = re.match(r"git (-C \S+ )?(add|commit|rm|mv|restore|checkout|reset|merge|rebase|stash|branch|tag|apply|clean)( |\*|$)", body)
+            assert not writes or body.startswith(f"git -C {WT} "), rule
+        assert not rule.startswith(("Bash(timeout", "Bash(sed", "Bash(awk", "Bash(xargs", "Bash(env", "Bash(bash", "Bash(sh ")), rule
 
 
 def test_nothing_the_settings_allow_is_one_of_the_denied_commands():
@@ -72,8 +91,8 @@ def test_the_prompt_in_the_docs_is_the_prompt_file():
 
 def test_the_setup_command_leaves_no_placeholder_behind():
     for name in ("examples/claude-worker-settings.json", "workers/claude-prompt.md"):
-        text = (PLUGIN / name).read_text().replace("@PLUGIN@", "/opt/plugin")
-        assert "@" not in text.replace("@PLUGIN", ""), name  # only @PLUGIN@ is a placeholder
+        text = (PLUGIN / name).read_text().replace("@PLUGIN@", "/opt/plugin").replace("@PROJECT@", "/work/project")
+        assert "@" not in text, name  # only @PLUGIN@ and @PROJECT@ are placeholders
 
 
 # ---- the fallback timer -------------------------------------------------------------------------------------------
@@ -335,18 +354,87 @@ def rows(project, *numbers):
     (project.jobs / "metrics.jsonl").write_text("".join(json.dumps(r) + "\n" for r in out))
 
 
-def test_a_change_waits_until_enough_jobs_have_merged_after_it(rp):
-    R.add_change(rp.path, "name-the-test", "002-j", [".factory/workers/playbook.md"], "x", "rounds", "2026-01-02")
-    rows(rp, (2, 1.0), (2, 1.0), (2, 1.0), (2, 1.0))
+PLAYBOOK = ".factory/workers/playbook.md"
+
+
+def land(project, text="sharper\n", push=True):
+    """A commit that changes the playbook; on main and pushed (it reached the base), or only on a side branch."""
+    p = project.path
+    side = None if push else "retro-side"
+    if side:
+        git(p, "checkout", "-q", "-b", side)
+    (p / PLAYBOOK).parent.mkdir(parents=True, exist_ok=True)
+    (p / PLAYBOOK).write_text(text)
+    git(p, "add", PLAYBOOK)
+    git(p, "commit", "-q", "-m", "retro change")
+    sha = git(p, "rev-parse", "HEAD")
+    if push:
+        git(p, "push", "-q", "origin", "main")
+    else:
+        git(p, "checkout", "-q", "main")
+    return sha
+
+
+def log_change(project, topic="a", job="003-j", sha=None, **kw):
+    return R.add_change(project.path, topic, job, [PLAYBOOK], "x", "rounds", "2026-01-02", commit=sha, **kw)
+
+
+def test_a_change_waits_until_it_is_in_the_base_and_enough_jobs_merged_after_it_landed(rp):
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
+    log_change(rp, sha=land(rp, push=False))  # its PR is still open
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (3, 1.0))
     [j] = R.judge(rp.path, 3)
-    assert j["verdict"] == "waiting" and "2 of 3" in j["why"]
-    rows(rp, (2, 1.0))  # the job it started after is not even recorded
+    assert j["verdict"] == "waiting" and "not in the base" in j["why"]
+    assert "landed_after" not in R.load_changes(rp.path)[0]
+
+
+def test_jobs_that_ran_before_the_change_reached_the_base_are_not_held_against_it(rp):
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
+    sha = land(rp, push=False)
+    log_change(rp, job="003-j", sha=sha)  # logged after 003-j, merged to the base only after three more jobs ran without it
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (3, 1.0))
     assert R.judge(rp.path, 3)[0]["verdict"] == "waiting"
+    git(rp.path, "merge", "-q", "--no-ff", "retro-side", "-m", "merge the retro PR")
+    git(rp.path, "push", "-q", "origin", "main")
+    [j] = R.judge(rp.path, 3)  # it landed after job 006-j: three more jobs must run with it
+    assert j["verdict"] == "waiting" and "0 of 3" in j["why"]
+    assert R.load_changes(rp.path)[0]["landed_after"] == "006-j"
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (3, 1.0), (3, 1.0), (3, 1.0), (3, 1.0))
+    [j] = R.judge(rp.path, 3)
+    assert j["verdict"] == "kept"  # judged from job 006-j on: (3, 3, 3) against (3, 3, 3), not (1, 1, 1) against (3, 3, 3)
+
+
+def test_a_squash_merged_change_counts_as_landed(rp):
+    sha = land(rp, push=False)
+    git(rp.path, "checkout", "-q", "main")
+    git(rp.path, "merge", "-q", "--squash", "retro-side")
+    git(rp.path, "commit", "-q", "-m", "squashed")
+    git(rp.path, "push", "-q", "origin", "main")
+    assert not R.git_ok(rp.path, "merge-base", "--is-ancestor", sha, "origin/main").returncode == 0
+    log_change(rp, sha=sha)
+    rows(rp, (1, 1.0))
+    assert R.judge(rp.path, 3)[0]["why"] == "0 of 3 jobs since it landed"
+
+
+def test_a_change_with_no_commit_or_one_nobody_has_is_not_judged(rp):
+    log_change(rp, topic="a")
+    log_change(rp, topic="b", sha="0" * 40)
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
+    assert [j["verdict"] for j in R.judge(rp.path, 3)] == ["waiting", "waiting"]
+
+
+def test_a_change_whose_pr_was_closed_is_dropped_and_its_topic_stays_open(rp):
+    log_change(rp, sha=land(rp, push=False))
+    R.mark(rp.path, "c1", "dropped")
+    assert R.judge(rp.path, 3) == []
+    log_change(rp, topic="a")  # not banned: it never ran
 
 
 def test_a_change_that_did_not_make_numbers_worse_is_kept(rp):
-    R.add_change(rp.path, "a", "003-j", [".factory/workers/playbook.md"], "x", "rounds", "2026-01-02", commit="abc")
-    rows(rp, (2, 1.0), (2, 1.0), (2, 1.0), (2, 1.0), (1, 0.5), (2, 1.0))
+    rows(rp, (2, 1.0), (2, 1.0), (2, 1.0))
+    log_change(rp, sha=land(rp))
+    assert R.judge(rp.path, 3)[0]["why"] == "0 of 3 jobs since it landed"
+    rows(rp, (2, 1.0), (2, 1.0), (2, 1.0), (1, 0.5), (2, 1.0), (2, 1.0))
     [j] = R.judge(rp.path, 3)
     assert j["verdict"] == "kept" and j["worse"] == {}
     R.mark(rp.path, "c1", "kept")
@@ -356,23 +444,42 @@ def test_a_change_that_did_not_make_numbers_worse_is_kept(rp):
 
 
 def test_a_change_the_numbers_got_worse_after_is_undone_and_never_proposed_again(rp):
-    R.add_change(rp.path, "shorter-brief", "003-j", [".factory/workers/brief-template.md"], "x", "rounds", "2026-01-02", commit="abc")
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
+    sha = land(rp, "shorter\n")
+    log_change(rp, topic="shorter-brief", sha=sha)
+    R.judge(rp.path, 3)  # sees it in the base after job 003-j
     rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (2, 1.0))
     [j] = R.judge(rp.path, 3)
-    assert j["verdict"] == "undo" and j["worse"] == {"rounds": (1.0, 2.67)} and j["commit"] == "abc"
+    assert j["verdict"] == "undo" and j["worse"] == {"rounds": (1.0, 2.67)} and j["commit"] == sha
     R.mark(rp.path, "c1", "undone", {"rounds": [1.0, 2.67]})
     with pytest.raises(Refused, match="never propose it again"):
-        R.add_change(rp.path, "shorter-brief", "006-j", [".factory/workers/brief-template.md"], "x", "rounds", "2026-01-09")
-    R.add_change(rp.path, "another-topic", "006-j", [".factory/workers/playbook.md"], "x", "rounds", "2026-01-09")
+        R.add_change(rp.path, "shorter-brief", "006-j", [PLAYBOOK], "x", "rounds", "2026-01-09")
+    R.add_change(rp.path, "another-topic", "006-j", [PLAYBOOK], "x", "rounds", "2026-01-09")
     assert [c["status"] for c in R.load_changes(rp.path)] == ["undone", "watching"]
 
 
 def test_worse_means_more_than_ten_percent_on_a_listed_metric(rp):
-    R.add_change(rp.path, "a", "002-j", [".factory/workers/playbook.md"], "x", "rounds", "2026-01-02")
+    rows(rp, (10, 1.0), (10, 1.0))
+    log_change(rp, job="002-j", sha=land(rp))
+    R.judge(rp.path, 3)
     rows(rp, (10, 1.0), (10, 1.0), (11, 1.0), (11, 1.0), (11, 1.0))  # exactly 10% more is not worse
     assert R.judge(rp.path, 3)[0]["verdict"] == "kept"
     rows(rp, (10, 1.0), (10, 1.0), (11, 1.0), (11, 1.0), (12, 1.0))
     assert R.judge(rp.path, 3)[0]["verdict"] == "undo"
+
+
+def test_the_log_is_kept_in_the_worktree_the_retro_works_in_not_the_main_checkout(rp, tmp_path):
+    wt = tmp_path / "retro-wt"
+    git(rp.path, "worktree", "add", "-q", "-b", "factory/retro-001-j", str(wt), "origin/main")
+    r = rp.run("factory-retro", "add", "--topic", "t", "--job", "001-j", "--file", PLAYBOOK, "--cause", "c",
+               "--metric", "rounds", "--commit", "abc", cwd=wt)
+    assert r.returncode == 0, r.stderr
+    assert (wt / ".factory" / "retro" / "changes.json").is_file()  # in the branch, to be committed with the change
+    assert not (rp.path / ".factory" / "retro").exists()  # the main checkout stays clean
+    git(wt, "add", ".factory/retro/changes.json")
+    assert ".factory/retro/changes.json" in git(wt, "diff", "--cached", "--name-only")
+    assert rp.run("factory-retro", "list", cwd=wt).stdout.count("\n") == 1
+    assert rp.run("factory-retro", "list").stdout == ""  # the main checkout has no log of its own
 
 
 def test_the_log_refuses_bad_entries(rp):

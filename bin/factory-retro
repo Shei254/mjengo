@@ -6,11 +6,15 @@ Off unless .factory/config.json has retro.enabled. Every command prints JSON.
   inputs JOB                    the files, worker tasks, ledger rows and metrics rows of a merged job
   guard [--base REF]            run in the retro's worktree: the paths changed against REF (default: origin/<base_branch>),
                                 and why any of them is refused. Exit 1 when one is: draft that change, don't make it
-  judge                         each change still being watched: waiting, kept, or undo (with the numbers that got worse)
+  judge                         each change still being watched: waiting (not in the base yet, or too few jobs since it landed),
+                                kept, or undo (with the numbers that got worse). May record landed_after in the log: commit it
   add --topic T --job J --file F... --cause TEXT --metric M [--commit SHA]
                                 log a change as watching; refuses a topic that was undone before
-  mark ID kept|undone [--numbers JSON]
+  mark ID kept|undone|dropped [--numbers JSON]   dropped: its PR was closed, never merged
   list                          the log
+
+The log (.factory/retro/changes.json) is read and written in the checkout the command runs in: run add, mark and judge in
+the retro's worktree, and commit the file with the change it describes.
 """
 
 import argparse
@@ -37,9 +41,14 @@ def setup():
     return repo, cfg
 
 
+def log_root():
+    """The checkout the log is kept in: the one this command runs in (the retro's worktree), so the log is part of its change."""
+    return Path(common.run(["git", "rev-parse", "--show-toplevel"], cwd=Path.cwd()).stdout.strip()).resolve()
+
+
 def cmd_inputs(a):
     repo, _ = setup()
-    out(R.inputs(repo, a.job))
+    out(R.inputs(repo, a.job, log_root()))
 
 
 def cmd_guard(a):
@@ -52,27 +61,27 @@ def cmd_guard(a):
 
 def cmd_judge(a):
     repo, cfg = setup()
-    for row in R.judge(repo, cfg["retro"]["window"]):
+    for row in R.judge(repo, cfg["retro"]["window"], log_root(), cfg["base_branch"]):
         out(row)
 
 
 def cmd_add(a):
-    repo, _ = setup()
-    out(R.add_change(repo, a.topic, a.job, a.file, a.cause, a.metric, time.strftime("%Y-%m-%d"), a.commit))
+    setup()
+    out(R.add_change(log_root(), a.topic, a.job, a.file, a.cause, a.metric, time.strftime("%Y-%m-%d"), a.commit))
 
 
 def cmd_mark(a):
-    repo, _ = setup()
+    setup()
     try:
         numbers = json.loads(a.numbers) if a.numbers else None
     except ValueError:
         raise Refused("--numbers is JSON")
-    out(R.mark(repo, a.id, a.status, numbers))
+    out(R.mark(log_root(), a.id, a.status, numbers))
 
 
 def cmd_list(a):
-    repo, _ = setup()
-    for c in R.load_changes(repo):
+    setup()
+    for c in R.load_changes(log_root()):
         out(c)
 
 

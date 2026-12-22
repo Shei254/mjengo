@@ -192,10 +192,10 @@ never touches the account: you do, once, as follows.
    `/plugin` in Claude Code shows it; `PROJECT` is the project's main checkout):
 
    ```bash
-   PLUGIN=/path/to/the/plugin; PROJECT=/path/to/the/project
+   PLUGIN=/path/to/the/plugin; PROJECT=/path/to/the/project   # PROJECT: absolute path
    mkdir -p ~/.mjengo-worker2
-   sed "s#@PLUGIN@#$PLUGIN#g" "$PLUGIN/examples/claude-worker-settings.json" > ~/.mjengo-worker2/settings.json
-   sed "s#@PLUGIN@#$PLUGIN#g" "$PLUGIN/workers/claude-prompt.md" > ~/.mjengo-worker2/prompt.md
+   sed "s#@PLUGIN@#$PLUGIN#g; s#@PROJECT@#$PROJECT#g" "$PLUGIN/examples/claude-worker-settings.json" > ~/.mjengo-worker2/settings.json
+   sed "s#@PLUGIN@#$PLUGIN#g; s#@PROJECT@#$PROJECT#g" "$PLUGIN/workers/claude-prompt.md" > ~/.mjengo-worker2/prompt.md
    ```
 
 2. **Sign in once** under that folder: `CLAUDE_CONFIG_DIR=~/.mjengo-worker2 claude`, then `/login` with the second account, then exit.
@@ -206,13 +206,14 @@ never touches the account: you do, once, as follows.
      'CLAUDE_CONFIG_DIR=~/.mjengo-worker2 claude --model sonnet --settings ~/.mjengo-worker2/settings.json --permission-mode dontAsk'
    ```
 
-4. **Paste the prompt** (the contents of `~/.mjengo-worker2/prompt.md`, shown below with `@PLUGIN@` for the plugin's folder) as the
+4. **Paste the prompt** (the contents of `~/.mjengo-worker2/prompt.md`, shown below with `@PLUGIN@` for the plugin's folder and `@PROJECT@` for the project's) as the
    session's first message. To stop, end the session: a claim left behind goes back to the queue when its lease runs out.
 
 What the settings file ([examples/claude-worker-settings.json](../examples/claude-worker-settings.json)) does: `dontAsk` refuses
 anything not allowed instead of asking, so the session never waits for you. It **allows** reading, subagents, edits only inside the
-task worktrees (`.factory/worktrees/tasks/`) and the task reports, the task tool by its full path, `git` without anything that
-reaches a remote or changes branches, and a few read-only shell tools. It **denies** `git push`, fetch and pull, `gh`, network tools
+task worktrees (`.factory/worktrees/tasks/`) and the task reports, the task tool by its full path, read-only `git`, and `git add`, `commit`,
+`rm`, `mv` and `restore` only in the form `git -C <task worktree> ...` (the same git commands without `-C`, or with `..` in the path,
+are denied, so a forgotten `cd` can't commit onto the project's own branch or discard its work), and a few read-only shell tools. It **denies** `git push`, fetch and pull, `gh`, network tools
 (`curl`, `wget`, `ssh`, `scp`, `rsync`, web fetch and search), killing processes (`kill`, `pkill`, `systemctl`, `sudo`), and any edit
 of the queue's own files (`task.json`, `brief.md`, `composed.md`, the ledger and lock), the config and the worker texts. A task's
 Verify commands need to be allowed too: add them to `allow` in your copy, with nothing broader than they need. The queue folder
@@ -241,8 +242,9 @@ The loop:
    only the commands of its Verify table. Read the earlier reports beside the brief (report-r*.md), if any, first, to
    avoid what failed before. Your task id is <id>; your worker name is acct2 and your token is <token>: pass --by acct2
    --token <token> on every task-tool command. Your worktree is <worktree>: run every shell command as
-   cd <worktree> && <command>, and edit files only under it. Commit in the worktree; never push, never use gh,
-   never merge. Write your report, then run the task tool's done or block. When a task-tool command prints STOP, stop at
+   cd <worktree> && <command>, and edit files only under it. Run every git command that writes (add, commit, rm,
+   mv, restore) as git -C <worktree> <subcommand>, with the worktree's full path: any other form is refused. Commit in the
+   worktree; never push, never use gh, never merge. Write your report, then run the task tool's done or block. When a task-tool command prints STOP, stop at
    once. Your final reply is one line: <id> done, <id> blocked: <reason> or <id> stopped."
 
 4. When it returns, run show <id>. If the task is still claimed by acct2 (the subagent stopped early), start one more

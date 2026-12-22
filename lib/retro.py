@@ -23,7 +23,7 @@ from common import Refused
 EDITABLE = (".factory/workers/", ".factory/retro/")
 # a metric is better when lower; the first four are in every row, the last three when worker tasks were used
 METRICS = ["rounds", "cost_usd", "minutes", "findings", "rework_rate", "claude_share"]
-STATUSES = {"watching", "kept", "undone"}
+STATUSES = {"watching", "kept", "undone", "dropped"}
 TOPIC_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,59}\Z")
 
 
@@ -74,7 +74,7 @@ def first_line(path):
         return ""
 
 
-def inputs(repo, job_id):
+def inputs(repo, job_id, log_root=None):
     """The files and rows the retro reads for one merged job, and nothing else: the job's own folder (every round's
     checks, fixed check and full run, the reviews that asked for changes, build.md, decision.md, the user's feedback),
     its worker tasks and their reports, the ledger rows of those tasks, and the metrics rows with the change log."""
@@ -111,7 +111,7 @@ def inputs(repo, job_id):
             "tasks": tasks, "ledger": ledger,
             "metrics": next((r for r in rows if r.get("job") == job_id), None),
             "earlier_metrics": [r for r in rows if r.get("job") != job_id and r.get("stage") == "merged"][-10:],
-            "changes": load_changes(repo)}
+            "changes": load_changes(log_root or repo)}
 
 
 # ---- what the retro may change -----------------------------------------------------------------------------------
@@ -197,6 +197,8 @@ def guard(repo_dir, cfg, base):
 # ---- the log of its own changes ----------------------------------------------------------------------------------
 
 def log_path(repo):
+    """The log lives in the checkout the retro works in (its own worktree, then the base once the PR merges): it travels
+    with the change it describes. `repo` here is that checkout, not necessarily the main one."""
     return common.state_dir(repo) / "retro" / "changes.json"
 
 
@@ -246,33 +248,68 @@ def merged_rows(repo):
     return [r for r in rows if r.get("stage") == "merged"]
 
 
-def judge(repo, window):
-    """For each change still being watched: waiting (fewer than `window` merged jobs since it), kept (nothing got worse
-    against the `window` jobs up to it) or undo (these numbers got worse)."""
+def git_ok(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+
+
+def landed(log_root, change, base):
+    """Is the change in the base? Its commit is an ancestor of the base, or (a squash merge) every file it changed has the
+    content the commit gave it. A change with no commit, or one still in an open or closed PR, has not landed."""
+    sha = change.get("commit")
+    if not sha:
+        return False
+    ref = next((r for r in (f"origin/{base}", base) if git_ok(log_root, "rev-parse", "--verify", "-q", r).returncode == 0), None)
+    if ref is None or git_ok(log_root, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}").returncode != 0:
+        return False
+    if git_ok(log_root, "merge-base", "--is-ancestor", sha, ref).returncode == 0:
+        return True
+    for f in change["files"]:
+        a, b = git_ok(log_root, "rev-parse", f"{sha}:{f}"), git_ok(log_root, "rev-parse", f"{ref}:{f}")
+        if a.returncode != 0 or b.returncode != 0 or a.stdout != b.stdout:
+            return False
+    return True
+
+
+def judge(repo, window, log_root=None, base="main"):
+    """For each change still being watched: waiting (not in the base yet, or fewer than `window` jobs merged since it
+    landed), kept (nothing got worse against the `window` jobs up to it) or undo (these numbers got worse). The jobs
+    counted are those merged after the change reached the base: the first judge that sees it there records the last merged
+    job as `landed_after` in the log (commit that), so jobs that ran without it are never held against it. `repo` holds
+    the jobs and metrics; `log_root` the log and the git history (default: the same checkout)."""
+    log_root = log_root or repo
     rows = merged_rows(repo)
     ids = [r["job"] for r in rows]
-    out = []
-    for c in load_changes(repo):
+    changes = load_changes(log_root)
+    out, dirty = [], False
+    for c in changes:
         if c["status"] != "watching":
             continue
-        if c["job"] not in ids:
-            out.append({"id": c["id"], "topic": c["topic"], "verdict": "waiting", "why": f"{c['job']} has no merged row yet"})
+        head = {"id": c["id"], "topic": c["topic"]}
+        if not landed(log_root, c, base):
+            out.append({**head, "verdict": "waiting", "why": "not in the base yet (its PR is open, closed or unmerged): "
+                        "mark it dropped if the PR was closed"})
             continue
-        i = ids.index(c["job"])
+        if "landed_after" not in c:
+            c["landed_after"], dirty = (ids[-1] if ids else None), True
+        if c["landed_after"] is not None and c["landed_after"] not in ids:
+            out.append({**head, "verdict": "waiting", "why": f"{c['landed_after']} has no merged row"})
+            continue
+        i = ids.index(c["landed_after"]) if c["landed_after"] is not None else -1
         after = rows[i + 1:i + 1 + window]
         if len(after) < window:
-            out.append({"id": c["id"], "topic": c["topic"], "verdict": "waiting",
-                        "why": f"{len(after)} of {window} jobs since {c['job']}"})
+            out.append({**head, "verdict": "waiting", "why": f"{len(after)} of {window} jobs since it landed"})
             continue
         worse = compare(rows[max(0, i + 1 - window):i + 1], after)
-        out.append({"id": c["id"], "topic": c["topic"], "verdict": "undo" if worse else "kept", "worse": worse,
+        out.append({**head, "verdict": "undo" if worse else "kept", "worse": worse,
                     "commit": c.get("commit"), "files": c["files"]})
+    if dirty:
+        save_changes(log_root, changes)
     return out
 
 
 def mark(repo, cid, status, numbers=None):
     if status not in STATUSES - {"watching"}:
-        raise Refused("mark a change kept or undone")
+        raise Refused("mark a change kept, undone or dropped (its PR was closed)")
     changes = load_changes(repo)
     for c in changes:
         if c["id"] == cid:
