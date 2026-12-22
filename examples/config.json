@@ -1,0 +1,55 @@
+{
+  "base_branch": "main",
+  "merge_method": "merge",
+  "concurrency": 2,
+  "max_rounds": 3,
+  "context_files": [
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "agent_notes": {
+    "intake": "One paragraph on what this project is for, so intake can judge what belongs.",
+    "reviewer-security": "The places in this project where a mistake costs most: its access checks, its data isolation, how it stores personal data.",
+    "approver": "Anything beyond the default list that must go to a human."
+  },
+  "worktree": {
+    "link": [],
+    "setup": null,
+    "rules": []
+  },
+  "queue": {
+    "ignore_files": [
+      "CHANGELOG.md"
+    ]
+  },
+  "checks": {
+    "runner": "local",
+    "round": {
+      "timeout_minutes": 90,
+      "parallel": false,
+      "targets": [
+        {
+          "name": "unit tests",
+          "match": [
+            "src/**",
+            "tests/**"
+          ],
+          "command": "python3 -m pytest -q"
+        }
+      ]
+    },
+    "full": {
+      "timeout_minutes": 180,
+      "parallel": false,
+      "commands": [
+        {
+          "name": "unit tests",
+          "command": "python3 -m pytest -q"
+        }
+      ]
+    }
+  },
+  "protected_paths": [
+    ".factory/config.json"
+  ]
+}
