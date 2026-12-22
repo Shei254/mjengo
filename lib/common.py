@@ -53,7 +53,8 @@ DEFAULTS = {
         "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
         "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
     },
-    "workers": {"sources": ["claude"]},
+    "workers": {"sources": ["claude"], "lease_minutes": 20, "max_minutes": 60, "max_attempts": 3, "same_failure_limit": 2,
+                "fallback_minutes": 30, "default_slots": 4, "pause_minutes": 5},
     "companions": {"enabled": False},
     "hosts": [],
     "screens": {"command": None, "reference": None, "sizes": [1280, 360]},
@@ -130,6 +131,7 @@ CODE_HOSTS = {"auto", "github", "none"}
 RUNNERS = {"local", "remote"}
 CHECK_KINDS = {"unit", "typecheck", "lint", "e2e", "command"}
 ISOLATE = {"maven", "npm", "pnpm", "yarn", "gradle"}
+WORKER_SOURCES = {"claude", "opencode", "claude-account"}
 
 
 def merge_config(user):
@@ -179,8 +181,14 @@ def problems(cfg):
              "each checks.full.commands entry needs name and command")
         want(not isinstance(c, dict) or c.get("kind", "command") in CHECK_KINDS,
              f"a check's kind must be one of {', '.join(sorted(CHECK_KINDS))}")
-    want(isinstance(cfg["workers"].get("sources"), list) and cfg["workers"]["sources"]
-         and all(isinstance(s, str) for s in cfg["workers"]["sources"]), "workers.sources must be a list of names")
+    w = cfg["workers"]
+    want(isinstance(w.get("sources"), list) and w["sources"] and all(s in WORKER_SOURCES for s in w["sources"]),
+         f"workers.sources must be a list of names from {', '.join(sorted(WORKER_SOURCES))} (docs/adr/0010)")
+    for key in ("lease_minutes", "max_minutes", "max_attempts", "same_failure_limit", "fallback_minutes", "default_slots",
+                "pause_minutes"):
+        low = 0 if key == "default_slots" else 1
+        want(isinstance(w.get(key), int) and not isinstance(w.get(key), bool) and w[key] >= low,
+             f"workers.{key} must be a whole number of at least {low}")
     want(isinstance(cfg["companions"], dict) and isinstance(cfg["companions"].get("enabled"), bool),
          "companions must be an object with enabled: true or false")
     want(isinstance(cfg["hosts"], list) and all(isinstance(h, str) and h for h in cfg["hosts"]),
