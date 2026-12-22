@@ -7,7 +7,7 @@ from conftest import git
 
 def test_route_maps_risk_and_surfaces_to_reviewers(project):
     intake = {"decision": "ACCEPT", "risk": "high", "surfaces": ["ui", "security"]}
-    project.config()
+    project.config(screens={"command": "shots"})  # without one the ui reviewer is not routed (test_screens.py)
     project.make_job("001-a", stage="intake", worktree=False, intake=intake)
     d = project.jobs / "001-a"
     (d / "intake.md").write_text("DECISION: ACCEPT\nRISK: high\nSURFACES: ui, security\n\nbody\n")

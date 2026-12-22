@@ -20,8 +20,12 @@ full run, runs every suite once the reviews pass, and a third before the merge.
 **Job**: one issue (a spec with its tickets, or a single ticket) taken through the pipeline, with its state in
 `.factory/jobs/<job-id>/`, its worktree and its branch `factory/<job-id>`. One job is one pull request.
 
-**Look**: a saved picture of a screen the change affects, taken by the project's own screenshot command so the UI
-reviewers see what a user would. Optional; milestone M5.
+**Look**: a saved picture of a screen the change affects, taken by the project's own screenshot command (through the
+Runner, so a remote Host works too) so the UI reviewers see what a user would. Optional: without `screens.command` the UI
+review is not routed. The spec's `## Screens` names them.
+
+**Reference design**: what the built screens are compared with: a folder of images, or a command that saves them. With one,
+each Look comes as a **pair**, `<screen>@<width>.reference.png` and `<screen>@<width>.built.png`.
 
 **Queued**: the stage of a job whose spec names a file that a building job's spec also names. It holds no place and
 waits until that job ends.

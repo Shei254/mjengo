@@ -23,7 +23,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 ## Status
 
 Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes), M2 (`/factory init`) and M3
-(runners) and M4 (trackers: GitHub Issues or markdown files, and a local merge when there is no GitHub remote) and M4b (companion skills) are done. Not built yet, and the plugin says so rather than pretend: screenshots for the UI reviewers (M5), and the opencode and second-account worker add-ons (M6). Today:
+(runners) and M4 (trackers: GitHub Issues or markdown files, and a local merge when there is no GitHub remote) and M4b (companion skills) are done. and M5 (looking at screens: the builder saves the screens a spec names, paired with a reference design, and the UI review runs only when the project has a screenshot command) are done. Not built yet, and the plugin says so rather than pretend: the opencode and second-account worker add-ons (M6). Today:
 GitHub Issues or markdown files as the ticket tracker; checks run on this machine behind a machine-wide queue, or on ssh hosts shared by every
 project's factory; the same content is never tested twice; each job can have its own build caches
 ([docs/config.md](docs/config.md), "Runners").

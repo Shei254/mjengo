@@ -39,7 +39,15 @@ and Glob absolute paths under the worktree. The job folder (`.factory/jobs/<job-
 
 ## Look at it
 
-If the change shows up on a screen, look at it, the way the project's context files and `agent_notes.reviewer-ui`
+When `build.md` has a `## Screens` section, the builder took the screens the spec names with the project's screenshot
+command: Read every picture it lists. With a reference design each screen and width comes as two files,
+`<screen>@<width>.reference.png` and `<screen>@<width>.built.png`: Read both and compare them (layout, spacing, type,
+colour, states, overflow). A line marked NOT SAVED, or a screen the spec names that the listing lacks, is a finding. If the
+listing has no reference, compare the built pictures with the components around them. Report each difference with its
+screen and width, such as `/staff/list at 360px: the filter row wraps; the reference keeps it on one line`. If you
+find that a picture is stale (it doesn't match the branch), say so and don't judge from it.
+
+Otherwise, if the change shows up on a screen, look at it, the way the project's context files and `agent_notes.reviewer-ui`
 say to (a component test that saves the screen, a dev server on your port, a screenshot command). Put any pictures in
 a folder from `mktemp -d`, never in the worktree or the job folder, and Read them. Don't sign in or submit forms
 against real services. If you start a dev server, use your port and stop only the process listening on it

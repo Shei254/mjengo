@@ -3,6 +3,8 @@
 
 Usage: factory-route <job-id>
 
+The `ui` reviewer is dropped when `screens.command` is not set: it judges pictures, and there are none to judge.
+
 Reads `risk` and `surfaces` from intake.md (through job.json), looks them up in
 .factory/config.json's `routing` and `surface_reviewers` tables, and records the result
 in job.json with `factory-job agents`. Prints the agent set.
@@ -16,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import common  # noqa: E402
+import screens  # noqa: E402
 
 try:
     REPO = common.repo_root()
@@ -48,11 +51,14 @@ def main(argv):
         if extra is None:
             die(f"surface {surface!r} isn't in .factory/config.json surface_reviewers ({', '.join(CONFIG['surface_reviewers'])})")
         reviewers.update(extra)
+    reviewers, note = screens.route(CONFIG, reviewers)  # the UI review needs a screenshot command
     agents = {"reviewers": reviewers}
     res = subprocess.run([sys.executable, job_bin, "agents", job_id, json.dumps(agents)], capture_output=True, text=True)
     if res.returncode != 0:
         die(res.stderr.strip())
     print(f"{job_id}: reviewers " + ", ".join(f"{k} {v}" for k, v in reviewers.items()))
+    if note:
+        print(f"{job_id}: {note}")
 
 
 if __name__ == "__main__":

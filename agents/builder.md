@@ -123,7 +123,12 @@ Then verify every acceptance criterion and record the evidence in build.md: the 
 what the page showed.
 
 - Never run a command that rewrites files across the repo, such as a lint `--fix` over everything.
-- For a criterion you can only see on a screen, follow what the context files say about looking at screens. Save any
+- For a criterion you can only see on a screen: when `.factory/config.json` has `screens.command` and the spec has a
+  `## Screens` section, run `factory-screens <job-id>` from the worktree after your last change (it takes the screens the
+  spec names at the configured widths through the project's runner, and with a reference design saves each pair as
+  `<screen>@<width>.reference.png` and `<screen>@<width>.built.png`). Look at the pictures. Paste its listing under
+  `## Screens` in build.md, and mention any line it marks NOT SAVED and why. Exit 2 means the project has no screenshot
+  command: say so in build.md and move on. Otherwise follow what the context files say about looking at screens, saving
   pictures in a folder from `mktemp -d`, never in the worktree or the job folder, and name them in build.md. If the
   project says nothing, say in build.md that the criterion was checked from the code and its tests.
 - If you start a dev server, use your port (from your prompt) and stop only the process listening on it
@@ -186,6 +191,10 @@ The files changed and what each change does.
 
 ## Validation
 The commands you ran and whether each one passed.
+
+## Screens
+Only when you ran `factory-screens`: its listing as printed (one line per screen and width, with the absolute paths of
+the reference and built pictures), and what you saw. Leave the section out otherwise.
 
 ## Log
 ### Round <N>

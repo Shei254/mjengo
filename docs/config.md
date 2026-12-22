@@ -40,7 +40,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `checks.full.parallel` | `false` | Run the suites side by side. |
 | `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
-| `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder or file the builder compares screens with), and the widths to save. Used from M5; `/factory init` records them. |
+| `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, `{"folder": ...}`, or `{"command": ...}` that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |
 | `workers.sources` | `["claude"]` | Who builds. Only Claude exists until the add-ons (ADR 0010); with Claude alone, a queued job writes its `plan.md` while it waits. |
 | `sync.max_attempts` | `3` | How many times a merge's catch-up runs again because the base moved meanwhile, before the job goes to a human. |
 | `repeats.patterns` | `[]` | Extra regular expressions that match a line naming a failing test, with a named group `id` (or `file` and `name`), so "the same test failed twice" works for the project's test tool. Gradle, Vitest/Jest, Playwright, pytest and Go are built in. |
@@ -90,6 +90,48 @@ the start of the next run. The host also needs `flock` and `pkill`. A host that 
 named at the top of the output; when none can be reached the run is reported, not counted. The host needs `rsync`, `bash`
 and GNU `timeout` and `flock`, and has the project's tools installed: ignored files such as `node_modules` are not sent, so a command
 installs what it needs first. `factory-init hosts` lists the hosts and their busy slots.
+
+## Looking at screens
+
+Optional (ADR 0013, 0017). A project that can save pictures of its screens sets `screens.command`; without it the UI
+reviewer `ui` is not routed (`factory-route` leaves it out and says so; it judges pictures, and there are none), and the UX
+reviewer judges from the diff and says so. A project with no screens at all sets `"surface_reviewers": {"ui": null}`, which
+removes the UX review too.
+
+**The spec names the screens.** Its `## Screens` section holds one backtick-quoted route or name per bullet: letters,
+digits, `.`, `_`, `-`, and `/` between parts (`/staff/list`, `settings-dialog`). Anything else (spaces, `..`, quotes, `$`,
+query strings) is refused before any command runs, because the names come from an issue.
+
+**The command.** `factory-screens <job>` (run by the builder) runs `screens.command` in the job's worktree through the
+configured runner (`checks.runner`, local or remote, as the e2e kind), so the pictures come back from a remote host too. The
+command gets:
+
+| Variable | Value |
+| --- | --- |
+| `MJENGO_SCREENS` | the screens' names, space separated (they hold no spaces) |
+| `MJENGO_SIZES` | the widths from `screens.sizes`, space separated |
+| `MJENGO_SCREENS_DIR` | the folder to save into, inside `$MJENGO_ARTIFACTS` |
+
+and saves `<stem>@<width>.png` there (`jpg` and `webp` also do), the stem being the name without its outer slashes and with
+the others as dashes: `/staff/list` is `staff-list`, `/` is `index`. Two names with one stem are refused. Names reach the
+command only through the environment, never spliced into its text.
+
+**The reference design.** `screens.reference` is a folder of images, written as text (`"design"`) or `{"folder": "design"}`,
+relative to the worktree or absolute, named the same way (`<stem>@<width>.png`, or `<stem>.png` for every width); or a
+command, always written `{"command": "..."}`, run the same way with the same variables, that saves the reference's screens
+under those names. A text value is never run: a folder that is not in the worktree (untracked, ignored, mistyped) means
+the screens are taken without a reference, and the script says so.
+
+**The pairs.** In its output folder (default `~/.cache/mjengo/screens/<project>/<job>`, `$MJENGO_CACHE` moves it; never the
+worktree) the script writes `<stem>@<width>.built.png` and, beside it, `<stem>@<width>.reference.png`, plus `screens.md` and
+`screens.json`. It prints the listing, one line per screen and width with the status (`reference and built`, `built`,
+`built (no reference for this screen)`, `NOT SAVED`), which the builder pastes under `## Screens` in build.md. The UI
+reviewer reads every picture it lists, compares each pair and reports each difference with its screen and width.
+`factory-screens --check` says whether the project can take screens (exit 2 when not).
+
+`/factory init` proposes a command from what the project has (a script named `screenshots`, `screens` or `look`;
+Playwright, the Storybook test-runner or Cypress) and never runs it without a yes. Those tools need a test or script of the
+project's that follows the contract above.
 
 ## Per-job build environments
 

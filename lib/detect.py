@@ -320,6 +320,27 @@ def base_branch(repo):
     return (cur or "main"), [f"current branch {cur}" if cur else "no branch found: default"]
 
 
+def screenshot_tool(repo, stacks):
+    """(tool, command) for a screenshot tool the project already has: Playwright, the Storybook test-runner, Cypress.
+    The command is a proposal the user confirms; nothing here runs it."""
+    for s in stacks:
+        if s["kind"] != "node":
+            continue
+        d = repo / s["dir"] if s["dir"] else repo
+        try:
+            pkg = json.loads((d / "package.json").read_text())
+        except (OSError, ValueError):
+            pkg = {}
+        deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
+        if "@playwright/test" in deps or any(d.glob("playwright.config.*")):
+            return "Playwright", at(s["dir"], "npx playwright test --grep \"$MJENGO_SCREENS\"")
+        if "@storybook/test-runner" in deps:
+            return "Storybook test-runner", at(s["dir"], "npx test-storybook")
+        if "cypress" in deps or any(d.glob("cypress.config.*")):
+            return "Cypress", at(s["dir"], "npx cypress run --spec \"cypress/e2e/screens.cy.*\"")
+    return None, None
+
+
 def detect(repo):
     repo = Path(repo)
     evidence, notes = {}, []
@@ -372,11 +393,17 @@ def detect(repo):
         for name in s.get("scripts", {}):
             if re.match(r"(screenshots?|screens|look)\b", name):
                 shot = at(s["dir"], f"{package_manager(repo, repo / s['dir'])[0]} run {shlex.quote(name)}")
+    tool = None
+    if not shot:  # a tool that can take screens, proposed only: init never runs it without a yes
+        tool, shot = screenshot_tool(repo, stacks)
     reference = next((n for n in ("prototype", "design", "designs", "mockups") if (repo / n).is_dir()), None)
     evidence["screens"] = ([f"UI dependencies: {', '.join(ui_deps)}"] if ui_deps else
                            ["index.html at the root"] if has_screens else ["no UI framework found"])
     if shot:
-        evidence["screens"].append(f"screenshot script: {shot}")
+        evidence["screens"].append(f"screenshot {'tool: ' + tool if tool else 'script'}: {shot}")
+    if tool:
+        evidence["screens"].append("the command must save <screen>@<width>.png into $MJENGO_SCREENS_DIR for the names in "
+                                   "$MJENGO_SCREENS (docs/config.md, \"Looking at screens\"): the tool's test or script reads them")
     if reference:
         evidence["screens"].append(f"reference design folder: {reference}/")
 
