@@ -58,7 +58,22 @@ parent issue of at most `max_tickets` tickets that is labeled for the factory.
 after approval.
 
 **Worker source**: somewhere extra coding capacity comes from, besides the builder agent (opencode sessions, a second
-Claude account). Add-ons, milestone M6.
+Claude account). Add-ons, milestone M6; `workers.sources` lists them.
+
+**Foreman**: the agent that stands in for the builder when workers are on: it splits a job into tasks, briefs and reviews
+them, merges what comes back and writes `build.md`. Not a worker: it never claims a task, except one no worker took in time.
+
+**Worker task** (a Task of the queue, in docs/workers.md): one small piece of a job, with a brief and the paths it may change,
+that a worker claims and hands back. Not the software-factory skill's Task (a kind of work such as intake or review); the
+queue's tasks are the pieces the build step is split into.
+
+**Lease**: a worker's claim of a task, valid until its last heartbeat plus `workers.lease_minutes`. Without a heartbeat the
+task is free again.
+
+**Ledger**: the append-only list of every worker attempt (task, model, tokens if known, duration, outcome) and the foreman's
+verdicts. The ranking's slots and the guards read it.
+
+**Ranking**: `.factory/workers/ranking.json`: the models in order, best first, each with the number of claims it may hold at once.
 
 **Worktree**: the job's own checkout of its branch, in `.factory/worktrees/<job-id>`, so jobs never touch each other or
 the user's checkout.

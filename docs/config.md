@@ -41,7 +41,14 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
 | `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, `{"folder": ...}`, or `{"command": ...}` that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |
-| `workers.sources` | `["claude"]` | Who builds. Only Claude exists until the add-ons (ADR 0010); with Claude alone, a queued job writes its `plan.md` while it waits. |
+| `workers.sources` | `["claude"]` | Who builds. `"opencode"` turns on the worker add-on: the task queue and the foreman agent ([workers.md](workers.md), ADR 0010 and 0018); `"claude-account"` is for the second account's worker (a later part). With Claude alone, a queued job writes its `plan.md` while it waits. |
+| `workers.lease_minutes` | `20` | A worker's claim runs out this long after its last heartbeat; the task is then free again. |
+| `workers.max_minutes` | `60` | One claim lasts at most this long, heartbeats or not. |
+| `workers.max_attempts` | `3` | Failed attempts a task gets before it is blocked for the foreman (or handed to the `claude` harness when `claude-account` is a source). |
+| `workers.same_failure_limit` | `2` | The same normalised failure this many times in a row blocks the task for the foreman. |
+| `workers.fallback_minutes` | `30` | A ready task no worker claimed for this long is built by the foreman itself. |
+| `workers.default_slots` | `4` | Open claims per model when `.factory/workers/ranking.json` doesn't say. |
+| `workers.pause_minutes` | `5` | How long a model that hit a rate limit rests. |
 | `sync.max_attempts` | `3` | How many times a merge's catch-up runs again because the base moved meanwhile, before the job goes to a human. |
 | `repeats.patterns` | `[]` | Extra regular expressions that match a line naming a failing test, with a named group `id` (or `file` and `name`), so "the same test failed twice" works for the project's test tool. Gradle, Vitest/Jest, Playwright, pytest and Go are built in. |
 | `repeats.transient` | `[]` | Extra regular expressions for lines that mean the run never reached the tests (a host down, a queue timeout). Such a run never counts as the same failure. |

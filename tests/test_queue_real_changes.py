@@ -94,4 +94,6 @@ def test_a_project_with_workers_does_not_plan_in_the_queue(load, project, capsys
     project.make_job("001-a", stage="build", worktree=False, spec=spec_with("src/a.py"))
     project.make_job("002-b", stage="queued", worktree=False, spec=spec_with("src/a.py"))
     assert jm.has_workers()
+    assert queue_rows(jm, capsys)[-1][0] == "split"  # its foreman starts the tasks that avoid the held files (docs/workers.md)
+    (project.jobs / "002-b" / "split.started").write_text("now\n")
     assert queue_rows(jm, capsys)[-1][0] == "wait"

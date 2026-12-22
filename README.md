@@ -23,7 +23,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 ## Status
 
 Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes), M2 (`/factory init`) and M3
-(runners) and M4 (trackers: GitHub Issues or markdown files, and a local merge when there is no GitHub remote) and M4b (companion skills) are done. and M5 (looking at screens: the builder saves the screens a spec names, paired with a reference design, and the UI review runs only when the project has a screenshot command) are done. Not built yet, and the plugin says so rather than pretend: the opencode and second-account worker add-ons (M6). Today:
+(runners) and M4 (trackers: GitHub Issues or markdown files, and a local merge when there is no GitHub remote) and M4b (companion skills) are done. and M5 (looking at screens: the builder saves the screens a spec names, paired with a reference design, and the UI review runs only when the project has a screenshot command) are done. M6 is half built: the opencode worker add-on (a task queue with a ledger, model ranking and hang and repeat guards, the foreman agent, the worker prompt; off unless `workers.sources` lists `opencode`, [docs/workers.md](docs/workers.md)). Not built yet, and the plugin says so rather than pretend: the second Claude account's worker and the retro (the rest of M6). Today:
 GitHub Issues or markdown files as the ticket tracker; checks run on this machine behind a machine-wide queue, or on ssh hosts shared by every
 project's factory; the same content is never tested twice; each job can have its own build caches
 ([docs/config.md](docs/config.md), "Runners").
@@ -88,13 +88,15 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | Path | |
 | --- | --- |
 | `skills/factory/SKILL.md` | the orchestrator: every step, in order |
-| `agents/` | intake, spec-writer, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
-| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-issue`, `factory-metrics`, `factory-dashboard` |
+| `agents/` | intake, spec-writer, builder, foreman (with the worker add-on), reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
+| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-issue`, `factory-metrics`, `factory-dashboard` |
 | `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
 | `lib/` | the shared Python modules: settings, the checks seam, the ticket tracker and code-host seams |
 | `GLOSSARY.md` | the words this project uses, and where they differ from the companion's software-factory vocabulary |
 | `docs/adr/` | why it is built this way |
 | `docs/companions.md` | the optional companion plugin |
+| `docs/workers.md` | the worker add-on: queue, ranking, guards, the opencode prompt |
+| `workers/`, `examples/opencode-agents.json`, `examples/ranking.json` | the worker playbook and brief template, the prompt, an opencode config and a ranking to copy |
 
 ## Develop it
 
