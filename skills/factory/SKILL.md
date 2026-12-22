@@ -107,7 +107,7 @@ put the detail there for the next agent and for the human, not for you. Your con
 ## Spawning agents
 
 Spawn every agent with the Agent tool, in the background, with `subagent_type` set to the agent's name. The plugin's
-name prefixes its agents (`software-factory-multi:builder`); if the Agent tool lists them bare, use the bare name. Pass
+name prefixes its agents (`mjengo:builder`); if the Agent tool lists them bare, use the bare name. Pass
 `model` from `job.json` `agents` for the reviewers, and never for intake, spec-writer, builder or approver: their
 frontmatter sets it. Each agent replies with one line; you are notified when it finishes, and you advance that job
 then. While agents run, don't poll and don't wait: end your turn with a one-line status.

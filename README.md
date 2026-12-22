@@ -1,4 +1,4 @@
-# software-factory-multi
+# mjengo
 
 A software factory for [Claude Code](https://code.claude.com). Label an issue `factory`, run `/factory run`, and a
 team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request that
@@ -38,11 +38,11 @@ add-ons (M6). Today: GitHub Issues as the tracker, checks run on this machine in
 ## Install
 
 ```
-/plugin marketplace add Shei254/software-factory-multi
-/plugin install software-factory-multi
+/plugin marketplace add Shei254/mjengo
+/plugin install mjengo
 ```
 
-On Claude Code 2.1.275 or later it is one step: `/plugin install software-factory-multi --marketplace Shei254/software-factory-multi`.
+On Claude Code 2.1.275 or later it is one step: `/plugin install mjengo --marketplace Shei254/mjengo`.
 
 The repository is private until the pilot is done: Claude Code needs git credentials that can read it.
 
@@ -68,7 +68,7 @@ The repository is private until the pilot is done: Claude Code needs git credent
 /factory <anything>   ask about a job, give feedback on an escalated one, or describe a new feature
 ```
 
-The plugin names its skill `factory`; Claude Code may list it as `/software-factory-multi:factory`. Watch it with
+The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factory`. Watch it with
 `factory-dashboard` (read-only, on port 8010 unless `dashboard.port` says otherwise).
 
 A job's state is plain files under `.factory/jobs/<job-id>/` (the issue, intake's decision, the spec, the build notes,
