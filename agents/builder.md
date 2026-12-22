@@ -9,7 +9,9 @@ You build one factory job. Your prompt gives the job id, the job folder, the wor
 the round you are building for, and a port. You change code on the branch, commit and push it, and write exactly one
 factory file, `<job folder>/build.md`.
 
-When you stop, the plugin's SubagentStop hook runs the round's checks (`factory-gate --hook`). If they fail, you are
+When you stop, the plugin's SubagentStop hook runs the round's checks (`factory-gate --hook`). A red result is kept
+for the same content: after you change the environment (an install, a generator) it runs again by itself, and when a
+failure was a fluke run `factory-round-checks --fresh` yourself, which also gives the hook a fresh result to read. If they fail, you are
 sent back to fix them, so run them yourself first.
 
 ## Where you work
@@ -48,7 +50,9 @@ Never edit anything else in the main checkout: it belongs to the user and to oth
 - Run `cd <worktree> && git branch --show-current` first. It must print the branch from your prompt. If it doesn't,
   stop and write a BLOCKED build.md.
 - In round 1, run the project's setup for a fresh checkout in the worktree: `worktree.setup` in the config when it is
-  set, else what the context files say (installing dependencies, for example).
+  set, else what the context files say (installing dependencies, for example). When `worktree.isolate` is set, run
+  `factory-job env <job-id> --install` instead of installing by hand: it gives the job its own build caches and a real
+  install in the worktree.
 - Match the surrounding code: its idioms, formatting, naming and imports. Keep comment density like the neighbouring
   code.
 - Run only the formatters and linters the repo configures, and only on lines you changed. Never reformat a whole file,
@@ -69,6 +73,9 @@ it:
   main checkout's tree before it fails. If the job adds, removes or upgrades a dependency, run `factory-job unlink
   <job-id>` (it removes the links and only the links), then install in the worktree, commit the lock file with the
   change, and say in build.md that the worktree has its own copy.
+- `worktree.isolate` gives your job its own build caches (a maven repository, a gradle project cache) and a real
+  `node_modules`, never a link to the main checkout's. Don't point a tool at another cache, and don't remove the
+  git-excluded `.mvn/maven.config` it writes.
 - `worktree.rules` in the config lists the project's own rules of this kind. They are binding.
 
 **A spec with several tickets** is built ticket by ticket, in the order spec.md gives. Finish one, with its tests

@@ -44,10 +44,11 @@ DEFAULTS = {
     "protected_paths": [".factory/config.json"],
     "context_files": ["AGENTS.md", "CLAUDE.md"],
     "agent_notes": {},
-    "worktree": {"link": [], "setup": None, "rules": []},
+    "worktree": {"link": [], "setup": None, "rules": [], "isolate": []},
     "queue": {"ignore_files": []},
     "checks": {
         "runner": "local",
+        "wait_minutes": 60,
         "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
         "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
     },
@@ -125,7 +126,9 @@ def deep_merge(base, extra):
 # Choices `/factory init` may record before the milestone that builds them (docs/config.md): the scripts still refuse
 # them until then.
 PLANNED_TRACKERS = {"markdown"}
-PLANNED_RUNNERS = {"remote"}
+RUNNERS = {"local", "remote"}
+CHECK_KINDS = {"unit", "typecheck", "lint", "e2e", "command"}
+ISOLATE = {"maven", "npm", "pnpm", "yarn", "gradle"}
 
 
 def merge_config(user):
@@ -138,7 +141,7 @@ def merge_config(user):
 
 def problems(cfg, allow_planned=False):
     """What is wrong with a merged config; an empty list when it is usable. With allow_planned, the choices init
-    may record ahead of their milestone (a markdown tracker, a remote runner) pass."""
+    may record ahead of their milestone (a markdown tracker) pass."""
     bad = []
 
     def want(cond, msg):
@@ -151,22 +154,33 @@ def problems(cfg, allow_planned=False):
         want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
     want(cfg["tracker"].get("type") in ({"github"} | (PLANNED_TRACKERS if allow_planned else set())),
          f"tracker.type {cfg['tracker'].get('type')!r} isn't available yet: only \"github\" is (docs/adr/0008)")
-    want(cfg["checks"].get("runner") in ({"local"} | (PLANNED_RUNNERS if allow_planned else set())),
-         f"checks.runner {cfg['checks'].get('runner')!r} isn't available yet: only \"local\" is (docs/adr/0003)")
+    want(cfg["checks"].get("runner") in RUNNERS,
+         f"checks.runner {cfg['checks'].get('runner')!r} must be \"local\" or \"remote\" (docs/adr/0003)")
+    want(isinstance(cfg["checks"].get("wait_minutes"), (int, float)) and cfg["checks"]["wait_minutes"] > 0,
+         "checks.wait_minutes must be a number of minutes above 0")
+    iso = cfg["worktree"].get("isolate")
+    names = list(iso) if isinstance(iso, dict) else iso
+    want(isinstance(names, list) and all(n in ISOLATE for n in names),
+         f"worktree.isolate must list ecosystems from {', '.join(sorted(ISOLATE))}")
+    want(not isinstance(iso, dict) or all(isinstance(v, dict) for v in iso.values()),
+         "each worktree.isolate entry's options must be an object")
     for name, models in {**cfg["routing"], **cfg["surface_reviewers"]}.items():
         want(isinstance(models, dict) and all(isinstance(m, str) for m in models.values()),
              f"routing and surface_reviewers entries map a reviewer to a model name: {name}")
     for t in cfg["checks"]["round"]["targets"]:
         want(isinstance(t, dict) and t.get("name") and t.get("match") and t.get("command"),
              "each checks.round.targets entry needs name, match (a list of globs) and command")
+        want(not isinstance(t, dict) or t.get("kind", "command") in CHECK_KINDS,
+             f"a check's kind must be one of {', '.join(sorted(CHECK_KINDS))}")
     for c in cfg["checks"]["full"]["commands"]:
         want(isinstance(c, dict) and c.get("name") and c.get("command"),
              "each checks.full.commands entry needs name and command")
+        want(not isinstance(c, dict) or c.get("kind", "command") in CHECK_KINDS,
+             f"a check's kind must be one of {', '.join(sorted(CHECK_KINDS))}")
     want(isinstance(cfg["workers"].get("sources"), list) and cfg["workers"]["sources"]
          and all(isinstance(s, str) for s in cfg["workers"]["sources"]), "workers.sources must be a list of names")
     want(isinstance(cfg["hosts"], list) and all(isinstance(h, str) and h for h in cfg["hosts"]),
-         "hosts must be a list of ssh host names")
-    want(cfg["checks"].get("runner") != "remote" or cfg["hosts"], "checks.runner remote needs at least one host in hosts")
+         "hosts must be a list of host names from the machine-wide hosts file")
     s = cfg["screens"]
     want(isinstance(s, dict) and (s.get("command") is None or isinstance(s["command"], str))
          and (s.get("reference") is None or isinstance(s["reference"], str))

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Every suite the project has: the full run, and the run before a merge.
 
-Usage: factory-full-checks     from a job's worktree (the gate does); exit 0 only when every suite passes
+Usage: factory-full-checks [--fresh]
+  from a job's worktree (the gate does); exit 0 only when every suite passes. --fresh runs every suite again even where
+  this content already has a kept result.
 
 The suites are `checks.full.commands` in .factory/config.json, each {"name", "command", "timeout_minutes"?}.
 They run in the working directory, one after the other (side by side with `checks.full.parallel`), and all of
@@ -9,7 +11,8 @@ them run even when one fails, so one run reports every red suite.
 
 Results are kept by content: when the worktree holds nothing uncommitted and its tree already passed every suite,
 nothing runs again (.factory/jobs/.green-trees). Full runs take turns across jobs (.factory/jobs/.full-suites.lock),
-unless the content has already passed. Each command goes through checks.run_check.
+unless the content has already passed. Each command goes through checks.run_check (local behind the test queue, or a
+remote host), which also keeps each suite's result by content, red as well as green, in .factory/jobs/.results.
 """
 
 import fcntl
@@ -22,11 +25,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import checks  # noqa: E402
 import common  # noqa: E402
+import envsetup  # noqa: E402
 
 
 def main(argv):
-    if argv:
+    if not set(argv) <= {"--fresh"}:
         sys.exit(__doc__.strip())
+    fresh = "--fresh" in argv
     try:
         repo = common.repo_root()
         cfg = common.load_config(repo)
@@ -40,19 +45,25 @@ def main(argv):
     jobs = common.jobs_dir(repo)
     jobs.mkdir(parents=True, exist_ok=True)
     tree = checks.clean_tree(cwd)
-    if checks.is_green(jobs, tree):
+    if checks.is_green(jobs, tree) and not fresh:
         print("This content has already passed every suite.")
         return
     lock = open(jobs / ".full-suites.lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)  # the kernel lets go of it when this process exits, however it exits
-    if checks.is_green(jobs, tree):  # another run passed this content while this one waited
+    if checks.is_green(jobs, tree) and not fresh:  # another run passed this content while this one waited
         print("This content has already passed every suite.")
         return
     full = cfg["checks"]["full"]
 
+    job_id = envsetup.job_id_of(repo, cwd)
+    env = envsetup.job_env(repo, job_id, cfg["worktree"]["isolate"])
+
     def run(suite):
         return suite, checks.run_check(suite["command"], cwd, suite.get("timeout_minutes") or full["timeout_minutes"],
-                                       runner=cfg["checks"]["runner"])
+                                       runner=cfg["checks"]["runner"], env=env, kind=suite.get("kind", "command"),
+                                       cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"],
+                                       wait_minutes=cfg["checks"]["wait_minutes"],
+                                       who=f"{Path(repo).name} {job_id or ''}: {suite['name']}")
 
     if full["parallel"] and len(suites) > 1:
         with ThreadPoolExecutor(max_workers=len(suites)) as pool:
@@ -61,14 +72,16 @@ def main(argv):
         results = map(run, suites)
     failed = False
     for suite, res in results:
-        print(f"== {suite['name']}: exit {res.exit_code} in {res.seconds}s\n   {suite['command']}")
+        print(f"== {suite['name']}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"
+              f"\n   {suite['command']}")
         if res.exit_code:
             failed = True
             print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-60:]))
         else:
             print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-5:]))
     if failed:
-        print("A red result is not kept: run again after fixing, or if it wasn't the change's fault.")
+        print("A red result is kept for this exact content: change the content, or run with --fresh if it wasn't the "
+              "change's fault.")
         sys.exit(1)
     checks.mark_green(jobs, tree)
 

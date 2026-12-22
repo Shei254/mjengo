@@ -26,16 +26,18 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `agent_notes` | `{}` | Extra binding rules for one agent, by name: `intake`, `spec-writer`, `builder`, `reviewer-code`, `reviewer-security`, `reviewer-ux`, `reviewer-ui`, `approver`. A string each. This is where a project says what it is for, where its security hot spots are, what must always go to a human, how to look at a screen. |
 | `worktree.link` | `[]` | Globs from the main checkout (for example `node_modules`, `apps/*/node_modules`) linked into each new worktree so a build there doesn't install them again. `factory-job unlink <job>` removes the links, and only them. |
 | `worktree.setup` | `null` | The command the builder runs once in a fresh worktree (round 1). When null, the context files say. |
+| `worktree.isolate` | `[]` | Cache isolation per ecosystem, from `maven`, `npm`, `pnpm`, `yarn`, `gradle`: a list, or an object with options per ecosystem (see "Per-job build environments"). `/factory init` proposes it from what it detects. |
 | `worktree.rules` | `[]` | Strings: the project's rules for keeping a worktree build out of shared caches (ADR 0007). Binding for the builder. |
 | `queue.ignore_files` | `[]` | Globs of files a spec's `## Files` list may name without making jobs wait for each other (a changelog, a glossary). |
-| `checks.runner` | `"local"` | Where checks run. Only `local` exists: bash, in the job's worktree, on this machine (ADR 0003). `/factory init` can record `remote` (with `hosts`), which the scripts refuse until M3. |
-| `checks.round.targets` | `[]` | The tests a change touches. A list of `{"name", "match": [globs], "command", "timeout_minutes"?}`. A target runs when a changed file matches; `{files}` in the command is the matching changed files that still exist, quoted. Changed files no target matches are listed as covered only by the full run. With no targets, the full suites stand in. |
+| `checks.runner` | `"local"` | Where checks run (ADR 0003, 0015). `local`: bash in the job's worktree on this machine, heavy and e2e runs taking their turn in the machine-wide test queue. `remote`: on a host from the hosts file, see "Runners" below. |
+| `checks.wait_minutes` | `60` | How long a remote run waits for a free slot before it gives up (not a result; nothing is kept). |
+| `checks.round.targets` | `[]` | The tests a change touches. A list of `{"name", "match": [globs], "command", "timeout_minutes"?, "kind"?}`. A target runs when a changed file matches; `{files}` in the command is the matching changed files that still exist, quoted. Changed files no target matches are listed as covered only by the full run. With no targets, the full suites stand in. |
 | `checks.round.timeout_minutes` | `90` | Per command, unless the target says. |
 | `checks.round.parallel` | `false` | Run the matching targets side by side. |
-| `checks.full.commands` | `[]` | Every suite: a list of `{"name", "command", "timeout_minutes"?}`. All run even when one fails. Results are kept by content (ADR 0004). |
+| `checks.full.commands` | `[]` | Every suite: a list of `{"name", "command", "timeout_minutes"?, "kind"?}`. All run even when one fails. Results are kept by content (ADR 0004). |
 | `checks.full.timeout_minutes` | `180` | Per command, unless the suite says. |
 | `checks.full.parallel` | `false` | Run the suites side by side. |
-| `hosts` | `[]` | ssh host names of remote dev servers. Recorded by `/factory init`; runners that use them arrive in M3. |
+| `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
 | `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder or file the builder compares screens with), and the widths to save. Used from M5; `/factory init` records them. |
 | `workers.sources` | `["claude"]` | Who builds. Only Claude exists until the add-ons (ADR 0010); with Claude alone, a queued job writes its `plan.md` while it waits. |
 | `sync.max_attempts` | `3` | How many times a merge's catch-up runs again because the base moved meanwhile, before the job goes to a human. |
@@ -44,6 +46,61 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `ports.base`, `ports.step` | `6100`, `10` | Agents that start a dev server get `base + step·n` (n is the job's number), one more for the UX reviewer, two for the UI reviewer. |
 | `dashboard.port` | `8010` | `factory-dashboard`'s port. |
 | `prices_usd_per_mtok` | the Claude 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens. A model with no price counts as free and is listed in the job's `unpriced_models`. |
+
+## Runners
+
+A check's `kind` (`unit`, `typecheck`, `lint`, `e2e`, or the default `command`) picks its slot: `typecheck` and `lint` are
+light, `e2e` is e2e, the rest heavy.
+
+**Content keys.** Each run is keyed by a hash of the command and of every tracked and every untracked-not-ignored file of
+the worktree as it is (uncommitted edits included). The same key is never run twice: the result, red or green, is kept in
+`.factory/jobs/.results/` for the project. A red result is reused only while the ignored files a check can depend on
+(installed dependencies, generated code, build output; not caches such as `__pycache__`) are as they were, so an install or a
+generator run gives the check a new run. `--fresh` on `factory-round-checks`, `factory-full-checks` or `factory-gate`, or
+`MJENGO_FRESH=1` (also in front of `factory-job full` and `merge`), asks for a new run in any case. A run that never reached the tests (the queue or the hosts gave up, a timeout) is not kept. The command saves what it
+wants kept (screenshots, reports) in `$MJENGO_ARTIFACTS`; the folder comes back with the result.
+
+**Local.** The command runs with bash in the worktree. Heavy and e2e runs go through `test-queue`, an flock on
+`~/.cache/test-queue/lock`, so one heavy run happens at a time across every project and session on the machine; it gives up
+after 30 minutes (`TEST_QUEUE_WAIT` seconds) with exit 75, and `test-queue status` shows who holds it. The plugin ships one
+(`bin/test-queue`); an executable `~/.local/bin/test-queue` (or `$MJENGO_TEST_QUEUE`) is used instead when it exists, and the
+two share the lock file. The time limit starts when the command does, not while it waits for the queue.
+
+**Remote.** Hosts are listed once per machine in `~/.config/mjengo/hosts.json` (`$MJENGO_HOSTS` overrides):
+
+```json
+{"hosts": [{"name": "dev1", "ssh": "user@dev1.example", "identity": "~/.ssh/dev1", "workdir": "/srv/mjengo",
+            "slots": {"light": 4, "heavy": 1, "e2e": 1}}]}
+```
+
+`ssh` is a user@host or a name from the ssh config (no spaces, no leading `-`), `identity` is optional, `workdir` an absolute
+path on the host, and `slots` how many runs of each kind may use the host at once (default 1 each). One scheduler per machine
+(state in `~/.local/state/mjengo/`, flock) gives each run a free slot of its kind on the least busy host, so every project's
+factory shares the hosts without overlap; a run waits for a slot up to `checks.wait_minutes`. A slot is a lock the kernel
+drops when its run ends, however it ends. The run sends the worktree's files as they are (tracked plus untracked-not-ignored, never `.git`
+or ignored files) with rsync over ssh to `<workdir>/runs/<id>`, runs the command there under `timeout` with the output streamed
+back, fetches the artifacts folder, and removes the run's folder. The command gets no terminal and is tied to the connection (a
+wrapper on the host kills its session when the ssh connection's input ends, so a killed factory process leaves nothing
+running); it runs with `CI=1`, `NO_COLOR=1` and `FORCE_COLOR=0`, and runs under `flock` on a
+per-slot lock file in `<workdir>/slots/`, so the slot is free on the host only when its earlier command is gone; a run
+waits up to 10 minutes for it and is then reported, not counted. Run folders whose stamp is older than 12 hours are swept at
+the start of the next run. The host also needs `flock` and `pkill`. A host that can't be reached is skipped for a minute and
+named at the top of the output; when none can be reached the run is reported, not counted. The host needs `rsync`, `bash`
+and GNU `timeout` and `flock`, and has the project's tools installed: ignored files such as `node_modules` are not sent, so a command
+installs what it needs first. `factory-init hosts` lists the hosts and their busy slots.
+
+## Per-job build environments
+
+`worktree.isolate` keeps one job's builds away from the user's caches and from other jobs. Each entry is an ecosystem name, or
+an object key with options (`cache`: the folder for the job caches, default `~/.cache/mjengo` or `$MJENGO_CACHE`):
+
+| Ecosystem | What a job gets |
+| --- | --- |
+| `maven` | A git-excluded `.mvn/maven.config` with `-Dmaven.repo.local=<cache>/maven/<project>/<job>` and `-Dmaven.repo.local.tail=~/.m2/repository` (option `shared` changes the tail). Needs Maven 3.9+; an older one is reported and not isolated, and a tracked `.mvn/maven.config` is never overwritten. |
+| `npm`, `pnpm`, `yarn` | A real install in the worktree from the package manager's shared download cache (option `dirs`: folders to install in, default the root). Any `node_modules` link in the worktree is removed first, only links, and nothing is ever linked to the main checkout's folder. `factory-job env <job> --install` runs the install. |
+| `gradle` | Its own project cache folder, `-Dorg.gradle.projectcachedir` set through `GRADLE_OPTS` for the job's checks. |
+
+The worktree is set up when it is created (`factory-job env <job>` repeats it), and the job's cache folders are removed when the job ends.
 
 ## The spec's `## Files` section
 

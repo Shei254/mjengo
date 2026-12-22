@@ -4,6 +4,7 @@
 Usage:
   factory-round-checks            run them from a job's worktree; exit 0 only when all pass
   factory-round-checks --list     print the commands and what is left to the full run
+  factory-round-checks --fresh    run them again even where this content already has a result
 
 What "touches" means is the project's: `checks.round.targets` in .factory/config.json is a list of
   {"name": "back end", "match": ["backend/**"], "command": "cd backend && ./gradlew test", "timeout_minutes": 30}
@@ -15,7 +16,10 @@ at all, the full suites (`checks.full.commands`) stand in; with neither, this fa
 From the second round on, only what changed since the last round that passed counts: the rest of the branch has
 already passed. A round is judged on these, and every suite (factory-full-checks) runs once every reviewer has
 passed, on the branch merged with the latest base (`factory-job full`). Nothing merges without it.
-Each command goes through checks.run_check, in the job's worktree.
+Each command goes through checks.run_check, in the job's worktree: on this machine behind the test queue, or on a
+remote host (checks.runner). The same content and command is never run twice: the result, red or green, is kept in
+.factory/jobs/.results until --fresh asks for a new run. A target may say its "kind" (unit, typecheck, lint, e2e)
+so the runner picks the right slot.
 """
 
 import os
@@ -28,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import checks  # noqa: E402
 import common  # noqa: E402
+import envsetup  # noqa: E402
 
 
 def git(*args):
@@ -88,8 +93,9 @@ def full_standins(cfg):
 
 
 def main(argv):
-    if argv not in ([], ["--list"]):
+    if not set(argv) <= {"--list", "--fresh"}:
         sys.exit(__doc__.strip())
+    fresh, listing = "--fresh" in argv, "--list" in argv
     try:
         repo = common.repo_root()
         cfg = common.load_config(repo)
@@ -99,7 +105,7 @@ def main(argv):
     cwd = git("rev-parse", "--show-toplevel").strip()
     job_id = os.environ.get("FACTORY_JOB") or Path(cwd).name
     tree = checks.clean_tree(cwd)
-    if checks.is_green(jobs, tree):
+    if checks.is_green(jobs, tree) and not fresh:
         print("This content has already passed every suite.")
         return
     targets = cfg["checks"]["round"]["targets"]
@@ -116,15 +122,20 @@ def main(argv):
                      "in .factory/config.json (docs/config.md in the plugin).")
         print("No checks.round.targets: running the full suites as the round's checks.")
     rconf = cfg["checks"]["round"]
-    if argv:
+    if listing:
         for name, command, _ in commands:
             print(f"{name}: {command}")
         return
 
+    kinds = {t["name"]: t.get("kind", "command") for t in [*targets, *cfg["checks"]["full"]["commands"]]}
+    env = {**envsetup.job_env(repo, job_id, cfg["worktree"]["isolate"]), "FACTORY_JOB": job_id}
+
     def run(item):
         name, command, minutes = item
         return item, checks.run_check(command, cwd, minutes or rconf["timeout_minutes"],
-                                      runner=cfg["checks"]["runner"], env={"FACTORY_JOB": job_id})
+                                      runner=cfg["checks"]["runner"], env=env, kind=kinds.get(name, "command"),
+                                      cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"],
+                                      wait_minutes=cfg["checks"]["wait_minutes"], who=f"{Path(repo).name} {job_id}: {name}")
 
     failed = False
     if rconf["parallel"] and len(commands) > 1:
@@ -133,12 +144,18 @@ def main(argv):
     else:
         results = map(run, commands)  # lazily, one after the other
     for (name, command, _), res in results:
-        print(f"== {name}: exit {res.exit_code} in {res.seconds}s\n   {command}")
+        print(f"== {name}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"
+              f"\n   {command}")
         if res.exit_code:
             failed = True
             print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-25:]))
-            if res.exit_code == 75:
-                print("   The machine-wide test queue gave up waiting (exit 75). Run this again when it is free.")
+            if res.exit_code == 75 or res.infra:
+                print("   The run never reached the tests (the queue or the hosts were not available). Run this again when "
+                      "they are free; this result is not kept.")
+            elif res.cached:
+                print("   This red result is kept for this exact content: run with --fresh to run it again.")
+            if res.artifacts:
+                print(f"   artifacts: {res.artifacts}")
     sys.exit(1 if failed else 0)
 
 
