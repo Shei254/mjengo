@@ -13,14 +13,13 @@ TESTED_SHA = "6634aff3416b6cd9cc6ac825ab68349096ff35eb"
 INSTALL = [f"claude plugin install {PLUGIN}@claude-plugins-official"]
 INSTALL_FROM_MARKETPLACE = [f"claude plugin marketplace add {REPO}", f"claude plugin install {PLUGIN}@mattpocock"]
 
-# Agent name -> the companion skills it may use, in the order its prompt names them.
+# Agent name -> the companion skills it may use, in the order its prompt names them. Only skills a model can load are
+# listed: to-spec, to-tickets, triage and grill-with-docs are marked person-only by the companion, so no agent names them.
 USES = {
     "builder": ["tdd", "diagnosing-bugs"],
-    "spec-writer": ["to-spec", "to-tickets"],
-    "intake": ["triage"],
     "reviewer-code": ["code-review", "codebase-design"],
     "retro": ["writing-for-agents"],  # the retro agent arrives with the worker add-ons (M6)
-    "orchestrator": ["grill-with-docs"],  # sharpening a new feature before its issue is created
+    "orchestrator": ["grilling"],  # sharpening a new feature before its issue is created
 }
 
 

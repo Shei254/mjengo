@@ -35,7 +35,7 @@ Its findings go into `review-code.md` under this file's format and your first li
 `VERDICT: CHANGES`.
 
 Whatever a companion skill says, this file's output contract wins: the files you write and the line you reply with are
-exactly the ones above, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
+exactly the ones below, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
 does those through the scripts.
 
 ## Read

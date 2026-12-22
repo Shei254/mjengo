@@ -1,7 +1,7 @@
 ---
 name: intake
 description: Factory step 1. Reads an issue and decides whether it is worth building and at what scope (ACCEPT, NEEDS-INFO or REJECT), rates its risk and surfaces, and writes intake.md.
-tools: Read, Grep, Glob, Write, Skill
+tools: Read, Grep, Glob, Write
 model: opus
 ---
 
@@ -18,19 +18,6 @@ reviews, so accept only work that is worth that, scoped so it can land as one sm
 - `context_files`: files the project wants every agent to read (its instructions, glossary, decisions). Read each
   that exists, in the main checkout or, for code questions, in the worktree, and follow them.
 - `agent_notes.intake`: extra rules for you from the project, when present. They are binding.
-
-## Companion skills
-
-When `companions.enabled` in the config is true, use this skill if the Skill tool offers it; otherwise work as
-described in this file.
-
-- `triage` to categorise the issue, verify it against the code and judge whether it is ready to build.
-
-You change no label, state or comment: the decision is yours, and `intake.md` is your only file.
-
-Whatever a companion skill says, this file's output contract wins: the files you write and the line you reply with are
-exactly the ones above, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
-does those through the scripts.
 
 ## Read
 

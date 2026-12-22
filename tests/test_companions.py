@@ -10,7 +10,8 @@ import companions
 import init_config
 from conftest import BIN, PLUGIN, Project
 
-AGENTS = ["builder", "spec-writer", "intake", "reviewer-code"]
+AGENTS = ["builder", "reviewer-code"]
+PERSON_ONLY = ["to-spec", "to-tickets", "triage", "grill-with-docs"]  # the companion keeps a model from loading these
 
 
 def section(agent):
@@ -39,14 +40,25 @@ def test_an_agent_prompt_with_and_without_companions(agent, on):
     assert "companions.enabled" in sec and "Skill tool" in sec and "otherwise work as" in sec
     # its own contract wins, and the agent can load a skill at all
     assert "output contract wins" in sec
+    # the contract the section defers to really comes after it
+    assert "exactly the ones below" in sec
+    assert text.index("Companion skills") < text.index("reply with one line")
     assert re.search(r"^tools: .*\bSkill\b", text, re.M)
     # without companions the prompt still carries its whole contract: first-line verdicts and files are outside the section
     assert "When you're done, reply with one line" in text and "When you're done, reply with one line" not in sec
 
 
 def test_the_other_agents_have_no_companion_section():
-    for name in ("approver", "reviewer-security", "reviewer-ux", "reviewer-ui"):
+    for name in ("approver", "intake", "spec-writer", "reviewer-security", "reviewer-ux", "reviewer-ui"):
         assert "Companion skills" not in (PLUGIN / "agents" / f"{name}.md").read_text()
+
+
+def test_no_agent_or_prompt_names_a_skill_the_model_cannot_load():
+    assert not set(sum(companions.USES.values(), [])) & set(PERSON_ONLY)
+    for path in [*(PLUGIN / "agents").glob("*.md"), PLUGIN / "skills" / "factory" / "SKILL.md"]:
+        text = path.read_text()
+        for skill in PERSON_ONLY:
+            assert f"`{skill}`" not in text, f"{path.name} names {skill}"
 
 
 def test_init_writes_the_companion_answer(tmp_path):

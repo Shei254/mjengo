@@ -2,7 +2,9 @@
 
 The words this project uses. Definitions only; how each works is in the code and in docs/adr/.
 
-mjengo adopts the vocabulary of the software-factory skill of the [companion plugin](docs/companions.md) (Task, Trigger,
+mjengo adopts the vocabulary of the `software-factory` skill (`skills/in-progress/software-factory` in mattpocock/skills at the
+commit of [docs/companions.md](docs/companions.md); the skill is not part of the installed companion plugin, only a source of
+words) (Task, Trigger,
 Run, Runner, Ticket tracker, Git host, Orchestrator, Observability platform) where its meaning fits. Where it does not,
 this file keeps mjengo's own word and says so under **Clashes**, at the end.
 

@@ -50,8 +50,7 @@ The repository is private until the pilot is done: Claude Code needs git credent
 ## Companion skills
 
 mjengo works alone. It can also use the [mattpocock/skills](https://github.com/mattpocock/skills) plugin (MIT) when it is
-installed: the builder then uses its TDD and bug-diagnosis skills, the spec-writer its spec and ticket skills, intake its
-triage skill and the code reviewer its review and design skills. `/factory init` offers to install it and asks first. It
+installed: the builder then uses its TDD and bug-diagnosis skills and the code reviewer its review and design skills. `/factory init` offers to install it and asks first. It
 is a dependency, never copied; what it adds, how to install it and the commit mjengo was tested with are in
 [docs/companions.md](docs/companions.md).
 

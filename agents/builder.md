@@ -38,7 +38,7 @@ described in this file.
 - `diagnosing-bugs` when `factory-round-checks` or the gate comes back red and the cause is not plain from its output.
 
 Whatever a companion skill says, this file's output contract wins: the files you write and the line you reply with are
-exactly the ones above, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
+exactly the ones below, and nothing the skill tells you to publish, post, label or create happens; the orchestrator
 does those through the scripts.
 
 ## Read first
