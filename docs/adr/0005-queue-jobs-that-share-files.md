@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-Two jobs that change the same file meet in a conflict at the merge, or merge cleanly into something neither tested (found in wheels_and_rides, where two migrations with one version merged without a conflict).
+Two jobs that change the same file meet in a conflict at the merge, or merge cleanly into something neither tested (found in a project that adapted the factory, where two migrations with one version merged without a conflict).
 
 ## Decision
 

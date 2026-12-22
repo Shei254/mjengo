@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-The RuleTap factory kept its settings in `factory/config.json`, its state in `factory/jobs/` and its worktrees in `.worktrees/`, all found from the script's own path. Inside a plugin the scripts live elsewhere.
+The factory this was adapted from kept its settings in `factory/config.json`, its state in `factory/jobs/` and its worktrees in `.worktrees/`, all found from the script's own path. Inside a plugin the scripts live elsewhere.
 
 ## Decision
 

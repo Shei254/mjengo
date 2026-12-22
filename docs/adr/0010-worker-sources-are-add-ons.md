@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-RuleTap's factory adds a task queue, a foreman agent and opencode workers on free models, plus a second Claude account for harder tasks, a ledger and a retro. They depend on a task tool and on the user's own accounts.
+The reference factory adds a task queue, a foreman agent and opencode workers on free models, plus a second Claude account for harder tasks, a ledger and a retro. They depend on a task tool and on the user's own accounts.
 
 ## Decision
 
