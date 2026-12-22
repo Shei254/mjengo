@@ -59,7 +59,7 @@ def git(worktree, *args):
 
 def protected_changes(worktree):
     """Existing files under protected_paths that the branch modified or deleted."""
-    diff = git(worktree, "diff", "--name-status", f"origin/{CONFIG['base_branch']}...HEAD")
+    diff = git(worktree, "diff", "--name-status", f"{common.base_ref(CONFIG, REPO)}...HEAD")
     hits = []
     for line in diff.splitlines():
         status, *paths = line.split("\t")

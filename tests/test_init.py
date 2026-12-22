@@ -145,14 +145,14 @@ def test_config_from_answers_is_valid_and_short():
     assert merged["labels"]["needs_info"] == "factory:needs-info"
 
 
-def test_a_markdown_tracker_is_recorded_but_the_scripts_refuse_it_until_built():
+def test_a_markdown_tracker_is_recorded_and_the_scripts_accept_it():
     cfg = init_config.config_from_answers({**ANSWERS, "tracker": "markdown", "runner": "remote", "hosts": ["dev1"],
                                            "screens": {"has_screens": True, "command": "pnpm shots", "reference": "design"},
                                            "workers": ["claude", "opencode"]})
     assert init_config.validate(cfg) == []
     assert cfg["tracker"] == {"type": "markdown"} and cfg["hosts"] == ["dev1"]
     assert cfg["screens"] == {"command": "pnpm shots", "reference": "design"}
-    assert any("markdown" in p for p in common.problems(common.merge_config(cfg)))
+    assert common.problems(common.merge_config(cfg)) == []
     assert "ui" in common.merge_config(cfg)["surface_reviewers"]
 
 

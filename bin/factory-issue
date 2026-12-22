@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Create, comment on and list issues in whichever tracker the project uses (settings: "tracker").
+
+Usage:
+  factory-issue create --title TITLE [--label L]... [--parent N]   the body on stdin; prints the new issue's number.
+                                                                   With no --label the queue label is set
+  factory-issue comment <n>                                        a person's comment, on stdin
+  factory-issue list [LABEL]                                       open issues with the label (default: the queue label)
+  factory-issue show <n>                                           the issue as JSON
+
+Text from a person goes in on stdin or as one argument, never through a shell line built from it: pass a title with a
+quote in it through a variable set from a quoted heredoc.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+import tracker  # noqa: E402
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        sys.exit(__doc__.strip())
+    cmd, rest = argv[0], argv[1:]
+    try:
+        repo = common.repo_root()
+        cfg = common.load_config(repo)
+        t = tracker.get_tracker(cfg, repo)
+        if cmd == "create":
+            title, labels, parent, i = None, [], None, 0
+            while i < len(rest):
+                if rest[i] == "--title" and i + 1 < len(rest):
+                    title, i = rest[i + 1], i + 2
+                elif rest[i] == "--label" and i + 1 < len(rest):
+                    labels.append(rest[i + 1])
+                    i += 2
+                elif rest[i] == "--parent" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                    parent, i = int(rest[i + 1]), i + 2
+                else:
+                    sys.exit(__doc__.strip())
+            if not title or not title.strip():
+                sys.exit("factory-issue: a title is needed")
+            print(t.create_issue(title, sys.stdin.read(), labels or [cfg["labels"]["queue"]], parent))
+        elif cmd == "comment" and len(rest) == 1 and rest[0].isdigit():
+            text = sys.stdin.read()
+            if not text.strip():
+                sys.exit("factory-issue: no comment on stdin")
+            t.comment_issue(int(rest[0]), text.strip(), factory=False)
+        elif cmd == "list" and len(rest) <= 1:
+            for i in t.list_queue(rest[0] if rest else cfg["labels"]["queue"]):
+                print(f"{i['number']}\t{' '.join(str(i['title']).split())}")
+        elif cmd == "show" and len(rest) == 1 and rest[0].isdigit():
+            print(json.dumps(t.fetch_issue(int(rest[0])), indent=2))
+        else:
+            sys.exit(__doc__.strip())
+    except common.Refused as e:
+        sys.exit(f"factory-issue: {e}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

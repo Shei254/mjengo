@@ -39,9 +39,9 @@ class FakeTracker:
 
 @pytest.fixture
 def sm(load, project):
-    project.config(concurrency=1, max_rounds=3, checks={"full": {"commands": [{"name": "ok", "command": "true"}]}})
+    project.config(concurrency=1, max_rounds=3, code_host={"type": "github"}, checks={"full": {"commands": [{"name": "ok", "command": "true"}]}})
     mod = load("factory-job", project)
-    mod.T = FakeTracker()
+    mod.T = mod.H = FakeTracker()
     return mod
 
 

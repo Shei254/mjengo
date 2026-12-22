@@ -7,7 +7,7 @@ from conftest import git, spec_with
 
 @pytest.fixture
 def job_mod(load, project):
-    project.config(queue={"ignore_files": ["CHANGELOG.md"]}, worktree={"link": ["node_modules"]})
+    project.config(code_host={"type": "github"}, queue={"ignore_files": ["CHANGELOG.md"]}, worktree={"link": ["node_modules"]})
     return load("factory-job", project)
 
 

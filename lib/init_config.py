@@ -63,8 +63,8 @@ def config_from_answers(a):
 
 
 def validate(cfg):
-    """What is wrong with the config, against docs/config.md; init may record the planned tracker."""
-    return common.problems(common.merge_config(cfg), allow_planned=True)
+    """What is wrong with the config, against docs/config.md."""
+    return common.problems(common.merge_config(cfg))
 
 
 def write_config(repo, cfg, force=False):
