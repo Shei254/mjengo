@@ -32,6 +32,8 @@ Never edit anything else in the main checkout: it belongs to the user and to oth
 1. The project's context files (`context_files`): the canonical repo instructions. Follow them.
 2. `<job folder>/spec.md`: what to build. The acceptance criteria are your test plan. `issue.md` and `intake.md`
    are background; the spec is what you build.
+2b. `<job folder>/plan.md`, when it exists: a plan written while the job waited for files. Check it against the
+   code as it is now; the spec wins where they disagree.
 3. When a round's gate failed, `round-<N>/checks.md` and `checks.log` in the job folder: the failing output of
    `factory-round-checks`. When the full run failed after the reviews passed, `round-<N>/full-checks.md` and
    `full-checks.log`: the failing output of every suite, or the conflict with the base.

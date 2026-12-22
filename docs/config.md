@@ -35,6 +35,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `checks.full.commands` | `[]` | Every suite: a list of `{"name", "command", "timeout_minutes"?}`. All run even when one fails. Results are kept by content (ADR 0004). |
 | `checks.full.timeout_minutes` | `180` | Per command, unless the suite says. |
 | `checks.full.parallel` | `false` | Run the suites side by side. |
+| `workers.sources` | `["claude"]` | Who builds. Only Claude exists until the add-ons (ADR 0010); with Claude alone, a queued job writes its `plan.md` while it waits. |
 | `sync.max_attempts` | `3` | How many times a merge's catch-up runs again because the base moved meanwhile, before the job goes to a human. |
 | `repeats.patterns` | `[]` | Extra regular expressions that match a line naming a failing test, with a named group `id` (or `file` and `name`), so "the same test failed twice" works for the project's test tool. Gradle, Vitest/Jest, Playwright, pytest and Go are built in. |
 | `repeats.transient` | `[]` | Extra regular expressions for lines that mean the run never reached the tests (a host down, a queue timeout). Such a run never counts as the same failure. |
@@ -47,7 +48,11 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 `spec.md` ends with a `## Files` section: one backtick-quoted path per bullet, for every file the job changes, adds or
 deletes. `factory-job advance <job> build` compares it with the spec of every job at build, gate, review, approve or
 merging, and refuses when they share a path (not one of `queue.ignore_files`); the job goes to `queued` until that
-job ends. A spec without the section names no files and never waits.
+job ends. A spec without the section names no files and never waits. A job also holds the files it has really changed: the
+check uses the union of its spec's list and `git diff` of its branch against the merge base with the base branch, run
+in its worktree (committed, uncommitted and new files), so a builder that strays beyond its spec still holds those
+files. With Claude as the only worker source, a queued job's plan (`plan.md`: the approach, the order of the changes,
+the tests) is written while it waits, so it builds the moment its files are free.
 
 ## Example
 

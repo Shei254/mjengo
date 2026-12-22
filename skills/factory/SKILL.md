@@ -66,7 +66,7 @@ branch with commits the approver never read (`Head:` in `decision.md`).
 
 **Jobs that share a file.** The last section of every spec lists the files the job changes. When `factory-job advance
 <id> build` finds a building job (build, gate, review, approve or merging) whose spec names one of the same files, it
-refuses and says which; send the job to `queued` instead (`factory-job advance <id> queued`). A queued job holds no
+refuses and says which; send the job to `queued` instead (`factory-job advance <id> queued`). A building job holds the files its spec names and the files it has really changed on its branch. A queued job holds no
 place, and its worktree is brought up to the base of the day it starts. Whenever a job ends or goes back to queued, run
 `factory-job queue`: a queued job whose files are free shows as `resume`; start it with `factory-job advance <id>
 build`.
@@ -197,7 +197,8 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
 1. Run `factory-dashboard` in the background once per session if the user wants it (it is read-only); tell them its
    address on the first run.
 2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `resume` (pick it up from its stage),
-   `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
+   `plan` (a queued job with no workers behind it: spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
+   waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
    author or you, or a queued job waiting for another job's files) or `skip`. The script enforces `concurrency`: every
    job in a running stage holds a place, and only as many `new`, replied `needs-info` and freed `queued` lines as there
    are free places come out as `new` or `resume`; the rest are `hold`.

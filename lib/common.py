@@ -51,6 +51,7 @@ DEFAULTS = {
         "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
         "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
     },
+    "workers": {"sources": ["claude"]},
     "sync": {"max_attempts": 3},
     "repeats": {"patterns": [], "transient": []},
     "ports": {"base": 6100, "step": 10},
@@ -144,6 +145,8 @@ def problems(cfg):
     for c in cfg["checks"]["full"]["commands"]:
         want(isinstance(c, dict) and c.get("name") and c.get("command"),
              "each checks.full.commands entry needs name and command")
+    want(isinstance(cfg["workers"].get("sources"), list) and cfg["workers"]["sources"]
+         and all(isinstance(s, str) for s in cfg["workers"]["sources"]), "workers.sources must be a list of names")
     want(isinstance(cfg["protected_paths"], list), "protected_paths must be a list of globs")
     return bad
 
