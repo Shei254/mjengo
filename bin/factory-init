@@ -7,6 +7,7 @@ Usage:
                                         against docs/config.md, write .factory/config.json and add .factory/jobs/ and
                                         .factory/worktrees/ to .gitignore; print what it did as JSON
   factory-init label                    create the issue label (labels.queue) with gh when the tracker is GitHub
+                                        (a markdown tracker has no labels to create)
   factory-init hosts                    list the hosts of the machine-wide hosts file and which slots are busy
   factory-init host-check               stdin: one host as JSON; test it (ssh, workdir, rsync) and print what was found; writes nothing
   factory-init host-add [--force]       stdin: one host as JSON; test it, and write it into the hosts file only when it is
@@ -43,8 +44,7 @@ def main(argv):
             cfg = init_config.config_from_answers(answers)
             path = init_config.write_config(repo, cfg, force="--force" in rest)
             added = init_config.update_gitignore(repo)
-            later = [f"tracker {cfg['tracker']['type']}"] if "tracker" in cfg else []
-            print(json.dumps({"config": str(path), "gitignore_added": added, "arrives_later": later,
+            print(json.dumps({"config": str(path), "gitignore_added": added,
                               "written": cfg}, indent=2))
         elif cmd == "hosts" and not rest:
             hosts = runners.load_hosts()

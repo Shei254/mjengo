@@ -29,6 +29,8 @@ def config_from_answers(a):
             cfg[key] = a[key]
     if a.get("tracker") and a["tracker"] != "github":
         cfg["tracker"] = {"type": a["tracker"]}
+    if a.get("code_host") in ("github", "none"):
+        cfg["code_host"] = {"type": a["code_host"]}
     if a.get("label") and a["label"] != d["labels"]["queue"]:
         cfg["labels"] = {"queue": a["label"]}
     full = [{"name": k, "command": c} for k, c in (a.get("checks") or {}).items() if c]
