@@ -23,7 +23,8 @@ SCRIPT_NAMES = {
     "lint": ["lint"],
     "e2e": ["e2e", "test:e2e", "e2e:test", "test:e2e:ci"],
 }
-UI_DEPS = {"react", "vue", "svelte", "next", "nuxt", "@angular/core", "solid-js", "vite", "preact", "astro"}
+UI_DEPS = {"react", "vue", "svelte", "next", "nuxt", "@angular/core", "solid-js", "vite", "preact", "astro",
+           "react-native", "expo"}
 CODE_GLOBS = ["*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs", "*.vue", "*.svelte"]
 CLASSIFY = [  # first match wins
     ("e2e", r"playwright|cypress|\be2e\b"),
@@ -136,6 +137,7 @@ def node_stack(repo, d, rel):
     if "e2e" not in commands and any(list(Path(d).glob(g)) for g in ("playwright.config.*",)):
         commands["e2e"] = (at(rel, "npx playwright test"), f"{prefix(rel)}playwright.config")
     targets = []
+    ui = set(UI_DEPS & set(deps))
     spaces, source = workspace_dirs(repo, d, pkg)
     if spaces:
         ev.append(f"{len(spaces)} workspace packages from {source}")
@@ -145,6 +147,8 @@ def node_stack(repo, d, rel):
             except ValueError:
                 continue
             name, wscripts = wp.get("name") or p.name, wp.get("scripts") or {}
+            # A monorepo's screens are in its workspace packages (an app's React or Expo), seldom in the root's deps.
+            ui |= UI_DEPS & {**(wp.get("dependencies") or {}), **(wp.get("devDependencies") or {})}.keys()
             if "test" not in wscripts:
                 continue
             q = shlex.quote(str(name))  # a repository's names are data: never let them reach the shell as syntax
@@ -159,7 +163,7 @@ def node_stack(repo, d, rel):
     elif "unit" in commands:
         targets.append({"name": f"{rel if rel not in ('', '.') else 'node'} tests", "match": [f"{prefix(rel)}**"] if rel not in ("", ".") else CODE_GLOBS,
                         "command": commands["unit"][0], "evidence": commands["unit"][1]})
-    ui = sorted(UI_DEPS & set(deps))
+    ui = sorted(ui)
     return {"kind": "node", "dir": rel, "pm": pm, "commands": commands, "targets": targets, "evidence": ev,
             "ui": ui, "scripts": scripts, "aggregates": bool(spaces)}
 
@@ -169,7 +173,7 @@ def maven_stack(repo, d, rel):
     mvn = "./mvnw" if (Path(d) / "mvnw").exists() else "mvn"
     modules = re.findall(r"<module>\s*([^<\s]+)\s*</module>", text)
     ev = [f"{prefix(rel)}pom.xml" + (f" with {len(modules)} modules" if modules else ""), f"{mvn} chosen"]
-    targets = [{"name": m, "match": [f"{prefix(rel)}{m}/**"], "command": at(rel, f"{mvn} -q -pl {shlex.quote(m)} -am test"),
+    targets = [{"name": m, "match": [f"{prefix(rel)}{m}/**"], "command": at(rel, f"{mvn} -q -pl {shlex.quote(m)} -am -amd test"),
                 "evidence": f"module {m} in pom.xml"} for m in modules]
     if not modules:
         targets = [{"name": "maven tests", "match": [f"{prefix(rel)}**"], "command": at(rel, f"{mvn} -q test"),

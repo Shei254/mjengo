@@ -67,6 +67,19 @@ def test_a_node_workspace(tmp_path):
     assert "pnpm-workspace" in " ".join(out["stacks"][0]["evidence"]) or "pnpm" in " ".join(out["stacks"][0]["evidence"])
 
 
+def test_screens_are_found_in_a_workspace_package_not_only_the_root(tmp_path):
+    # wheels_and_rides (the M7 pilot): the root package.json has no UI dependency, its apps (React, Expo) do.
+    repo = make_repo(tmp_path, {
+        "package.json": {"name": "root", "private": True, "workspaces": ["apps/*"], "scripts": {"test": "x"}},
+        "package-lock.json": "{}",
+        "apps/driver/package.json": {"name": "driver", "dependencies": {"expo": "58", "react-native": "0.88"},
+                                     "scripts": {"test": "jest"}},
+    })
+    p = detect.detect(repo)["proposal"]
+    assert p["screens"]["has_screens"] is True
+    assert init_config.config_from_answers(p).get("surface_reviewers") is None  # the UX review stays routed
+
+
 def test_a_maven_multi_module(tmp_path):
     out = detect.detect(make_repo(tmp_path, MAVEN, remote=None, branch="master"))
     p = out["proposal"]
@@ -74,7 +87,7 @@ def test_a_maven_multi_module(tmp_path):
     assert p["tracker"] == "markdown" and any("markdown" in n.lower() for n in out["notes"])
     assert p["checks"]["unit"] == "./mvnw -q test"
     assert {t["name"] for t in p["targets"]} == {"core", "web"}
-    assert [t["command"] for t in p["targets"] if t["name"] == "core"] == ["./mvnw -q -pl core -am test"]
+    assert [t["command"] for t in p["targets"] if t["name"] == "core"] == ["./mvnw -q -pl core -am -amd test"]  # its dependants too
     assert p["screens"]["has_screens"] is False
 
 
