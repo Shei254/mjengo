@@ -71,10 +71,10 @@ def test_approval_binds_the_branch_to_the_head_the_approver_read(job_mod, projec
     assert not job_mod.branch_matches_approval(job)
 
 
-def test_without_a_head_line_there_is_nothing_to_compare(job_mod, project):
+def test_without_a_head_line_the_branch_is_refused(job_mod, project):
     job = project.make_job("001-a", stage="merging")
     (project.jobs / "001-a" / "decision.md").write_text("APPROVE\n\nno head\n")
-    assert job_mod.approved_head(job) is None and job_mod.branch_matches_approval(job)
+    assert job_mod.approved_head(job) is None and not job_mod.branch_matches_approval(job)
 
 
 def test_unlink_removes_only_the_links(job_mod, project, capsys):
