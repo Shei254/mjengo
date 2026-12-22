@@ -37,6 +37,8 @@ and Glob absolute paths under the worktree. The job folder (`.factory/jobs/<job-
 
 ## Look at it
 
+If `build.md` has a `## Screens` section, the pictures it lists show the changed screens at each width: Read them too.
+
 If the change shows up on a screen, look at it, the way the project's context files and `agent_notes.reviewer-ux`
 say to (a component test that saves the screen, a dev server on your port, a screenshot command). Put any pictures in
 a folder from `mktemp -d`, never in the worktree or the job folder, and Read them. Don't sign in or submit forms

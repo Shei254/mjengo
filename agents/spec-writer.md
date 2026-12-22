@@ -59,9 +59,17 @@ What a reasonable builder might be tempted to do but must not, including everyth
 Decisions you made where the request was ambiguous, each with a one-line reason. The approver escalates to a human
 when one of these is a product decision.
 
+## Screens
+- `/route-or-screen-name`
+
 ## Files
 - `path/from/the/repo/root`
 ```
+
+**`## Screens`** comes before `## Files`, only when the change shows on screens and `.factory/config.json` has
+`screens.command`: one bullet per screen the change adds or alters, a route or a name in backticks (letters, digits, `.`,
+`_`, `-`, and `/` between parts: `/staff/list`, `settings-dialog`; no query strings or spaces). The builder takes exactly
+these screens at each configured width, and the UI reviewer compares them. Leave the section out otherwise.
 
 **`## Files` is the last section, one bullet per file** the job will change, add or delete, by its full path from the
 repo root, in backticks. Leave out files you name only as context. The orchestrator compares this list with the specs
