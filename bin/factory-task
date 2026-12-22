@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""The task queue of the worker add-ons: the foreman puts tasks on it, workers claim them (docs/workers.md).
+
+Off unless .factory/config.json lists a worker source besides "claude". Every command prints JSON (one object per line).
+Run from the project, or set FACTORY_REPO. Workers and foremen use the same script.
+
+A foreman:
+  add --job J --slug S --title T --brief FILE|- --allow PATH... [--allow-delete PATH...] [--after ID,...] [--easy]
+      [--harness opencode|claude] [--hold-for JOB]
+                       put a task on the queue. Tasks of one job that allow the same path run in the order they were
+                       added, whatever --after says. On a queued job, a task that touches a file another job holds
+                       waits for that job (factory-job holds); the others can start at once.
+  wait --job J [--timeout S]       return when a task of J needs the foreman (done or blocked), or after S seconds (540)
+  rework ID --reason R --notes FILE|- [--brief FILE|-] [--failure TEXT]
+                       send a done or blocked task back; the same reason twice blocks it, a new --brief starts afresh
+  merged ID            the task's work is merged into the job branch
+  cancel ID
+  fallback --job J [--minutes N] [--take]
+                       ready tasks no worker claimed for N minutes (workers.fallback_minutes); --take makes them the
+                       foreman's to build itself
+A worker (every command after next takes the claim's --token):
+  next --by NAME [--harness opencode|claude] [--model M]
+                       claim the next ready task: {"id", "brief", "worktree", "branch", "model", "agent", "token", ...},
+                       or {"id": null, "reason": ...}
+  heartbeat ID --token T           keep the lease (20 minutes; workers.lease_minutes). Exit 3 and STOP: the claim ended
+  done ID --token T --result FILE|- [--tokens-in N] [--tokens-out N]
+  fail ID --token T --error TEXT [--result FILE|-]     the attempt failed; the queue decides whether to retry
+  block ID --token T --reason TEXT [--result FILE|-]   the brief can't be followed; the foreman decides
+  release ID --token T --rate-limited --reason TEXT    the worker could not run at all; the attempt doesn't count
+  wait-ready [--harness H] [--timeout S]               return when a task can be claimed
+For anyone:
+  show ID | list [--job J] [--state S] | models | ledger [--by model|harness|worker|job] | reap
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+import taskqueue as Q  # noqa: E402
+from common import Refused  # noqa: E402
+
+POLL = float(os.environ.get("MJENGO_POLL_SECONDS", "5"))
+OUT = {"done", "blocked", "foreman"}
+
+
+def out(obj):
+    print(json.dumps(obj))
+
+
+def config_for(path=None):
+    return common.load_config(path or common.repo_root())
+
+
+def summary(t):
+    keys = ("id", "job", "title", "state", "harness", "model_used", "attempts", "claimed_by", "allowed", "allow_delete",
+            "after", "hold_for", "easy", "worktree", "branch", "base", "base_sha", "head", "block_reason")
+    return {k: t.get(k) for k in keys}
+
+
+def auto_hold(repo, job, allowed):
+    """On a queued job: the building job that holds a file this task allows, else None."""
+    if Q.job_stage(repo, job) != "queued":
+        return None
+    res = subprocess.run([sys.executable, str(common.plugin_bin() / "factory-job"), "holds", job, "--json"], cwd=repo,
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        raise Refused(f"factory-job holds {job} failed: {res.stderr.strip()}")
+    held = json.loads(res.stdout or "{}")
+    for f, other in held.items():
+        if any(Q.overlap(f, a) for a in allowed):
+            return other
+    return None
+
+
+def cmd_add(a):
+    repo = common.repo_root()
+    cfg = config_for(repo)
+    Q.require_enabled(cfg)
+    brief = Q.read_text(a.brief, Q.MAX_BRIEF, "brief")
+    hold = a.hold_for
+    if hold is None:
+        hold = auto_hold(repo, a.job, [Q.clean_path(p, cfg["protected_paths"]) for p in a.allow])
+    after = [x for x in (a.after or "").split(",") if x]
+    tid = Q.add(repo, cfg, a.job, a.slug, a.title, brief, a.allow, a.allow_delete or [], after, a.easy, a.harness, hold)
+    out({"id": tid, "hold_for": hold})
+
+
+def cmd_next(a):
+    repo = common.repo_root()
+    out(Q.claim(repo, config_for(repo), a.by, a.harness, a.model))
+
+
+def tokens_of(a):
+    if a.tokens_in is None and a.tokens_out is None:
+        return None
+    return {"in": a.tokens_in or 0, "out": a.tokens_out or 0}
+
+
+def result_text(path, default=""):
+    return Q.read_text(path, Q.MAX_RESULT, "result") if path else default
+
+
+def cmd_heartbeat(a):
+    until = Q.heartbeat(a.id, a.token, a.by)
+    out({"id": a.id, "state": "claimed", "lease_until": until})
+
+
+def cmd_done(a):
+    t = Q.finish(a.id, a.token, "done", result_text(a.result), a.by, tokens_of(a))
+    out(summary(t))
+
+
+def cmd_fail(a):
+    out(summary(Q.finish(a.id, a.token, "failed", result_text(a.result), a.by, tokens_of(a), a.error)))
+
+
+def cmd_block(a):
+    out(summary(Q.finish(a.id, a.token, "blocked", result_text(a.result), a.by, tokens_of(a), a.reason)))
+
+
+def cmd_release(a):
+    if not a.rate_limited:
+        raise Refused("release is for a worker that could not run: factory-task release ID --token T --rate-limited --reason TEXT")
+    Q.release(a.id, a.token, a.reason or "", a.by)
+    out({"id": a.id, "state": "ready"})
+
+
+def cmd_show(a):
+    t = Q.load(a.id)
+    rep = Q.task_dir(a.id) / "report.md"
+    out({**t, "report_text": rep.read_text() if rep.exists() else None} if a.full else summary(t))
+
+
+def cmd_list(a):
+    repo = common.repo_root()
+    tasks = Q.all_tasks(repo)
+    for t in tasks:
+        if a.job and t["job"] != a.job or a.state and t["state"] != a.state:
+            continue
+        w = Q.waiting_on(t, tasks) if t["state"] == "ready" else []
+        out({**summary(t), "waiting_on": [f"{k}:{v}" for k, v in w]})
+
+
+def cmd_models(a):
+    repo = common.repo_root()
+    for m in Q.models_view(repo, config_for(repo)):
+        out(m)
+
+
+def cmd_ledger(a):
+    for k, g in sorted(Q.ledger_stats(a.by).items()):
+        out({a.by: k, **g})
+
+
+def cmd_reap(a):
+    out({"lapsed": Q.reap()})
+
+
+def poll(check, timeout):
+    start = time.time()
+    while True:
+        res = check()
+        if res is not None:
+            return res
+        if time.time() - start >= timeout:
+            return None
+        time.sleep(POLL)
+
+
+def cmd_wait_ready(a):
+    repo = common.repo_root()
+    cfg = config_for(repo)
+    Q.require_enabled(cfg)
+
+    def check():
+        Q.reap()
+        tasks = Q.all_tasks(repo)
+        ready = [t["id"] for t in tasks if t["state"] == "ready" and t["harness"] == a.harness and not Q.waiting_on(t, tasks)]
+        return ready or None
+
+    ready = poll(check, a.timeout)
+    out({"ready": ready or []})
+
+
+def cmd_wait(a):
+    repo = common.repo_root()
+    Q.require_enabled(config_for(repo))
+
+    def check():
+        act = Q.needing_foreman(repo, a.job)
+        live = [t for t in Q.all_tasks(repo) if t["job"] == a.job and t["state"] in ("ready", "claimed")]
+        return (act, live) if act or not live else None
+
+    got = poll(check, a.timeout)
+    act, live = got if got else (Q.needing_foreman(repo, a.job), None)
+    for t in act:
+        out({**summary(t), "report": str(Q.task_dir(t["id"]) / "report.md")})
+    live = [t for t in Q.all_tasks(repo) if t["job"] == a.job and t["state"] in ("ready", "claimed")]
+    out({"need_you": len(act), "in_progress": [f"{t['id']} {t['state']}" for t in live], "timed_out": got is None})
+
+
+def read_opt(path, what):
+    return Q.read_text(path, Q.MAX_BRIEF, what) if path else None
+
+
+def cmd_rework(a):
+    t = Q.rework(a.id, a.reason, Q.read_text(a.notes, Q.MAX_RESULT, "notes"), read_opt(a.brief, "brief"), a.failure)
+    out(summary(t))
+
+
+def cmd_merged(a):
+    out(summary(Q.merged(a.id)))
+
+
+def cmd_cancel(a):
+    Q.cancel(a.id)
+    out({"id": a.id, "state": "cancelled"})
+
+
+def cmd_fallback(a):
+    repo = common.repo_root()
+    cfg = config_for(repo)
+    Q.require_enabled(cfg)
+    minutes = a.minutes if a.minutes is not None else cfg["workers"]["fallback_minutes"]
+    for t in Q.fallback(repo, a.job, minutes, a.take):
+        out({**summary(t), "taken": a.take})
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="factory-task", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name, fn, *args, **flags):
+        s = sub.add_parser(name)
+        for arg in args:
+            s.add_argument(arg)
+        for flag, kw in flags.items():
+            s.add_argument("--" + flag.replace("_", "-"), **kw)
+        s.set_defaults(fn=fn)
+        return s
+
+    num = {"type": int}
+    cmd("add", cmd_add, job={"required": True}, slug={"required": True}, title={"required": True},
+        brief={"required": True}, allow={"action": "append", "required": True}, allow_delete={"action": "append"},
+        after={}, easy={"action": "store_true"}, harness={"default": "opencode"}, hold_for={})
+    cmd("next", cmd_next, by={"required": True}, harness={"default": "opencode"}, model={})
+    cmd("heartbeat", cmd_heartbeat, "id", token={"required": True}, by={})
+    cmd("done", cmd_done, "id", token={"required": True}, result={"required": True}, by={}, tokens_in=num, tokens_out=num)
+    cmd("fail", cmd_fail, "id", token={"required": True}, error={"required": True}, result={}, by={}, tokens_in=num,
+        tokens_out=num)
+    cmd("block", cmd_block, "id", token={"required": True}, reason={"required": True}, result={}, by={}, tokens_in=num,
+        tokens_out=num)
+    cmd("release", cmd_release, "id", token={"required": True}, reason={}, rate_limited={"action": "store_true"}, by={})
+    cmd("show", cmd_show, "id", full={"action": "store_true"})
+    cmd("list", cmd_list, job={}, state={})
+    cmd("models", cmd_models)
+    cmd("ledger", cmd_ledger, by={"default": "model"})
+    cmd("reap", cmd_reap)
+    cmd("wait-ready", cmd_wait_ready, harness={"default": "opencode"}, timeout={"type": float, "default": 300})
+    cmd("wait", cmd_wait, job={"required": True}, timeout={"type": float, "default": 540})
+    cmd("rework", cmd_rework, "id", reason={"required": True}, notes={"required": True}, brief={}, failure={})
+    cmd("merged", cmd_merged, "id")
+    cmd("cancel", cmd_cancel, "id")
+    cmd("fallback", cmd_fallback, job={"required": True}, minutes={"type": int}, take={"action": "store_true"})
+    return p
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        args.fn(args)
+    except Q.Stop as e:
+        print(str(e))
+        return 3
+    except Refused as e:
+        print(f"factory-task: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

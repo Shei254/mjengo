@@ -26,6 +26,10 @@ Usage:
   job tickets <job>              re-read a spec's tickets from GitHub after it was split or re-cut, before its gate
   job agents <job> <json>        record the routed agent set (called by factory-route)
   job files <job>                the building job whose spec names a file this job's spec names, if any
+  job holds <job> [--json]       every file this job's spec names that a building job holds, with that job (queued jobs: what
+                                 the foreman holds tasks back for; docs/workers.md)
+  job split <job>                mark that a queued job's foreman has started splitting it into tasks (split.started), so `queue`
+                                 stops listing it as `split`; a marker older than 2 hours counts as dead
   job plan <job>                 mark that a queued job's plan is being written (plan.started), so `queue` stops listing it
                                  as `plan` while the writer runs; a marker older than 2 hours counts as dead
   job env <job> [--install]      set the job's worktree up for the isolation in worktree.isolate (own maven repository,
@@ -53,6 +57,7 @@ import checks  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
 import repeats  # noqa: E402
+import taskqueue  # noqa: E402
 import tracker as trackers  # noqa: E402
 from common import Refused, run  # noqa: E402
 
@@ -450,14 +455,18 @@ def full_checks(job):
 
 def task_scopes(job):
     """allowed and allow_delete from the job folder's own scope.json (paths the builder changed beyond the spec's
-    files): what the fixed check lets the branch change. Empty when there is none. Worker tasks (M6) add theirs
-    here."""
+    files), and from the allowed paths of the job's worker tasks (docs/workers.md): what the fixed check lets the
+    branch change. Empty when there is none."""
     allowed, allow_delete = [], []
     scope = job_dir(job["id"]) / "scope.json"
     if scope.exists():
         s = json.loads(scope.read_text())
         allowed += s.get("allowed", [])
         allow_delete += s.get("allow_delete", [])
+    if taskqueue.enabled(CONFIG):
+        a, d = taskqueue.job_scope(REPO, job["id"])
+        allowed += [p for p in a if p not in allowed]
+        allow_delete += [p for p in d if p not in allow_delete]
     return allowed, allow_delete
 
 
@@ -551,7 +560,34 @@ def file_conflict(job):
     return None
 
 
+def holds(job):
+    """{file: building job id}: each file this job's spec names that a building job holds, by its spec or by what it has
+    changed. The first building job to hold a file is the one named."""
+    mine = spec_files(job_dir(job["id"]) / "spec.md")
+    out = {}
+    for other in all_jobs():
+        if other["id"] == job["id"] or other["stage"] not in BUILDING:
+            continue
+        for f in sorted(mine & claimed_files(other)):
+            out.setdefault(f, other["id"])
+    return out
+
+
 PLAN_STALE_SECONDS = 2 * 3600
+
+
+def split_wanted(job):
+    """True for a queued job whose foreman has not started splitting it (split.started missing or over 2 hours old)."""
+    marker = job_dir(job["id"]) / "split.started"
+    return not (marker.exists() and datetime.now().timestamp() - marker.stat().st_mtime < PLAN_STALE_SECONDS)
+
+
+def cmd_split(job):
+    require(job["stage"] == "queued", f"{job['id']} is {job['stage']}, not queued")
+    require(has_workers(), "workers.sources lists no worker source: nothing to split a job for")
+    require(split_wanted(job), "a foreman started splitting it within 2 hours")
+    (job_dir(job["id"]) / "split.started").write_text(now() + "\n")
+    print(job["id"])
 
 
 def plan_wanted(job):
@@ -837,7 +873,11 @@ def cmd_queue():
                 other_rows.append(("wait", n, j["id"], j["stage"], "waiting for the author"))
         elif j["stage"] == "queued":
             hold = file_conflict(j)
-            if hold and not has_workers() and plan_wanted(j):
+            if hold and has_workers() and split_wanted(j):
+                # Workers wait behind this job: its foreman starts every task that avoids the held files now.
+                other_rows.append(("split", n, j["id"], j["stage"],
+                                   f"waiting for {hold[0]}: {hold[1]}; foreman: start the tasks that avoid its files"))
+            elif hold and not has_workers() and plan_wanted(j):
                 # No workers to hand tasks to: the wait is spent writing the plan, so the build starts at once.
                 other_rows.append(("plan", n, j["id"], j["stage"], f"waiting for {hold[0]}: {hold[1]}; write plan.md"))
             elif hold:
@@ -1182,6 +1222,14 @@ def main(argv):
         elif cmd == "files" and len(args) == 1:
             hold = file_conflict(resolve(args[0]))
             print(f"{hold[0]}: {hold[1]}" if hold else "none")
+        elif cmd == "holds" and len(args) in (1, 2) and args[1:] in ([], ["--json"]):
+            held = holds(resolve(args[0]))
+            if len(args) == 2:
+                print(json.dumps(held))
+            else:
+                print("\n".join(f"{f}\t{j}" for f, j in held.items()) or "none")
+        elif cmd == "split" and len(args) == 1:
+            cmd_split(resolve(args[0]))
         elif cmd == "plan" and len(args) == 1:
             cmd_plan(resolve(args[0]))
         elif cmd == "env" and len(args) in (1, 2) and args[1:] in ([], ["--install"]):
