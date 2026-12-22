@@ -1,6 +1,7 @@
 """M6b: the second Claude account's worker (settings, fallback timer) and the retro add-on; and that off means unchanged."""
 
 import json
+import os
 import re
 
 import pytest
@@ -57,24 +58,74 @@ def test_the_settings_allow_only_the_queue_commands_task_worktrees_and_reading()
     assert not set(allow) & set(SETTINGS["deny"])
 
 
-WT = "@PROJECT@/.factory/worktrees/tasks/*"
+@pytest.mark.parametrize("verb", ["add", "commit", "rm", "mv", "restore", "checkout"])
+def test_git_writes_are_denied_in_every_form_but_the_wrapper(verb):
+    assert f"Bash(git {verb} *)" in SETTINGS["deny"] or verb == "checkout"
+    assert f"Bash(git -C * {verb} *)" in SETTINGS["deny"]
+    assert not any(r.startswith(("Bash(git -C", f"Bash(git {verb}")) for r in SETTINGS["allow"])
+    assert "Bash(git -c *)" in SETTINGS["deny"]
+    assert "Bash(@PLUGIN@/bin/factory-task-git *)" in SETTINGS["allow"]
 
 
-@pytest.mark.parametrize("verb", ["add", "commit", "rm", "mv", "restore"])
-def test_git_writes_are_allowed_only_inside_a_task_worktree(verb):
-    assert f"Bash(git -C {WT} {verb} *)" in SETTINGS["allow"]
-    assert f"Bash(git {verb} *)" in SETTINGS["deny"]  # a forgotten cd can't write to the project's own checkout
-    assert f"Bash(git {verb} *)" not in SETTINGS["allow"]
-    assert "Bash(git -C *..* *)" in SETTINGS["deny"]
-
-
-def test_no_allowed_command_writes_with_git_outside_a_task_worktree_or_runs_arbitrary_code():
+def test_no_allowed_command_writes_with_git_or_runs_arbitrary_code():
     for rule in SETTINGS["allow"]:
         if rule.startswith("Bash(git"):
-            body = rule[5:-1]
-            writes = re.match(r"git (-C \S+ )?(add|commit|rm|mv|restore|checkout|reset|merge|rebase|stash|branch|tag|apply|clean)( |\*|$)", body)
-            assert not writes or body.startswith(f"git -C {WT} "), rule
+            assert re.match(r"git (status|log|diff|show|rev-parse|merge-base)\*", rule[5:-1]), rule
         assert not rule.startswith(("Bash(timeout", "Bash(sed", "Bash(awk", "Bash(xargs", "Bash(env", "Bash(bash", "Bash(sh ")), rule
+
+
+@pytest.fixture
+def tw(project):
+    """A task worktree where the queue puts them, and the project's main checkout."""
+    wt = project.path / ".factory" / "worktrees" / "tasks" / "t-1--a1"
+    wt.parent.mkdir(parents=True)
+    git(project.path, "worktree", "add", "-q", "-b", "factory-task/t-1--a1", str(wt), "main")
+    (wt / "f.txt").write_text("x\n")
+    return wt
+
+
+def task_git(project, *args):
+    return project.run("factory-task-git", *args)
+
+
+def test_the_git_wrapper_commits_in_a_task_worktree(project, tw):
+    assert task_git(project, str(tw), "add", "f.txt").returncode == 0
+    r = task_git(project, str(tw), "commit", "-q", "-m", "a..b: dots are fine in a message")
+    assert r.returncode == 0, r.stderr
+    assert git(tw, "log", "-1", "--format=%s") == "a..b: dots are fine in a message"
+
+
+@pytest.mark.parametrize("how", ["main", "dot", "dots", "job_worktree", "symlink", "nested"])
+def test_the_git_wrapper_refuses_anything_that_is_not_a_task_worktree(project, tw, how, tmp_path):
+    (project.path / "g.txt").write_text("user's own work\n")
+    tasks = tw.parent
+    job = project.path / ".factory" / "worktrees" / "001-a"
+    git(project.path, "worktree", "add", "-q", "-b", "factory/001-a", str(job), "main")
+    (tasks / "link").symlink_to(project.path)
+    (tw / "sub").mkdir()
+    target = {"main": project.path, "dot": tasks / ".", "dots": tasks / "t-1--a1" / ".." / "..", "job_worktree": job,
+              "symlink": tasks / "link", "nested": tw / "sub"}[how]
+    head = git(project.path, "rev-parse", "HEAD")
+    r = task_git(project, str(target), "commit", "-a", "-m", "x")
+    assert r.returncode == 1 and "factory-task-git" in r.stderr
+    assert git(project.path, "rev-parse", "HEAD") == head and (project.path / "g.txt").read_text().startswith("user")
+
+
+@pytest.mark.parametrize("args", [["push"], ["-C", "..", "commit"], ["-c", "core.fsmonitor=x", "add", "."], ["--git-dir=.git", "add"],
+                                  ["reset", "--hard"], ["config", "core.x", "y"], ["checkout", "main"]])
+def test_the_git_wrapper_takes_only_the_five_verbs_and_no_global_options(project, tw, args):
+    r = task_git(project, str(tw), *args) if args[0] in ("push", "reset", "config", "checkout") else task_git(project, *args)
+    assert r.returncode != 0
+    assert "Usage" in r.stderr or "factory-task-git" in r.stderr
+
+
+def test_a_second_c_or_a_c_option_cannot_ride_after_the_verb(project, tw):
+    """Everything after the verb is the verb's own: git itself refuses a global option there."""
+    (project.path / "g.txt").write_text("user's own work\n")
+    head = git(project.path, "rev-parse", "HEAD")
+    for extra in (["-C", str(project.path)], ["-c", "core.fsmonitor=touch /tmp/should-not-exist-m6b"]):
+        task_git(project, str(tw), "commit", "-q", "-m", "x", *extra)
+    assert git(project.path, "rev-parse", "HEAD") == head and not os.path.exists("/tmp/should-not-exist-m6b")
 
 
 def test_nothing_the_settings_allow_is_one_of_the_denied_commands():
@@ -91,8 +142,8 @@ def test_the_prompt_in_the_docs_is_the_prompt_file():
 
 def test_the_setup_command_leaves_no_placeholder_behind():
     for name in ("examples/claude-worker-settings.json", "workers/claude-prompt.md"):
-        text = (PLUGIN / name).read_text().replace("@PLUGIN@", "/opt/plugin").replace("@PROJECT@", "/work/project")
-        assert "@" not in text, name  # only @PLUGIN@ and @PROJECT@ are placeholders
+        text = (PLUGIN / name).read_text().replace("@PLUGIN@", "/opt/plugin")
+        assert "@" not in text, name  # only @PLUGIN@ is a placeholder
 
 
 # ---- the fallback timer -------------------------------------------------------------------------------------------
@@ -357,8 +408,13 @@ def rows(project, *numbers):
 PLAYBOOK = ".factory/workers/playbook.md"
 
 
-def land(project, text="sharper\n", push=True):
-    """A commit that changes the playbook; on main and pushed (it reached the base), or only on a side branch."""
+def at(day, hour=12):
+    return f"2026-01-{day:02d}T{hour:02d}:00:00+00:00"  # the metrics rows of rows() end at midnight of their day
+
+
+def land(project, text="sharper\n", push=True, day=3, monkeypatch=None):
+    """A commit that changes the playbook, dated just after job `day`: on main and pushed (it reached the base), or only on a side
+    branch."""
     p = project.path
     side = None if push else "retro-side"
     if side:
@@ -366,13 +422,26 @@ def land(project, text="sharper\n", push=True):
     (p / PLAYBOOK).parent.mkdir(parents=True, exist_ok=True)
     (p / PLAYBOOK).write_text(text)
     git(p, "add", PLAYBOOK)
-    git(p, "commit", "-q", "-m", "retro change")
+    os.environ["GIT_COMMITTER_DATE"] = os.environ["GIT_AUTHOR_DATE"] = at(day)
+    try:
+        git(p, "commit", "-q", "-m", "retro change")
+    finally:
+        del os.environ["GIT_COMMITTER_DATE"], os.environ["GIT_AUTHOR_DATE"]
     sha = git(p, "rev-parse", "HEAD")
     if push:
         git(p, "push", "-q", "origin", "main")
     else:
         git(p, "checkout", "-q", "main")
     return sha
+
+
+def merge_side(project, day):
+    os.environ["GIT_COMMITTER_DATE"] = os.environ["GIT_AUTHOR_DATE"] = at(day)
+    try:
+        git(project.path, "merge", "-q", "--no-ff", "retro-side", "-m", "merge the retro PR")
+    finally:
+        del os.environ["GIT_COMMITTER_DATE"], os.environ["GIT_AUTHOR_DATE"]
+    git(project.path, "push", "-q", "origin", "main")
 
 
 def log_change(project, topic="a", job="003-j", sha=None, **kw):
@@ -385,34 +454,54 @@ def test_a_change_waits_until_it_is_in_the_base_and_enough_jobs_merged_after_it_
     rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (3, 1.0))
     [j] = R.judge(rp.path, 3)
     assert j["verdict"] == "waiting" and "not in the base" in j["why"]
-    assert "landed_after" not in R.load_changes(rp.path)[0]
 
 
 def test_jobs_that_ran_before_the_change_reached_the_base_are_not_held_against_it(rp):
-    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
-    sha = land(rp, push=False)
-    log_change(rp, job="003-j", sha=sha)  # logged after 003-j, merged to the base only after three more jobs ran without it
+    sha = land(rp, push=False, day=3)  # logged after 003-j; its PR is merged only after job 006-j
+    log_change(rp, job="003-j", sha=sha)
     rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (3, 1.0))
     assert R.judge(rp.path, 3)[0]["verdict"] == "waiting"
-    git(rp.path, "merge", "-q", "--no-ff", "retro-side", "-m", "merge the retro PR")
-    git(rp.path, "push", "-q", "origin", "main")
-    [j] = R.judge(rp.path, 3)  # it landed after job 006-j: three more jobs must run with it
+    merge_side(rp, day=6)  # the merge commit, not the retro's own commit, is when it landed
+    [j] = R.judge(rp.path, 3)
     assert j["verdict"] == "waiting" and "0 of 3" in j["why"]
-    assert R.load_changes(rp.path)[0]["landed_after"] == "006-j"
     rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (3, 1.0), (3, 1.0), (3, 1.0), (3, 1.0))
     [j] = R.judge(rp.path, 3)
-    assert j["verdict"] == "kept"  # judged from job 006-j on: (3, 3, 3) against (3, 3, 3), not (1, 1, 1) against (3, 3, 3)
+    assert j["verdict"] == "kept"  # (3, 3, 3) against (3, 3, 3), not (1, 1, 1) against (3, 3, 3)
+
+
+def test_the_verdict_is_the_same_from_every_fresh_worktree_and_nothing_is_written(rp, tmp_path):
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
+    log_change(rp, sha=land(rp, day=3))
+    log = rp.path / ".factory" / "retro" / "changes.json"
+    git(rp.path, "add", ".factory/retro/changes.json")  # the log reached the base with the change's PR
+    git(rp.path, "commit", "-q", "-m", "log")
+    git(rp.path, "push", "-q", "origin", "main")
+    before = log.read_text()
+    seen = []
+    for k, rs in enumerate(([(1, 1.0)] * 3 + [(1, 1.0)], [(1, 1.0)] * 3 + [(3, 1.0)] * 2, [(1, 1.0)] * 3 + [(3, 1.0)] * 3)):
+        rows(rp, *rs)
+        wt = tmp_path / f"wt{k}"
+        git(rp.path, "worktree", "add", "-q", "--detach", str(wt), "origin/main")  # a retro's fresh worktree, then discarded
+        [j] = R.judge(rp.path, 3, wt)
+        seen.append((j["verdict"], j.get("why")))
+        git(rp.path, "worktree", "remove", "--force", str(wt))
+    assert seen == [("waiting", "1 of 3 jobs since it landed"), ("waiting", "2 of 3 jobs since it landed"), ("undo", None)]
+    assert log.read_text() == before
 
 
 def test_a_squash_merged_change_counts_as_landed(rp):
     sha = land(rp, push=False)
     git(rp.path, "checkout", "-q", "main")
     git(rp.path, "merge", "-q", "--squash", "retro-side")
-    git(rp.path, "commit", "-q", "-m", "squashed")
+    os.environ["GIT_COMMITTER_DATE"] = os.environ["GIT_AUTHOR_DATE"] = at(4)
+    try:
+        git(rp.path, "commit", "-q", "-m", "squashed")
+    finally:
+        del os.environ["GIT_COMMITTER_DATE"], os.environ["GIT_AUTHOR_DATE"]
     git(rp.path, "push", "-q", "origin", "main")
-    assert not R.git_ok(rp.path, "merge-base", "--is-ancestor", sha, "origin/main").returncode == 0
+    assert R.git_ok(rp.path, "merge-base", "--is-ancestor", sha, "origin/main").returncode != 0
     log_change(rp, sha=sha)
-    rows(rp, (1, 1.0))
+    rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (1, 1.0))
     assert R.judge(rp.path, 3)[0]["why"] == "0 of 3 jobs since it landed"
 
 
@@ -447,7 +536,6 @@ def test_a_change_the_numbers_got_worse_after_is_undone_and_never_proposed_again
     rows(rp, (1, 1.0), (1, 1.0), (1, 1.0))
     sha = land(rp, "shorter\n")
     log_change(rp, topic="shorter-brief", sha=sha)
-    R.judge(rp.path, 3)  # sees it in the base after job 003-j
     rows(rp, (1, 1.0), (1, 1.0), (1, 1.0), (3, 1.0), (3, 1.0), (2, 1.0))
     [j] = R.judge(rp.path, 3)
     assert j["verdict"] == "undo" and j["worse"] == {"rounds": (1.0, 2.67)} and j["commit"] == sha
@@ -460,8 +548,7 @@ def test_a_change_the_numbers_got_worse_after_is_undone_and_never_proposed_again
 
 def test_worse_means_more_than_ten_percent_on_a_listed_metric(rp):
     rows(rp, (10, 1.0), (10, 1.0))
-    log_change(rp, job="002-j", sha=land(rp))
-    R.judge(rp.path, 3)
+    log_change(rp, job="002-j", sha=land(rp, day=2))
     rows(rp, (10, 1.0), (10, 1.0), (11, 1.0), (11, 1.0), (11, 1.0))  # exactly 10% more is not worse
     assert R.judge(rp.path, 3)[0]["verdict"] == "kept"
     rows(rp, (10, 1.0), (10, 1.0), (11, 1.0), (11, 1.0), (12, 1.0))
@@ -553,7 +640,7 @@ def test_the_skill_runs_a_retro_and_the_second_account_only_when_the_settings_sa
 
 # ---- the files say nothing about a project, a person, a tool or a machine ----------------------------------------
 
-NEW_FILES = ["lib/retro.py", "bin/factory-retro", "agents/retro.md", "docs/retro.md", "docs/workers.md",
+NEW_FILES = ["lib/retro.py", "bin/factory-retro", "bin/factory-task-git", "agents/retro.md", "docs/retro.md", "docs/workers.md",
              "docs/adr/0019-retro-edits-only-its-own-texts.md", "docs/adr/0020-second-account-fallback-is-the-orchestrators.md",
              "examples/claude-worker-settings.json", "workers/claude-prompt.md"]
 

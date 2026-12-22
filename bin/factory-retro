@@ -7,8 +7,7 @@ Off unless .factory/config.json has retro.enabled. Every command prints JSON.
   guard [--base REF]            run in the retro's worktree: the paths changed against REF (default: origin/<base_branch>),
                                 and why any of them is refused. Exit 1 when one is: draft that change, don't make it
   judge                         each change still being watched: waiting (not in the base yet, or too few jobs since it landed),
-                                kept, or undo (with the numbers that got worse). May record landed_after in the log: commit it
-  add --topic T --job J --file F... --cause TEXT --metric M [--commit SHA]
+                                kept, or undo (with the numbers that got worse).  add --topic T --job J --file F... --cause TEXT --metric M [--commit SHA]
                                 log a change as watching; refuses a topic that was undone before
   mark ID kept|undone|dropped [--numbers JSON]   dropped: its PR was closed, never merged
   list                          the log

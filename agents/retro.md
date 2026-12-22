@@ -34,7 +34,7 @@ job or in an earlier retro.
 Run `factory-retro judge` in your worktree (made from the latest base, so it holds the log). It lists each change you made that
 is still being watched, and judges it only on jobs merged after it reached the base:
 - `waiting`: leave it (it may be a PR not merged yet; when its PR was closed unmerged, `factory-retro mark <id> dropped`).
-  Judge can record `landed_after` in the log: that edit is committed with your change;
+  `judge` reads when a change reached the base from the base's own history, so any fresh worktree gives the same verdict;
 - `kept`: `factory-retro mark <id> kept`;
 - `undo`: the numbers got worse after it. Undo it in your worktree (`git revert --no-commit <commit>` when the logged
   commit is in your base, else `git diff <commit>^ <commit> -- <files> | git apply -R`; never overwrite lines someone else has changed since), then `factory-retro mark <id> undone --numbers '<the worse numbers as JSON>'`.

@@ -10,6 +10,7 @@
    "Edit(.factory/worktrees/tasks/**)",
    "Edit(~/.local/state/mjengo/tasks/*/report.md)",
    "Bash(@PLUGIN@/bin/factory-task *)",
+   "Bash(@PLUGIN@/bin/factory-task-git *)",
    "Bash(git status*)",
    "Bash(git log*)",
    "Bash(git diff*)",
@@ -24,11 +25,6 @@
    "Bash(grep *)",
    "Bash(rg *)",
    "Bash(find *)",
-   "Bash(git -C @PROJECT@/.factory/worktrees/tasks/* add *)",
-   "Bash(git -C @PROJECT@/.factory/worktrees/tasks/* commit *)",
-   "Bash(git -C @PROJECT@/.factory/worktrees/tasks/* rm *)",
-   "Bash(git -C @PROJECT@/.factory/worktrees/tasks/* mv *)",
-   "Bash(git -C @PROJECT@/.factory/worktrees/tasks/* restore *)",
    "Bash(cd *)"
   ],
   "deny": [
@@ -79,13 +75,21 @@
    "Read(~/.gnupg/**)",
    "Read(**/.env)",
    "Read(**/.env.*)",
-   "Bash(git -C *..* *)",
    "Bash(git add *)",
    "Bash(git commit *)",
    "Bash(git rm *)",
    "Bash(git mv *)",
    "Bash(git restore *)",
-   "Bash(git checkout *)"
+   "Bash(git checkout *)",
+   "Bash(git -C * add *)",
+   "Bash(git -C * commit *)",
+   "Bash(git -C * rm *)",
+   "Bash(git -C * mv *)",
+   "Bash(git -C * restore *)",
+   "Bash(git -C * checkout *)",
+   "Bash(git -c *)",
+   "Bash(git --git-dir*)",
+   "Bash(git --work-tree*)"
   ]
  }
 }

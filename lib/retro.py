@@ -13,6 +13,7 @@ import json
 import posixpath
 import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import common
@@ -252,58 +253,69 @@ def git_ok(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
-def landed(log_root, change, base):
-    """Is the change in the base? Its commit is an ancestor of the base, or (a squash merge) every file it changed has the
-    content the commit gave it. A change with no commit, or one still in an open or closed PR, has not landed."""
+def landed_at(log_root, change, base):
+    """When the change reached the base, as epoch seconds read from the base's own history, or None while it has not.
+    Its commit is an ancestor of the base: the time of the first-parent commit that brought it in (the merge, or the commit
+    itself when it was committed on the base). A squash merge: every file the commit changed has the content the commit
+    gave it, and the time is that of the last commit on the base that touched them. A change with no commit, or one in an
+    open or closed PR, has not landed. Nothing is stored: any checkout of the base gives the same answer."""
     sha = change.get("commit")
     if not sha:
-        return False
+        return None
     ref = next((r for r in (f"origin/{base}", base) if git_ok(log_root, "rev-parse", "--verify", "-q", r).returncode == 0), None)
     if ref is None or git_ok(log_root, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}").returncode != 0:
-        return False
+        return None
     if git_ok(log_root, "merge-base", "--is-ancestor", sha, ref).returncode == 0:
-        return True
+        full = git_ok(log_root, "rev-parse", f"{sha}^{{commit}}").stdout.strip()
+        line = git_ok(log_root, "rev-list", "--first-parent", ref).stdout.split()
+        if full in line:
+            when = git_ok(log_root, "log", "-1", "--format=%ct", full).stdout.strip()
+        else:
+            path = git_ok(log_root, "log", "--first-parent", "--ancestry-path", "--format=%ct", f"{sha}..{ref}").stdout.split()
+            when = path[-1] if path else ""
+        return int(when) if when.isdigit() else None
     for f in change["files"]:
         a, b = git_ok(log_root, "rev-parse", f"{sha}:{f}"), git_ok(log_root, "rev-parse", f"{ref}:{f}")
         if a.returncode != 0 or b.returncode != 0 or a.stdout != b.stdout:
-            return False
-    return True
+            return None
+    when = git_ok(log_root, "log", "-1", "--format=%ct", ref, "--", *change["files"]).stdout.strip()
+    return int(when) if when.isdigit() else None
+
+
+def ended_at(row):
+    try:
+        return datetime.fromisoformat(row["ended"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, AttributeError, ValueError):
+        return None
 
 
 def judge(repo, window, log_root=None, base="main"):
     """For each change still being watched: waiting (not in the base yet, or fewer than `window` jobs merged since it
-    landed), kept (nothing got worse against the `window` jobs up to it) or undo (these numbers got worse). The jobs
-    counted are those merged after the change reached the base: the first judge that sees it there records the last merged
-    job as `landed_after` in the log (commit that), so jobs that ran without it are never held against it. `repo` holds
-    the jobs and metrics; `log_root` the log and the git history (default: the same checkout)."""
+    landed), kept (nothing got worse against the `window` jobs merged up to it) or undo (these numbers got worse). The
+    jobs counted are those that ended after the change reached the base, by the base's own history (landed_at), so every
+    retro, in any fresh worktree, reaches the same verdict, and jobs that ran without it are never held against it.
+    `repo` holds the jobs and metrics; `log_root` the log and the git history (default: the same checkout)."""
     log_root = log_root or repo
-    rows = merged_rows(repo)
-    ids = [r["job"] for r in rows]
-    changes = load_changes(log_root)
-    out, dirty = [], False
-    for c in changes:
+    rows = [(ended_at(r), r) for r in merged_rows(repo)]
+    rows = sorted((t, r) for t, r in rows if t is not None)
+    out = []
+    for c in load_changes(log_root):
         if c["status"] != "watching":
             continue
         head = {"id": c["id"], "topic": c["topic"]}
-        if not landed(log_root, c, base):
+        when = landed_at(log_root, c, base)
+        if when is None:
             out.append({**head, "verdict": "waiting", "why": "not in the base yet (its PR is open, closed or unmerged): "
                         "mark it dropped if the PR was closed"})
             continue
-        if "landed_after" not in c:
-            c["landed_after"], dirty = (ids[-1] if ids else None), True
-        if c["landed_after"] is not None and c["landed_after"] not in ids:
-            out.append({**head, "verdict": "waiting", "why": f"{c['landed_after']} has no merged row"})
-            continue
-        i = ids.index(c["landed_after"]) if c["landed_after"] is not None else -1
-        after = rows[i + 1:i + 1 + window]
+        before = [r for t, r in rows if t <= when][-window:]
+        after = [r for t, r in rows if t > when][:window]
         if len(after) < window:
             out.append({**head, "verdict": "waiting", "why": f"{len(after)} of {window} jobs since it landed"})
             continue
-        worse = compare(rows[max(0, i + 1 - window):i + 1], after)
+        worse = compare(before, after)
         out.append({**head, "verdict": "undo" if worse else "kept", "worse": worse,
                     "commit": c.get("commit"), "files": c["files"]})
-    if dirty:
-        save_changes(log_root, changes)
     return out
 
 

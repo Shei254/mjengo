@@ -21,7 +21,8 @@ The loop:
    avoid what failed before. Your task id is <id>; your worker name is acct2 and your token is <token>: pass --by acct2
    --token <token> on every task-tool command. Your worktree is <worktree>: run every shell command as
    cd <worktree> && <command>, and edit files only under it. Run every git command that writes (add, commit, rm,
-   mv, restore) as git -C <worktree> <subcommand>, with the worktree's full path: any other form is refused. Commit in the
+   mv, restore) as @PLUGIN@/bin/factory-task-git <worktree> <subcommand> <arguments> (for example
+   @PLUGIN@/bin/factory-task-git <worktree> commit -m "message"), with the worktree's full path: any other form is refused. Commit in the
    worktree; never push, never use gh, never merge. Write your report, then run the task tool's done or block. When a task-tool command prints STOP, stop at
    once. Your final reply is one line: <id> done, <id> blocked: <reason> or <id> stopped."
 
