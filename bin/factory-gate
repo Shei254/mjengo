@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""The deterministic gate: does the job's branch pass the repo's checks?
+
+Usage:
+  factory-gate <job-id>            the round's checks: write round-N/checks.md; exit 0 on PASS, 1 on FAIL
+  factory-gate <job-id> --full     every suite, as round-N/full-checks.md (factory-job full runs it)
+  factory-gate <job-id> --merge    every suite, as round-N/merge-checks.md (factory-job merge runs it)
+  factory-gate --hook              the plugin's SubagentStop hook for the builder: run the round's checks once, exit 2
+                                   on failure, so the builder keeps working instead of stopping on a red build
+
+A build round is judged on the tests its change touches (factory-round-checks). Every suite
+(factory-full-checks) runs once the reviews pass, and again at the merge only if the base has moved since. Both
+run with the job's worktree as the working directory, from the plugin's copy of the scripts, so a branch can't
+change the checks it is judged by. It also fails when the branch modifies or deletes a file matching config.json
+`protected_paths` (fnmatch patterns, where `*` also matches `/`). Adding new files is fine.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+
+BIN = common.plugin_bin()
+ROUND = [sys.executable, str(BIN / "factory-round-checks")]
+FULL = [sys.executable, str(BIN / "factory-full-checks")]
+TAIL = 80
+REPO = CONFIG = JOBS = None
+
+
+def die(msg):
+    print(f"factory-gate: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def setup(start=None):
+    """The project and its settings, from the current directory or the one the hook event names."""
+    global REPO, CONFIG, JOBS
+    try:
+        REPO = common.repo_root(start)
+        CONFIG = common.load_config(REPO)
+    except common.Refused as e:
+        die(str(e))
+    JOBS = common.jobs_dir(REPO)
+
+
+def git(worktree, *args):
+    res = subprocess.run(["git", *args], cwd=worktree, capture_output=True, text=True)
+    if res.returncode != 0:
+        die(f"`git {' '.join(args)}` failed: {res.stderr.strip()}")
+    return res.stdout
+
+
+def protected_changes(worktree):
+    """Existing files under protected_paths that the branch modified or deleted."""
+    diff = git(worktree, "diff", "--name-status", f"origin/{CONFIG['base_branch']}...HEAD")
+    hits = []
+    for line in diff.splitlines():
+        status, *paths = line.split("\t")
+        if status.startswith("A"):
+            continue
+        old = paths[0]  # for renames and copies, the original path
+        if common.path_matches(old, CONFIG["protected_paths"]):
+            hits.append(f"{status[0]} {old}")
+    return hits
+
+
+def run_checks(worktree, checks):
+    start = time.monotonic()
+    res = subprocess.run(checks, cwd=worktree, capture_output=True, text=True)
+    return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start)
+
+
+def gate(job_id, mode):
+    setup()
+    job = json.loads((JOBS / job_id / "job.json").read_text())
+    worktree = job["worktree"]
+    if job["round"] < 1:
+        die(f"{job_id} hasn't started a build round")
+    round_dir = JOBS / job_id / f"round-{job['round']}"
+    commit = git(worktree, "rev-parse", "HEAD").strip()
+    protected = protected_changes(worktree)
+    checks = ROUND if mode == "round" else FULL
+    script = Path(checks[-1]).name.removesuffix(".py")
+    code, log, seconds = run_checks(worktree, checks)
+    verdict = "PASS" if code == 0 and not protected else "FAIL"
+    name = {"round": "checks", "full": "full-checks", "merge": "merge-checks"}[mode]
+    (round_dir / f"{name}.log").write_text(log)
+    tail = "\n".join(log.rstrip().splitlines()[-TAIL:])
+    summary = [
+        f"{script} {'passed' if code == 0 else f'failed with exit {code}'} in {seconds}s",
+        f"Protected paths: {'changed: ' + ', '.join(protected) if protected else 'none changed'}",
+        f"Commit {commit[:7]}" + ("" if mode == "round" else ", merged with the latest base"),
+    ]
+    (round_dir / f"{name}.md").write_text(
+        f"GATE: {verdict}\nCOMMIT: {commit}\n\n"
+        "## Summary\n" + "\n".join(f"- {s}" for s in summary) + "\n\n"
+        "## Protected paths\n"
+        + ("\n".join(f"- {p}" for p in protected) if protected else "None changed.")
+        + f"\n\n## {script}\nExit {code} in {seconds}s. Last {TAIL} lines of {name}.log:\n\n```\n{tail}\n```\n"
+    )
+    print(f"GATE: {verdict} ({job_id} round {job['round']}, {script} exit {code} in {seconds}s"
+          + (f", protected paths changed: {', '.join(protected)}" if protected else "") + ")")
+    sys.exit(0 if verdict == "PASS" else 1)
+
+
+def hook():
+    """SubagentStop for the builder agent. Anything that isn't a factory builder's stop exits 0 untouched."""
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        sys.exit(0)
+    if event.get("stop_hook_active"):
+        sys.exit(0)  # one nudge per stop; the gate decides
+    if not str(event.get("agent_type", "builder")).endswith("builder"):
+        sys.exit(0)
+    transcript = event.get("agent_transcript_path")
+    if not transcript or not Path(transcript).expanduser().exists():
+        sys.exit(0)
+    with open(Path(transcript).expanduser()) as f:
+        # Attachments may precede the prompt, the first user message.
+        first = next((e for e in map(json.loads, f) if e.get("type") == "user"), None)
+    if first is None:
+        sys.exit(0)
+    content = first["message"]["content"]
+    prompt = content if isinstance(content, str) else " ".join(b.get("text", "") for b in content)
+    if "Job: " not in prompt:
+        sys.exit(0)  # a builder this factory didn't start
+    job_id = prompt.split("Job: ", 1)[1].split(".", 1)[0]
+    setup(event.get("cwd"))
+    path = JOBS / job_id / "job.json"
+    if not path.exists():
+        sys.exit(0)
+    job = json.loads(path.read_text())
+    code, log, _ = run_checks(job["worktree"], ROUND)
+    if code != 0:
+        tail = "\n".join(log.rstrip().splitlines()[-40:])
+        print(f"factory-round-checks fails in your worktree (exit {code}). The gate will reject this "
+              f"build. Fix it, or write STATUS: BLOCKED in build.md if you can't.\n\n{tail}",
+              file=sys.stderr)
+        sys.exit(2)
+
+
+def main(argv):
+    if argv == ["--hook"]:
+        hook()
+    elif len(argv) == 1 and not argv[0].startswith("-"):
+        gate(argv[0], "round")
+    elif len(argv) == 2 and argv[1] in {"--full", "--merge"}:
+        gate(argv[0], argv[1][2:])
+    else:
+        die(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

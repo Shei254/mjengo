@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""The checks of one build round: the tests the branch's change touches.
+
+Usage:
+  factory-round-checks            run them from a job's worktree; exit 0 only when all pass
+  factory-round-checks --list     print the commands and what is left to the full run
+
+What "touches" means is the project's: `checks.round.targets` in .factory/config.json is a list of
+  {"name": "back end", "match": ["backend/**"], "command": "cd backend && ./gradlew test", "timeout_minutes": 30}
+A target runs when a changed file matches one of its `match` globs (`*` also matches `/`). A `{files}` in its
+command is replaced by the matching changed files that still exist, quoted and space-separated; a command without
+it runs as it is. Changed files that no target matches are listed as covered only by the full run. With no targets
+at all, the full suites (`checks.full.commands`) stand in; with neither, this fails and says what to configure.
+
+From the second round on, only what changed since the last round that passed counts: the rest of the branch has
+already passed. A round is judged on these, and every suite (factory-full-checks) runs once every reviewer has
+passed, on the branch merged with the latest base (`factory-job full`). Nothing merges without it.
+Each command goes through checks.run_check, in the job's worktree.
+"""
+
+import os
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import checks  # noqa: E402
+import common  # noqa: E402
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def diff(commit):
+    """{path: still there} of each tracked file that differs from the commit, uncommitted changes included."""
+    lines = (line.split("\t", 1) for line in git("diff", "--no-renames", "--name-status", commit).splitlines())
+    return {path: status != "D" for status, path in lines}
+
+
+def last_passed(jobs, job_id):
+    """The commit of the job's latest round whose checks passed, if the branch still holds it."""
+    rounds = (jobs / job_id).glob("round-*/checks.md")
+    for path in sorted(rounds, key=lambda p: int(p.parent.name[len("round-"):]), reverse=True):
+        verdict, commit = path.read_text().splitlines()[:2]
+        commit = commit.removeprefix("COMMIT: ")
+        if verdict == "GATE: PASS" and subprocess.run(
+                ["git", "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True).returncode == 0:
+            return commit
+    return None
+
+
+def changed(jobs, job_id, base):
+    """(path, still there) of each file the branch changes and no passed round has covered."""
+    files = diff(git("merge-base", f"origin/{base}", "HEAD").strip())
+    passed = last_passed(jobs, job_id)
+    if passed:
+        since = diff(passed)
+        files = {path: there for path, there in files.items() if path in since}
+    for path in git("ls-files", "--others", "--exclude-standard").splitlines():
+        files[path] = True
+    return sorted(files.items())
+
+
+def plan(files, targets):
+    """[(name, command, timeout_minutes)] for the changed files, and the files no target covers."""
+    commands, covered = [], set()
+    for target in targets:
+        hit = [p for p, _ in files if common.path_matches(p, target["match"])]
+        if not hit:
+            continue
+        covered.update(hit)
+        there = sorted(p for p, still in files if still and p in hit)
+        command = target["command"]
+        if "{files}" in command:
+            if not there:
+                continue  # only deletions matched: nothing to run it on
+            command = command.replace("{files}", " ".join(shlex.quote(p) for p in there))
+        commands.append((target["name"], command, target.get("timeout_minutes")))
+    left = [p for p, _ in files if p not in covered]
+    return commands, left
+
+
+def full_standins(cfg):
+    return [(c["name"], c["command"], c.get("timeout_minutes")) for c in cfg["checks"]["full"]["commands"]]
+
+
+def main(argv):
+    if argv not in ([], ["--list"]):
+        sys.exit(__doc__.strip())
+    try:
+        repo = common.repo_root()
+        cfg = common.load_config(repo)
+    except common.Refused as e:
+        sys.exit(f"factory-round-checks: {e}")
+    jobs = common.jobs_dir(repo)
+    cwd = git("rev-parse", "--show-toplevel").strip()
+    job_id = os.environ.get("FACTORY_JOB") or Path(cwd).name
+    tree = checks.clean_tree(cwd)
+    if checks.is_green(jobs, tree):
+        print("This content has already passed every suite.")
+        return
+    targets = cfg["checks"]["round"]["targets"]
+    if targets:
+        commands, left = plan(changed(jobs, job_id, cfg["base_branch"]), targets)
+        if left:
+            print("Only the full run covers these changed files:\n" + "\n".join(f"  {p}" for p in left))
+        if not commands:
+            print("The change touches no code with tests.")
+    else:
+        commands = full_standins(cfg)
+        if not commands:
+            sys.exit("factory-round-checks: no checks are configured. Set checks.round.targets or checks.full.commands "
+                     "in .factory/config.json (docs/config.md in the plugin).")
+        print("No checks.round.targets: running the full suites as the round's checks.")
+    rconf = cfg["checks"]["round"]
+    if argv:
+        for name, command, _ in commands:
+            print(f"{name}: {command}")
+        return
+
+    def run(item):
+        name, command, minutes = item
+        return item, checks.run_check(command, cwd, minutes or rconf["timeout_minutes"],
+                                      runner=cfg["checks"]["runner"], env={"FACTORY_JOB": job_id})
+
+    failed = False
+    if rconf["parallel"] and len(commands) > 1:
+        with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+            results = list(pool.map(run, commands))
+    else:
+        results = map(run, commands)  # lazily, one after the other
+    for (name, command, _), res in results:
+        print(f"== {name}: exit {res.exit_code} in {res.seconds}s\n   {command}")
+        if res.exit_code:
+            failed = True
+            print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-25:]))
+            if res.exit_code == 75:
+                print("   The machine-wide test queue gave up waiting (exit 75). Run this again when it is free.")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

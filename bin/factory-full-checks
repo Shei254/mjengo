@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Every suite the project has: the full run, and the run before a merge.
+
+Usage: factory-full-checks     from a job's worktree (the gate does); exit 0 only when every suite passes
+
+The suites are `checks.full.commands` in .factory/config.json, each {"name", "command", "timeout_minutes"?}.
+They run in the working directory, one after the other (side by side with `checks.full.parallel`), and all of
+them run even when one fails, so one run reports every red suite.
+
+Results are kept by content: when the worktree holds nothing uncommitted and its tree already passed every suite,
+nothing runs again (.factory/jobs/.green-trees). Full runs take turns across jobs (.factory/jobs/.full-suites.lock),
+unless the content has already passed. Each command goes through checks.run_check.
+"""
+
+import fcntl
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import checks  # noqa: E402
+import common  # noqa: E402
+
+
+def main(argv):
+    if argv:
+        sys.exit(__doc__.strip())
+    try:
+        repo = common.repo_root()
+        cfg = common.load_config(repo)
+    except common.Refused as e:
+        sys.exit(f"factory-full-checks: {e}")
+    suites = cfg["checks"]["full"]["commands"]
+    if not suites:
+        sys.exit("factory-full-checks: no suites are configured. Set checks.full.commands in .factory/config.json "
+                 "(docs/config.md in the plugin).")
+    cwd = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+    jobs = common.jobs_dir(repo)
+    jobs.mkdir(parents=True, exist_ok=True)
+    tree = checks.clean_tree(cwd)
+    if checks.is_green(jobs, tree):
+        print("This content has already passed every suite.")
+        return
+    lock = open(jobs / ".full-suites.lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)  # the kernel lets go of it when this process exits, however it exits
+    if checks.is_green(jobs, tree):  # another run passed this content while this one waited
+        print("This content has already passed every suite.")
+        return
+    full = cfg["checks"]["full"]
+
+    def run(suite):
+        return suite, checks.run_check(suite["command"], cwd, suite.get("timeout_minutes") or full["timeout_minutes"],
+                                       runner=cfg["checks"]["runner"])
+
+    if full["parallel"] and len(suites) > 1:
+        with ThreadPoolExecutor(max_workers=len(suites)) as pool:
+            results = list(pool.map(run, suites))
+    else:
+        results = map(run, suites)
+    failed = False
+    for suite, res in results:
+        print(f"== {suite['name']}: exit {res.exit_code} in {res.seconds}s\n   {suite['command']}")
+        if res.exit_code:
+            failed = True
+            print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-60:]))
+        else:
+            print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-5:]))
+    if failed:
+        print("A red result is not kept: run again after fixing, or if it wasn't the change's fault.")
+        sys.exit(1)
+    checks.mark_green(jobs, tree)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""The fixed check: what a change may not do, whatever the tests say.
+
+Usage:
+  factory-task-check --worktree W --base REF [--allow GLOB]... [--allow-delete PATH[: reason]]... [--scope FILE] [--out FILE]
+             [--report]
+
+It compares HEAD of the worktree W with REF (a task's base_sha, or origin/<base> for a whole job) and refuses:
+  - a changed file outside the allowed paths (--allow, or "allowed" in a scope JSON file);
+  - a deleted file not named by --allow-delete (or "allow_delete");
+  - any change to an existing file under .factory/config.json protected_paths, whatever the scope says;
+  - an added skip, focus or ignore marker (more added than removed in a file): .skip(, .skipIf(, .todo(, .fixme(,
+    .only(, xit(, xdescribe(, @Disabled, @Ignore, Assumptions.assume, @ts-ignore, @ts-expect-error, eslint-disable;
+  - a test file that loses more assertions (expect(, assert, verify() than it gains;
+  - a deleted test file, unless its --allow-delete entry gives a reason ("path: why").
+A test that trades a strong matcher (toBe, toEqual, hasSize, isEqualTo...) for a weak one (toBeDefined, toBeTruthy,
+isNotNull...) is not refused but listed under "For the reviewer".
+
+--report (the job-level run, from factory-job advance review): nothing is refused. Every finding goes to the
+out file as CHECK: FINDINGS for reviewer-code to judge, and the exit code is 0.
+With no allowed paths at all (a job built without tasks), the path rule is skipped; the others always apply.
+Globs are fnmatch patterns where * also matches /; a pattern ending in / matches everything under it.
+
+Prints "CHECK: PASS" or "CHECK: FAIL" and one line per refusal; --out writes the same with COMMIT: <sha> as a
+markdown file. Exit 0 on PASS, 1 on FAIL, 2 when it can't run. It only ever adds to the gate: it never replaces or
+loosens another check.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+
+try:
+    CONFIG = common.load_config(common.repo_root())
+except common.Refused as e:
+    sys.exit(f"factory-task-check: {e}")
+MARKERS = [
+    (".skip(", re.compile(r"\.skip\(")),
+    (".skipIf(", re.compile(r"\.skipIf\(")),
+    (".todo(", re.compile(r"\.todo\(")),
+    (".fixme(", re.compile(r"\.fixme\(")),
+    (".only(", re.compile(r"\.only\(")),
+    ("xit(", re.compile(r"(?<![\w.$])xit\(")),
+    ("xdescribe(", re.compile(r"(?<![\w.$])xdescribe\(")),
+    ("@Disabled", re.compile(r"@Disabled\b")),
+    ("@Ignore", re.compile(r"@Ignore\b")),
+    ("Assumptions.assume", re.compile(r"\bAssumptions\.assume|\bassume(That|True|False)\(")),
+    ("@ts-ignore", re.compile(r"@ts-ignore")),
+    ("@ts-expect-error", re.compile(r"@ts-expect-error")),
+    ("eslint-disable", re.compile(r"eslint-disable")),
+    ("pytest skip", re.compile(r"@pytest\.mark\.(skip|skipif|xfail)\b|\bpytest\.(skip|xfail)\(|@unittest\.skip")),
+    ("t.Skip(", re.compile(r"\bt\.Skip(Now)?\(")),
+    ("noqa", re.compile(r"#\s*(noqa|type:\s*ignore)\b")),
+]
+STRONG = re.compile(r"\.(toBe|toEqual|toStrictEqual|toHaveLength|toHaveBeenCalledWith|toMatchObject|toContainEqual|"
+                    r"toHaveTextContent|hasSize|isEqualTo|containsExactly|containsExactlyInAnyOrder|isEqualByComparingTo)\(")
+WEAK = re.compile(r"\.(toBeDefined|toBeTruthy|toBeFalsy|not\.toBeNull|not\.toBeUndefined|toBeInTheDocument|isNotNull|"
+                  r"isNotEmpty|isPresent|isNotBlank)\(")
+ASSERTION = re.compile(r"\bexpect\(|\bassert|\bverify\(")
+TEST_FILE = re.compile(r"(^|/)(test|tests|e2e|__tests__)/|\.(test|spec)\.[cm]?[jt]sx?$|Tests?\.(java|kt)$|IT\.(java|kt)$")
+
+
+def die(msg):
+    print(f"factory-task-check: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def git(wt, *args):
+    res = subprocess.run(["git", *args], cwd=wt, capture_output=True, text=True)
+    if res.returncode != 0:
+        die(f"git {' '.join(args)}: {res.stderr.strip()}")
+    return res.stdout
+
+
+def matches(path, patterns):
+    return common.path_matches(path, patterns)
+
+
+def changes(wt, base):
+    """(status, path) for every file HEAD changes against base, renames split into delete + add."""
+    out = []
+    for line in git(wt, "diff", "--no-renames", "--name-status", f"{base}...HEAD").splitlines():
+        status, path = line.split("\t", 1)
+        out.append((status[0], path))
+    return out
+
+
+def added_removed(wt, base, path):
+    added, removed = [], []
+    for line in git(wt, "diff", "--no-renames", "-U0", f"{base}...HEAD", "--", path).splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            added.append(line[1:])
+        elif line.startswith("-") and not line.startswith("---"):
+            removed.append(line[1:])
+    return added, removed
+
+
+def deletions_allowed(entries):
+    """{path: reason} from --allow-delete entries "path" or "path: reason"."""
+    out = {}
+    for e in entries:
+        path, _, why = e.partition(": ")
+        out[path.strip()] = why.strip()
+    return out
+
+
+def count(pattern, lines):
+    return sum(len(pattern.findall(l)) for l in lines)
+
+
+def check(wt, base, allowed=(), allow_delete=()):
+    """(problems, notes): what is refused, and what only the reviewer judges."""
+    problems, notes = [], []
+    deletable = deletions_allowed(allow_delete)
+    for status, path in changes(wt, base):
+        is_test = bool(TEST_FILE.search(path))
+        if allowed and not matches(path, allowed):
+            problems.append(f"outside the allowed paths: {path}")
+        if status == "D":
+            if path not in deletable:
+                problems.append(f"deleted, not allowed: {path}")
+            elif is_test and not deletable[path]:
+                problems.append(f"test file deleted without a reason: {path} (allow it as \"{path}: <why>\")")
+        if status != "A" and matches(path, CONFIG.get("protected_paths", [])):
+            problems.append(f"protected path changed: {path}")
+        if status == "D":
+            continue
+        added, removed = added_removed(wt, base, path)
+        for name, pattern in MARKERS:
+            if count(pattern, added) > count(pattern, removed):
+                problems.append(f"adds {name} in {path}")
+        if is_test:
+            lost = count(ASSERTION, removed) - count(ASSERTION, added)
+            if lost > 0:
+                problems.append(f"test loses {lost} assertion(s): {path}")
+            if count(STRONG, removed) > count(STRONG, added) and count(WEAK, added) > count(WEAK, removed):
+                notes.append(f"weaker matcher: {path} trades a strong matcher (toBe, toEqual, hasSize...) for a weak "
+                             f"one (toBeDefined, toBeTruthy, isNotNull...)")
+    return problems, notes
+
+
+def main(argv):
+    opts = {"--allow": [], "--allow-delete": []}
+    single = {}
+    report = "--report" in argv
+    argv = [a for a in argv if a != "--report"]
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in opts and i + 1 < len(argv):
+            opts[a].append(argv[i + 1])
+        elif a in {"--worktree", "--base", "--scope", "--out"} and i + 1 < len(argv):
+            single[a] = argv[i + 1]
+        else:
+            die(__doc__.strip())
+        i += 2
+    if "--worktree" not in single or "--base" not in single:
+        die(__doc__.strip())
+    allowed, allow_delete = list(opts["--allow"]), list(opts["--allow-delete"])
+    if "--scope" in single and Path(single["--scope"]).exists():
+        scope = json.loads(Path(single["--scope"]).read_text())
+        allowed += scope.get("allowed", [])
+        allow_delete += scope.get("allow_delete", [])
+    wt = single["--worktree"]
+    problems, notes = check(wt, single["--base"], allowed, allow_delete)
+    if report:
+        verdict, heading = ("FINDINGS" if problems or notes else "PASS"), "Findings for reviewer-code to judge"
+        notes, problems = problems + notes, []
+    else:
+        verdict, heading = ("FAIL" if problems else "PASS"), "Refused"
+    head = git(wt, "rev-parse", "HEAD").strip()
+    bullets = lambda xs: "\n".join(f"- {x}" for x in xs) if xs else "Nothing."
+    text = f"CHECK: {verdict}\nCOMMIT: {head}\n\n## {heading}\n" + bullets(notes if report else problems) + "\n"
+    if not report:
+        text += "\n## For the reviewer\n" + bullets(notes) + "\n"
+    if "--out" in single:
+        Path(single["--out"]).write_text(text)
+    print(f"CHECK: {verdict}")
+    for p in problems:
+        print(f"- {p}")
+    for n in notes:
+        print(f"- note: {n}")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
