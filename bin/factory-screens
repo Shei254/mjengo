@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Take the screens a job's spec names, with the project's screenshot command, and pair them with the reference design.
+
+Usage:
+  factory-screens <job-id> [--out DIR] [--screen NAME ...]
+  factory-screens --check            say whether the project can take screens (exit 0) and how
+
+Reads the screens from the `## Screens` section of the job's spec (one backtick-quoted name or route per bullet), or from
+--screen. Runs `screens.command` from .factory/config.json in the job's worktree through the configured runner (local, or
+a remote host), so the pictures come back either way. The command reads `$MJENGO_SCREENS` (the names, space separated) and
+`$MJENGO_SIZES` (the widths) and saves `<stem>@<width>.png` into `$MJENGO_SCREENS_DIR`, where the stem is the name
+without its outer slashes and with the others as dashes (`/staff/list` is `staff-list`, `/` is `index`). A reference
+design is a folder of images with the same names, or a command that saves them the same way. In DIR (default: the machine's
+cache folder, never the worktree) come `<stem>@<width>.reference.png` and `<stem>@<width>.built.png`, which sort
+together, and `screens.md` / `screens.json` listing them. The listing is printed: paste it into build.md.
+Exit 0 when taken (a screen the command did not save is listed as NOT SAVED), 1 when it cannot be taken, 2 when the project
+has no screenshot command (nothing to do, not an error for the job).
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+import screens  # noqa: E402
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        sys.exit(__doc__.strip())
+    try:
+        repo = common.repo_root()
+        cfg = common.load_config(repo)
+        if argv == ["--check"]:
+            if screens.command(cfg):
+                print(f"screens: can take screens with: {screens.command(cfg)}")
+                ref = (cfg["screens"] or {}).get("reference")
+                print("reference design: " + (ref or "none") + f"; widths {cfg['screens']['sizes']}")
+                return
+            print("screens: no screenshot command; the UI review is not routed")
+            sys.exit(2)
+        job_id, rest, out, names = argv[0], argv[1:], None, []
+        while rest:
+            if rest[0] == "--out" and len(rest) > 1:
+                out, rest = rest[1], rest[2:]
+            elif rest[0] == "--screen" and len(rest) > 1:
+                names.append(rest[1])
+                rest = rest[2:]
+            else:
+                sys.exit(__doc__.strip())
+        if not screens.command(cfg):
+            print("factory-screens: no screens.command in .factory/config.json: nothing taken, the UI review is not routed")
+            sys.exit(2)
+        if common.jobs_dir(repo).resolve() not in (common.jobs_dir(repo) / job_id).resolve().parents:
+            raise common.Refused(f"{job_id!r} is not a job id")
+        job_dir = common.jobs_dir(repo) / job_id
+        job = json.loads((job_dir / "job.json").read_text())
+        if not names:
+            spec = job_dir / "spec.md"
+            names = screens.spec_screens(spec.read_text()) if spec.exists() else []
+        if not names:
+            print("factory-screens: the spec names no screens (no `## Screens` section): nothing taken")
+            return
+        out = Path(out) if out else screens.default_out(repo, job_id)
+        rows, _ = screens.take(cfg, job["worktree"], names, out, who=job_id)
+        print(f"screens for {job_id} saved in {out} (listing: {out / 'screens.md'}):")
+        print(screens.listing(rows, out))
+    except (common.Refused, OSError, ValueError) as e:
+        sys.exit(f"factory-screens: {e}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

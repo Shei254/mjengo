@@ -190,6 +190,9 @@ def problems(cfg):
          and (s.get("reference") is None or isinstance(s["reference"], str))
          and isinstance(s.get("sizes"), list) and all(isinstance(n, int) and n > 0 for n in s["sizes"]),
          "screens needs command and reference (text or null) and sizes (a list of widths)")
+    want(isinstance(s, dict) and isinstance(s.get("sizes"), list) and s["sizes"] and len(s["sizes"]) <= 6
+         and all(isinstance(n, int) and not isinstance(n, bool) and 100 <= n <= 8000 for n in s["sizes"]),
+         "screens.sizes must list one to six widths between 100 and 8000")
     want(isinstance(cfg["labels"].get("queue"), str) and cfg["labels"]["queue"], "labels.queue must be a label name")
     want(isinstance(cfg["protected_paths"], list), "protected_paths must be a list of globs")
     return bad
