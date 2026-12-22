@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Factory step 3. Implements a job's spec on its factory/<job-id> branch, tests it against the acceptance criteria, commits, pushes, opens the draft PR, and writes build.md. Resumed with SendMessage for each new round.
+description: Factory step 3. Implements a job's spec on its factory/<job-id> branch, tests it against the acceptance criteria, commits, pushes and opens the draft PR when there is a code host, and writes build.md. Resumed with SendMessage for each new round.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 ---
@@ -123,15 +123,19 @@ what the page showed.
   piece of work.
 - Stage explicit paths, never `git add -A`. Leave the tree clean: `git status --porcelain` should print nothing when
   you finish.
-- Push with `git push -u origin <branch>`. Push only the job branch, never anything else.
-- If the branch has no PR yet, open it as a draft. The title and body contain text from the issue and your own
-  Markdown (backticks, `$`), so never put them inside double quotes on the command line: the shell would run them.
-  Write both through quoted heredocs, then pass the files:
+- Run `factory-job host`. It prints `github` or `none`.
+- On `none` the project has no code host: don't push and don't open a PR. Commit on the job branch and leave the tree
+  clean; the factory merges the branch into the base itself after approval.
+- On `github`, push with `git push -u origin <branch>`. Push only the job branch, never anything else.
+- On `github`, if the branch has no PR yet, open it as a draft with `factory-job pr`. The title and body contain text
+  from the issue and your own Markdown (backticks, `$`), so never put them inside double quotes on the command line:
+  the shell would run them. Write both through quoted heredocs, then pass the title as one argument and the body on
+  stdin:
 
   ```bash
   body=$(mktemp)
   cat > "$body" <<'EOF'
-  <PR closing line>
+  <PR closing line, when issue.md has one>
 
   <your Summary>
 
@@ -142,11 +146,11 @@ what the page showed.
   <spec title> (#<issue>)
   EOF
   )
-  gh pr create --draft --base <base> --head <branch> --title "$title" --body-file "$body"
+  factory-job pr <job-id> --title "$title" < "$body"
   ```
 
-  The first line of the body is the closing line from `issue.md`, copied exactly: it closes the spec and each
-  ticket, and the factory refuses a PR without it. Once the PR exists, just push; it updates itself. Never mark the
+  When `issue.md` has a "PR closing line", the first line of the body is that line, copied exactly: it closes the spec and
+  each ticket, and the factory refuses a PR without it. Once the PR exists, just push; it updates itself. Never mark the
   PR ready and never merge it.
 
 ## Write build.md
