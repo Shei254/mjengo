@@ -1,0 +1,95 @@
+# software-factory-multi
+
+A software factory for [Claude Code](https://code.claude.com). Label an issue `factory`, run `/factory run`, and a
+team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request that
+merges itself when every check and reviewer agrees, or comes to you with one question when they don't. One PR per
+issue; up to `concurrency` jobs at once, each in its own git worktree.
+
+- **Intake** (Opus) decides whether the issue is worth building and at what scope.
+- **Spec-writer** (Opus) writes testable acceptance criteria and the list of files the job will change.
+- **Builder** (Sonnet) writes the code test-first and opens the draft PR.
+- **Gate** (a script) runs the tests the change touches. A red build never reaches a reviewer.
+- **Reviewers** (code, security, UX, UI; chosen by the issue's risk) run in parallel.
+- **Full run** (a script) runs every suite once the reviews pass, on the branch merged with the latest base.
+- **Approver** (Opus) merges, or escalates to you.
+
+Everything that differs between projects (the base branch, labels, check commands, which files a test covers,
+what the agents should read first) is read from the project's `.factory/config.json`. Nothing in the plugin names a
+language, a build tool or a host. [docs/config.md](docs/config.md) lists every setting.
+
+It is derived from the [software factory of zazencodes](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2)
+and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
+
+## Status
+
+Milestones M0 (this skeleton) and M1 (the core) are done. Not built yet, and the plugin says so rather than pretend:
+`/factory init` (M2), runners that send checks to other machines and a shared test queue (M3), markdown issues in
+the repository as a tracker (M4), screenshots for the UI reviewers (M5), and the opencode and second-account worker
+add-ons (M6). Today: GitHub Issues as the tracker, checks run on this machine in the job's worktree.
+
+## Requirements
+
+- Claude Code with plugin support (`bin/` on the Bash PATH needs a recent version), run from the project's root.
+- `git` 2.34 or newer, `python3` 3.10 or newer (standard library only), and `bash`.
+- The [GitHub CLI](https://cli.github.com) `gh`, signed in with write access to the project's repository, and a
+  GitHub remote called `origin`. Sub-issues (a spec with tickets) use GitHub's sub-issue and blocked-by fields.
+- A project whose checks can run from the command line, and a `.factory/config.json` that says how.
+
+## Install
+
+```
+/plugin marketplace add Shei254/software-factory-multi
+/plugin install software-factory-multi
+```
+
+On Claude Code 2.1.275 or later it is one step: `/plugin install software-factory-multi --marketplace Shei254/software-factory-multi`.
+
+The repository is private until the pilot is done: Claude Code needs git credentials that can read it.
+
+## Set a project up
+
+`/factory init` will read the repository and write the settings (M2). Until then, by hand:
+
+1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
+   `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it.
+2. Add these lines to the project's `.gitignore`:
+   ```
+   .factory/jobs/
+   .factory/worktrees/
+   ```
+3. Create the labels: `gh label create factory`, `gh label create factory:needs-info`,
+   `gh label create factory:needs-human`.
+
+## Run it
+
+```
+/factory run          every open issue labeled "factory", concurrency at a time
+/factory run 42       one issue
+/factory <anything>   ask about a job, give feedback on an escalated one, or describe a new feature
+```
+
+The plugin names its skill `factory`; Claude Code may list it as `/software-factory-multi:factory`. Watch it with
+`factory-dashboard` (read-only, on port 8010 unless `dashboard.port` says otherwise).
+
+A job's state is plain files under `.factory/jobs/<job-id>/` (the issue, intake's decision, the spec, the build notes,
+each round's gate and reviews, the approver's decision), so you can read, resume or restart anything by hand.
+
+## What is in the box
+
+| Path | |
+| --- | --- |
+| `skills/factory/SKILL.md` | the orchestrator: every step, in order |
+| `agents/` | intake, spec-writer, builder, reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
+| `bin/` | `factory-job` (the only writer of job state), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-metrics`, `factory-dashboard` |
+| `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
+| `lib/` | the shared Python modules: settings, the checks seam, the tracker seam |
+| `GLOSSARY.md` | the words this project uses |
+| `docs/adr/` | why it is built this way |
+
+## Develop it
+
+```
+python3 -m pytest -q
+```
+
+No app is needed: the tests build throwaway git repositories. CI runs the same on every push.

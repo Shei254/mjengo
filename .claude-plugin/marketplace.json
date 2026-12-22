@@ -1,0 +1,22 @@
+{
+  "name": "software-factory-multi",
+  "description": "The software-factory-multi plugin for Claude Code",
+  "owner": {
+    "name": "Shei254",
+    "url": "https://github.com/Shei254"
+  },
+  "plugins": [
+    {
+      "name": "software-factory-multi",
+      "source": "./",
+      "description": "A software factory for Claude Code: /factory takes labeled issues through intake, spec, build, gate, review, full run and approval to merged pull requests.",
+      "version": "0.1.0",
+      "license": "GPL-3.0-or-later",
+      "keywords": [
+        "factory",
+        "agents",
+        "review"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+software-factory-multi
+Copyright (C) 2026 Shei254
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version. See the file LICENSE.
+
+Derived work
+------------
+
+This plugin is derived from the software factory of the zazencodes-season-3 repository:
+
+    https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code-v2
+    Copyright (C) its authors, GPL-3.0
+
+What was derived from it, through the two projects that adapted it (RuleTap's factory and the wheels_and_rides
+factory, both by the author of this plugin):
+
+- the shape of the pipeline (intake, spec, build, gate, review, approval) and its agent roles;
+- the orchestrator skill's protocol, and the wording of the agent prompts (agents/*.md, skills/factory/SKILL.md);
+- the job state machine and its scripts: bin/factory-job, bin/factory-gate, bin/factory-route, bin/factory-metrics,
+  bin/factory-task-check, bin/factory-round-checks, lib/repeats.py;
+- the dashboard (bin/factory-dashboard, dashboard/dashboard.html) and the GitHub issue, sub-issue and PR flow.
+
+Changes made in this plugin (GPL-3.0 section 5(a): modified versions carry notices of modification):
+
+- every project-specific path, command, tool and convention became a setting in .factory/config.json;
+- state moved to .factory/jobs/ and worktrees to .factory/worktrees/ in the project;
+- tracker calls moved behind lib/tracker.py, check commands behind lib/checks.py;
+- from the wheels_and_rides factory: a job waits at `queued` while a building job's spec names the same files; a job
+  catches up with the base before it merges and is reviewed again only when the builder wrote code to fit; builds in a
+  worktree stay out of the user's shared caches;
+- the worker queue, the opencode and second-account workers, and the retro of the RuleTap factory are not part of the
+  core; they return as add-ons (docs/adr/0010-worker-sources-are-add-ons.md).
+
+Everything in this repository is released under the GPL-3.0 (LICENSE), as the reference requires.
