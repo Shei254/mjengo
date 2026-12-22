@@ -33,6 +33,7 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | `factory-round-checks`, `factory-full-checks` | the tests a change touches; every suite. The gate runs them; the same content is never run twice (a red result is kept until `--fresh`) |
 | `test-queue` | the machine-wide queue heavy local runs wait in (`test-queue status`) |
 | `factory-task-check` | the fixed check: what a change may not do, whatever the tests say |
+| `factory-task` | the worker add-on's task queue (only with `opencode` in `workers.sources`; docs/workers.md): the foreman adds and reviews tasks, workers claim them |
 | `factory-metrics` | per-job numbers |
 | `factory-dashboard` | the read-only dashboard, on `dashboard.port` (8010) |
 
@@ -126,6 +127,12 @@ and the builder's stop hook finds its job by `Job: <id>.`.
 Agents that open pages get ports. With `n` the job number (`004` → 4), the builder gets `ports.base + ports.step·n`,
 `reviewer-ux` one more and `reviewer-ui` two more (defaults 6100 and 10).
 
+With `opencode` in `workers.sources` of `.factory/config.json`, spawn `foreman` wherever this
+file says `builder`: same header, same rounds, same `build.md`, same SendMessage resumes, named `foreman-<id>`. The
+builder's stop hook does not run for it; its own checks do. A `split` line of `factory-job queue` is a queued job whose
+foreman should start the tasks that avoid the held files: spawn `foreman-<id>` with `<header> Queued: split only (docs/workers.md).`
+and leave the job queued. When its files are free (`resume`), `factory-job advance <id> build` and resume the same foreman.
+
 Name the builder `builder-<id>`. Resume it with `SendMessage` to that name when this session spawned it; otherwise
 spawn a new `builder` with that name and tell it that it is resuming (it reads `build.md` and `git log`). Start every
 message to it with `<header>` too.
@@ -204,11 +211,11 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
 2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `resume` (pick it up from its stage),
    `plan` (a queued job with no workers behind it: run `factory-job plan <id>`, which marks the writer as started so the
    line stops coming back, spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
-   waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
+   waits as before), `split` (a queued job with workers behind it: spawn its foreman to split only, see "Spawning agents"; then it waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
    author or you, or a queued job waiting for another job's files) or `skip`. The script enforces `concurrency`: every
    job in a running stage holds a place, and only as many `new`, replied `needs-info` and freed `queued` lines as there
    are free places come out as `new` or `resume`; the rest are `hold`.
-3. Start every `resume`, `new` and `plan` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
+3. Start every `resume`, `new`, `plan` and `split` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
    which decides whether it gets built. For a new issue, `factory-job create <n>` prints the job id; start it at
    **intake**.
 4. Each time a job finishes, run `factory-job queue` again and start its `resume` lines you aren't already running
@@ -269,8 +276,9 @@ the conversation. Never run the project's tools yourself except through `factory
      tools and that ignored files such as `node_modules` are not sent.
    - **Build caches**: the proposal's `isolate` lists the ecosystems found (maven, pnpm, npm, yarn, gradle) with the
      evidence; each job then gets its own caches (docs/config.md, "Per-job build environments"). Confirm or change it.
-   - **Workers**: Claude only, or add-ons for later (opencode, a second Claude account; they arrive in a later
-     milestone and are recorded now).
+   - **Workers**: Claude only, or the opencode add-on (a task queue and a foreman; docs/workers.md says what the user must
+     run themselves, and the plugin never starts a worker). The second Claude account arrives later and is recorded
+     now. Only on a yes, record `opencode` and show the user docs/workers.md.
    - **Companions**: the optional companion plugin (docs/companions.md): run `factory-init companions` and `claude plugin list`
      to see what it is and whether it is installed. Ask "Use the companion skills (TDD, bug diagnosis, review and
      design vocabulary)?", default no. Only on a yes, and only when it is not installed yet, ask once more
