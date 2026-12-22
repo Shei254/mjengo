@@ -2,6 +2,12 @@
 
 The words this project uses. Definitions only; how each works is in the code and in docs/adr/.
 
+mjengo adopts the vocabulary of the `software-factory` skill (`skills/in-progress/software-factory` in mattpocock/skills at the
+commit of [docs/companions.md](docs/companions.md); the skill is not part of the installed companion plugin, only a source of
+words) (Task, Trigger,
+Run, Runner, Ticket tracker, Git host, Orchestrator, Observability platform) where its meaning fits. Where it does not,
+this file keeps mjengo's own word and says so under **Clashes**, at the end.
+
 **Base**: the branch every job starts from and merges into (`base_branch` in the settings).
 
 **Gate**: the deterministic check after a build round. It runs the round's checks in the job's worktree and writes
@@ -27,10 +33,22 @@ new code, or feedback after an escalation, starts another.
 one runs it in the worktree behind the machine-wide test queue; the remote one places it on a Host with a free slot.
 Results are kept by content key, so the same content is never tested twice.
 
+**Task**: a kind of work the factory performs, defined once and run many times: intake, spec, build, review, approve, merge.
+Each is an agent or a script. (The software-factory skill's word; mjengo's older word was "step".)
+
+**Trigger**: what starts a task: the `factory` label with `/factory run`, a person's feedback on an escalated job, a
+finished job freeing a place.
+
+**Orchestrator**: the Claude Code session that runs the `factory` skill: it takes triggers, spawns the agents and calls the
+scripts. It is not the host scheduler, which only hands out slots on hosts.
+
+**Observability platform**: where a person sees what happened inside the jobs. mjengo's is the read-only dashboard
+(`factory-dashboard`) and the job folder's files.
+
 **Spec**: the issue's tickets as one buildable document, `spec.md`, ending with the list of files the job changes. Also a
 parent issue of at most `max_tickets` tickets that is labeled for the factory.
 
-**Tracker**: where issues come from: GitHub Issues, or markdown files in `.factory/issues/`.
+**Ticket tracker**: where issues come from (the config key is `tracker`): GitHub Issues, or markdown files in `.factory/issues/`.
 
 **Code host**: where a job's branch becomes a change: a GitHub pull request, or, with none, a merge into the local base
 after approval.
@@ -40,3 +58,21 @@ Claude account). Add-ons, milestone M6.
 
 **Worktree**: the job's own checkout of its branch, in `.factory/worktrees/<job-id>`, so jobs never touch each other or
 the user's checkout.
+
+## Clashes
+
+Where the software-factory skill's word means something else than mjengo's, mjengo keeps its own and the skill's
+meaning gets another name here.
+
+- **Job** (the skill says to avoid it for a task): mjengo's job is one issue's whole life, from intake to merge, with its
+  worktree, branch and one PR. It contains many task runs. Kept, because every script, folder and branch name uses it.
+- **Runner** (the skill: the disposable machine a run executes on): mjengo's Runner is where checks run, local or remote,
+  and it keeps results by content key between runs. The machine is a **Host**, which lasts across runs; the nearest
+  thing to the skill's disposable runner is a host's per-run folder, deleted after the run.
+- **Run** (the skill: one execution of a task): in mjengo a run is one execution of a check command by a Runner, and
+  the **full run** is every suite once. One execution of an agent is a pass of its task, never "a run".
+- **Code host** (the skill: Git host): mjengo's Code host is where a branch becomes a change and may be `none`, a merge
+  into the local base; with GitHub it is the skill's Git host. Kept for the config key and ADR 0016.
+- **Host** (the skill says to avoid it for a runner): kept; see Runner.
+- **Dashboard** (the skill says to avoid it for the observability platform): kept as the name of the program; the
+  platform is the slot it fills.

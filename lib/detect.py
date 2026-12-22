@@ -401,7 +401,7 @@ def detect(repo):
         "screens": {"has_screens": has_screens, "command": shot, "reference": reference},
         "runner": "local", "hosts": known_hosts, "workers": ["claude"], "isolate": isolate,
         "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3,
-        "context_files": context or ["AGENTS.md", "CLAUDE.md"], "worktree_link": links,
+        "context_files": context or ["AGENTS.md", "CLAUDE.md"], "worktree_link": links, "companions": False,
     }
     evidence["runner"] = ["local is the default: bash in the worktree behind the machine-wide test queue",
                           (f"hosts file lists {', '.join(known_hosts)}: choose remote to use them" if known_hosts
@@ -409,6 +409,7 @@ def detect(repo):
     evidence["isolate"] = [f"{e}: each job gets its own cache" for e in isolate] or ["no maven, gradle or node project found"]
     evidence["workers"] = ["Claude only" + (f"; {', '.join(which)} is installed here (add-on, later)" if which else "")]
     evidence["concurrency"] = [f"{cpus} CPUs here"]
+    evidence["companions"] = ["off until you say yes: the companion plugin is optional (docs/companions.md)"]
     evidence["max_rounds"] = ["the plugin's default"]
     evidence["worktree_link"] = [f"{l} exists" for l in links] or ["no dependency folders to link"]
     return {"proposal": proposal, "evidence": evidence,

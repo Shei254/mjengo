@@ -262,6 +262,11 @@ the conversation. Never run the project's tools yourself except through `factory
      evidence; each job then gets its own caches (docs/config.md, "Per-job build environments"). Confirm or change it.
    - **Workers**: Claude only, or add-ons for later (opencode, a second Claude account; they arrive in a later
      milestone and are recorded now).
+   - **Companions**: the optional companion plugin (docs/companions.md): run `factory-init companions` and `claude plugin list`
+     to see what it is and whether it is installed. Ask "Use the companion skills (TDD, bug diagnosis, review and
+     design vocabulary)?", default no. Only on a yes, and only when it is not installed yet, ask once more
+     before running the install command from `factory-init companions` (`install`); never install without that yes. If
+     the install fails, show the message and record `false`. The answer goes to `write` as `"companions": true|false`.
    - **Limits**: concurrency (jobs at once) and max rounds.
 3. **Write.** Put the confirmed answers, in the shape of `proposal`, on the stdin of `factory-init write` (add `--force`
    only after the user agreed to replace a file). It validates them against docs/config.md, writes
@@ -306,7 +311,8 @@ new feature, ask.
 - **A spec split or re-cut while its job is in `spec`, `build` or `needs-human`**: once its sub-issues are right, run
   `factory-job tickets <n>`. It refreshes the job's ticket list and `issue.md`; the gate then expects the PR to close
   those tickets.
-- **A new feature**: create the issue, then do **/factory run <n>** with the new number:
+- **A new feature**: when `companions.enabled` is true and the Skill tool offers `grilling`, use it first to sharpen
+  the feature with the user. Then create the issue, then do **/factory run <n>** with the new number:
 
   ```bash
   factory-issue create --title 'Short imperative title' <<'EOF'
