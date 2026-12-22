@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""The scripted half of `/factory init`: the skill holds the conversation, these do the work.
+
+Usage:
+  factory-init detect                   read the repository; print JSON: a proposal for every setting with its evidence
+  factory-init write [--force]          read the confirmed answers as JSON on stdin, validate the config they make
+                                        against docs/config.md, write .factory/config.json and add .factory/jobs/ and
+                                        .factory/worktrees/ to .gitignore; print what it did as JSON
+  factory-init label                    create the issue label (labels.queue) with gh when the tracker is GitHub
+  factory-init check                    run each configured check command once on the base branch, through the local
+                                        runner, and say which pass
+
+The answers have the shape of detect's "proposal". Run from anywhere inside the project.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+import detect  # noqa: E402
+import init_config  # noqa: E402
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        sys.exit(__doc__.strip())
+    cmd, rest = argv[0], argv[1:]
+    try:
+        repo = common.repo_root()
+        if cmd == "detect" and not rest:
+            print(json.dumps(detect.detect(repo), indent=2))
+        elif cmd == "write" and set(rest) <= {"--force"}:
+            answers = json.load(sys.stdin)
+            cfg = init_config.config_from_answers(answers)
+            path = init_config.write_config(repo, cfg, force="--force" in rest)
+            added = init_config.update_gitignore(repo)
+            later = [w for w in (f"tracker {cfg['tracker']['type']}" if "tracker" in cfg else None,
+                                 "remote runner" if cfg.get("checks", {}).get("runner") == "remote" else None) if w]
+            print(json.dumps({"config": str(path), "gitignore_added": added, "arrives_later": later,
+                              "written": cfg}, indent=2))
+        elif cmd == "label" and not rest:
+            cfg = common.load_config(repo, validate=False)
+            if cfg["tracker"]["type"] != "github":
+                sys.exit("factory-init: the tracker is not GitHub: no label to create")
+            ok, msg = init_config.create_label(repo, cfg["labels"]["queue"])
+            print(json.dumps({"label": cfg["labels"]["queue"], "ok": ok, "message": msg}))
+            sys.exit(0 if ok else 1)
+        elif cmd == "check" and not rest:
+            cfg = common.load_config(repo, validate=False)
+            results = init_config.dry_check(repo, cfg)
+            for r in results:
+                print(f"{'PASS' if r['ok'] else 'FAIL'}  {r['name']}  ({r['seconds']}s)  {r['command']}")
+                if not r["ok"]:
+                    print("      " + r["tail"].replace("\n", "\n      "))
+            if not results:
+                print("no check commands are configured")
+            sys.exit(0 if all(r["ok"] for r in results) else 1)
+        else:
+            sys.exit(__doc__.strip())
+    except (common.Refused, ValueError) as e:
+        sys.exit(f"factory-init: {e}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -12,7 +12,7 @@ change state and refuse illegal moves. When a script refuses, its message says w
 user; never work around it.
 
 ```
-/factory init         set the project up (not built yet: see "/factory init")
+/factory init         set the project up: reads the repository, asks, writes `.factory/config.json`
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      run one issue now
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
@@ -225,9 +225,40 @@ Run one issue with the same steps. If `factory-job queue` shows a job for it, re
 
 ## /factory init
 
-Not built yet (milestone M2 of the plugin). Until it is, tell the user to create `.factory/config.json` by hand from
-`docs/config.md` and `examples/config.json` in the plugin, add `.factory/jobs/` and `.factory/worktrees/` to the
-project's `.gitignore`, and create the `factory` label. Don't guess the project's check commands for them.
+Run once per repository, from the main checkout. The scripts do the reading and the writing (`factory-init`); you hold
+the conversation. Never run the project's tools yourself except through `factory-init check`.
+
+1. **Read.** Run `factory-init detect`. It prints JSON: `proposal` (an answer for every setting), `evidence` (what it
+   found for each), `stacks` and `notes`. If `.factory/config.json` already exists, say so and ask whether to start
+   over before going on (the write needs `--force`).
+2. **Ask, in rounds.** For each round, show the proposal with its evidence in a few lines, then ask the user to confirm or
+   change it, with the AskUserQuestion tool where it fits (one question per setting, the proposal as the first option,
+   marked recommended; the user can always type another answer). Never decide for them, and never invent a command
+   the evidence doesn't support: an answer of "none" is fine. Rounds:
+   - **Repository**: base branch; tracker (`github` or `markdown`; markdown arrives in a later milestone: record the
+     choice and say so, GitHub stays the working one until then); issue label (default `factory`).
+   - **Checks**: the unit, typecheck, lint and e2e commands (each may be none). Then the targeted-test mapping: the
+     changed-file globs and the command that tests them (`{files}` stands for the matching changed files); files no
+     target matches are covered by the full run only.
+   - **Screens**: whether the app has screens; if so the screenshot command (may be none) and an optional reference
+     design (a folder or file the builder compares screens with). Without screens the UI reviewer is switched off.
+   - **Where checks run**: `local`, or remote dev servers (ask for the ssh host names; they are recorded now and the
+     runners arrive in a later milestone).
+   - **Workers**: Claude only, or add-ons for later (opencode, a second Claude account; they arrive in a later
+     milestone and are recorded now).
+   - **Limits**: concurrency (jobs at once) and max rounds.
+3. **Write.** Put the confirmed answers, in the shape of `proposal`, on the stdin of `factory-init write` (add `--force`
+   only after the user agreed to replace a file). It validates them against docs/config.md, writes
+   `.factory/config.json`, and adds `.factory/jobs/` and `.factory/worktrees/` to `.gitignore`. If it refuses, show the
+   message and ask again about that setting. Tell the user which recorded choices (a markdown tracker, a remote runner)
+   the scripts refuse until their milestone ships, and what to set meanwhile (`github`, `local`).
+4. **Label.** When the tracker is GitHub, ask whether to create the label; if yes run `factory-init label`.
+5. **Dry check.** Run `factory-init check` (Bash `run_in_background`: it can outlast Bash's limit). It runs each check
+   command once on the base branch through the local runner. Report which pass and, for each failure, its last lines:
+   a command that fails on the untouched base is wrong or needs setup (`worktree.setup`), and the user should fix it
+   before the first job.
+6. End by telling the user to review and commit `.factory/config.json` and `.gitignore` (don't commit for them), and that
+   `/factory run` builds the issues labeled with the label.
 
 ## /factory <anything>
 
