@@ -191,8 +191,11 @@ def overlap(a, b):
 
 def norm_failure(s):
     """The same failure whatever its timings, ids and line numbers: what the repeat guard compares."""
-    s = re.sub(r"[0-9a-f]{7,40}", "#", CONTROL.sub(" ", str(s or "")).lower())
-    s = re.sub(r"\d+(\.\d+)?", "#", s)
+    s = CONTROL.sub(" ", str(s or "")).lower()
+    s = re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "#", s)  # hashes: hex with a digit and a letter
+    s = re.sub(r"\d{4}-\d\d-\d\d[t ]\d\d:\d\d(:\d\d(\.\d+)?)?z?", "#", s)  # timestamps
+    s = re.sub(r"\d+(\.\d+)?\s*(ms|msec|seconds?|secs?|s|minutes?|mins?)\b", "#", s)  # durations
+    s = re.sub(r"\bline \d+|:\d+(:\d+)?\b", lambda m: "line #" if m.group(0).startswith("line") else ":#", s)  # positions
     return re.sub(r"\s+", " ", s).strip()[:300]
 
 

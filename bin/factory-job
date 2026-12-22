@@ -679,7 +679,15 @@ def advance(job, stage):
                 require_slot(job["id"])
             # The job's worktree was cut when its spec was written; a job that waited starts from the base of today.
             fetch_base(job)
-            git(job, "merge", "--ff-only", BASEREF)
+            if git(job, "merge", "--ff-only", BASEREF, check=False).returncode != 0:
+                # The branch has commits of its own (a queued job's foreman merged tasks into it while it waited):
+                # catch up by merging. A conflict goes to the foreman in catch-up-conflict.md, not to a refusal.
+                merged = git(job, "merge", "--no-edit", BASEREF, check=False)
+                if merged.returncode != 0:
+                    git(job, "merge", "--abort", check=False)
+                    (d / "catch-up-conflict.md").write_text(
+                        f"Merging {BASEREF} into {job['branch']} conflicts. Merge it yourself and resolve:\n\n"
+                        + merged.stdout.strip() + "\n")
             job["waiting_for"] = None
             next_round(job)
 

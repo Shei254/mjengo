@@ -444,14 +444,14 @@ def test_every_attempt_and_verdict_goes_in_the_ledger(env):
     env.finish(c, tokens={"in": 1200, "out": 300})
     d = env.claim(by="orch-2")
     env.clock.minutes(3)
-    env.finish(d, "failed", error="boom 42")
+    env.finish(d, "failed", error="boom after 42s")
     Q.merged(c["id"])
     rows = Q.ledger_rows()
     attempts = [r for r in rows if r["kind"] == "attempt"]
     assert [(r["task"], r["model"], r["worker"], r["outcome"], r["seconds"], r["tokens"]) for r in attempts] == [
         (c["id"], "m1", "orch-1", "done", 420.0, {"in": 1200, "out": 300}),
         (d["id"], "m1", "orch-2", "failed", 180.0, None)]
-    assert attempts[1]["failure"] == "boom #"
+    assert attempts[1]["failure"] == "boom after #"
     assert [(r["kind"], r["outcome"]) for r in rows if r["kind"] == "verdict"] == [("verdict", "accepted")]
     assert Q.ledger_stats("model")["m1"] == {"attempts": 2, "accepted": 1, "rework": 0, "failed": 1, "seconds": 600.0}
     with pytest.raises(Refused):

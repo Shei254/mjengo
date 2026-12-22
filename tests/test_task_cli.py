@@ -248,3 +248,68 @@ def test_every_placeholder_in_the_playbook_is_one_the_queue_fills():
     for name in ("playbook.md", "playbook-footer.md", "brief-template.md"):
         found |= set(re.findall(r"\{([a-z_]+)\}", (PLUGIN / "workers" / name).read_text()))
     assert found <= set(Q.PLACEHOLDERS), found - set(Q.PLACEHOLDERS)
+
+
+# ---- review fixes ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("one,two", [
+    ("expected status 200, got 404", "expected status 200, got 500"),
+    ("tests/x.py::test_case_1 - AssertionError", "tests/x.py::test_case_2 - AssertionError"),
+    ("No module named 'v2_client'", "No module named 'v3_client'"),
+    ("feedback deadbeef", "feedback cafebabe")])
+def test_failures_that_differ_by_a_meaningful_number_or_word_are_not_the_same(one, two):
+    import taskqueue as Q
+    assert Q.norm_failure(one) != Q.norm_failure(two)
+
+
+@pytest.mark.parametrize("one,two", [
+    ("AssertionError at test_x.py:42 after 3.1s (run 8f3a9c1d2e)", "AssertionError at test_x.py:57 after 2.9s (run 11ab22cd33)"),
+    ("failed at line 42 on 2026-12-22T03:01:02Z in 150ms", "failed at line 7 on 2026-12-23 11:59 in 98 ms")])
+def test_timings_positions_timestamps_and_hashes_are_not_part_of_a_failure(one, two):
+    import taskqueue as Q
+    assert Q.norm_failure(one) == Q.norm_failure(two)
+
+
+def test_two_different_status_codes_do_not_block_a_task(p):
+    import common
+    import taskqueue as Q
+    cfg = common.load_config(p.path)
+    tid = Q.add(p.path, cfg, "001-a", "x", "t", "b", ["src/x.py"])
+    for by, err in (("w1", "expected status 200, got 404"), ("w2", "expected status 200, got 500")):
+        c = Q.claim(p.path, cfg, by)
+        Q.finish(c["id"], c["token"], "failed", "r", error=err)
+    assert Q.load(tid)["state"] == "ready"
+
+
+def queued_after_split(p, conflict):
+    p.make_job("002-b", stage="queued", spec=spec_with("src/a.py", "src/b.py"))
+    wt = Path(p.job("002-b")["worktree"])
+    name = "x.txt" if conflict else "src/b.py"
+    (wt / name).parent.mkdir(exist_ok=True)
+    (wt / name).write_text("from the foreman\n")
+    subprocess.run(["git", "add", name], cwd=wt, check=True)
+    subprocess.run(["git", "commit", "-qm", "task merged"], cwd=wt, check=True)
+    p.push_to_main("x.txt" if conflict else "other.txt", "from the base\n")
+    subprocess.run(["git", "pull", "-q", "origin", "main"], cwd=p.path, check=True)  # no code host: the local base is the truth
+    job = p.job("001-a")
+    job["stage"] = "merged"
+    (p.jobs / "001-a" / "job.json").write_text(json.dumps(job))
+    return wt
+
+
+def test_a_queued_job_with_merged_tasks_catches_up_with_a_moved_base(p):
+    wt = queued_after_split(p, conflict=False)
+    r = p.run("factory-job", "advance", "002-b", "build")
+    assert r.returncode == 0, r.stderr
+    assert p.job("002-b")["stage"] == "build"
+    files = subprocess.run(["git", "ls-files"], cwd=wt, capture_output=True, text=True).stdout.split()
+    assert "other.txt" in files and "src/b.py" in files
+
+
+def test_a_catch_up_conflict_goes_to_the_foreman_not_a_refusal(p):
+    wt = queued_after_split(p, conflict=True)
+    r = p.run("factory-job", "advance", "002-b", "build")
+    assert r.returncode == 0, r.stderr
+    assert p.job("002-b")["stage"] == "build"
+    assert "conflicts" in (p.jobs / "002-b" / "catch-up-conflict.md").read_text()
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=wt, capture_output=True, text=True).stdout == ""

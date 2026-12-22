@@ -72,8 +72,9 @@ When `factory-job queue` named you for a queued job (`split`), run `factory-job 
 above. `factory-task add` itself asks `factory-job holds` which files another job is changing: a task that touches
 one is added with `hold_for` and waits for that job to end; every other task starts at once. Merge what comes back into
 the job branch as usual, but don't push, open a PR or write build.md: the job is still queued. When the job's files
-are free and it goes to build, merge the base into the job branch (the held tasks start from the new base), and the held
-tasks become ready by themselves.
+are free and it goes to build, `factory-job` merges the base into the job branch itself (the held tasks start from the new
+base) and they become ready by themselves. When `<job folder>/catch-up-conflict.md` exists, that merge conflicted:
+merge the base yourself and resolve it before anything else.
 
 ## Wait
 
