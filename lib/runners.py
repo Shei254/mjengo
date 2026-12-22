@@ -89,18 +89,51 @@ def content_key(cwd, command):
     return h.hexdigest()
 
 
+VOLATILE = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".factory", ".git", ".DS_Store"}
+
+
+def environment_signature(cwd, depth=3, limit=20000):
+    """A hash of the state of the ignored files a check can depend on (installed dependencies, generated code, build
+    output, a local env file): paths, sizes and modification times down to a few levels, without caches that every run
+    rewrites. A red result is only reused while this is unchanged, so fixing the environment (an install, a generator)
+    gives the check a fresh run without any change to the tracked files."""
+    res = subprocess.run(["git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], cwd=cwd,
+                         capture_output=True)
+    h = hashlib.sha256()
+    seen = 0
+
+    def visit(path, rel, level):
+        nonlocal seen
+        if seen >= limit or VOLATILE.intersection(Path(rel).parts) or rel.endswith(".pyc"):
+            return
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return
+        seen += 1
+        h.update(f"{rel}\0{st.st_size}\0{st.st_mtime_ns}\0".encode(errors="surrogateescape"))
+        if os.path.isdir(path) and not os.path.islink(path) and level < depth:
+            for name in sorted(os.listdir(path)):
+                visit(os.path.join(path, name), f"{rel}/{name}", level + 1)
+
+    for rel in sorted(filter(None, res.stdout.decode(errors="surrogateescape").split("\0"))):
+        visit(os.path.join(cwd, rel.rstrip("/")), rel.rstrip("/"), 0)
+    return h.hexdigest()
+
+
 class ResultCache:
     """Results by content key in one project's folder: <key>.json (what ran) and <key>.log (its output).
 
     A green result is kept so the same content is never tested twice. A red one is kept too, until a fresh run
-    is asked for, because the same content will fail the same way. A run that never reached the command's verdict
+    is asked for (MJENGO_FRESH=1, or --fresh on the scripts), because the same content will fail the same way, and only
+    while the ignored files it can depend on are as they were (environment_signature). A run that never reached the command's verdict
     (the queue gave up, a host was down, a timeout) is never kept.
     """
 
     def __init__(self, folder):
         self.folder = Path(folder)
 
-    def get(self, key):
+    def get(self, key, cwd=None):
         meta = self.folder / f"{key}.json"
         if not meta.exists():
             return None
@@ -109,11 +142,13 @@ class ResultCache:
             out = (self.folder / f"{key}.log").read_text(errors="replace")
         except (OSError, ValueError):
             return None
+        if data["exit_code"] != 0 and cwd is not None and data.get("env") != environment_signature(cwd):
+            return None  # the environment changed since this red run: it may pass now
         art = data.get("artifacts")
         return Result(data["exit_code"], out, data.get("seconds", 0), artifacts=art if art and Path(art).is_dir() else None,
                       cached=True, host=data.get("host"), key=key)
 
-    def put(self, key, res, command, kind):
+    def put(self, key, res, command, kind, cwd=None):
         if res.infra or res.timed_out:
             return
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -121,6 +156,7 @@ class ResultCache:
         tmp = self.folder / f"{key}.json.tmp{os.getpid()}"
         tmp.write_text(json.dumps({"exit_code": res.exit_code, "seconds": res.seconds, "host": res.host,
                                    "artifacts": res.artifacts, "command": command, "kind": kind,
+                                   "env": environment_signature(cwd) if cwd is not None and res.exit_code != 0 else None,
                                    "at": time.strftime("%Y-%m-%dT%H:%M:%S")}))
         os.replace(tmp, self.folder / f"{key}.json")
 
@@ -227,6 +263,7 @@ def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, 
 
 # ---- remote hosts -----------------------------------------------------------------------------------------
 
+SLOT_WAIT_S = 600  # how long a run waits on the host for an earlier run of its slot to be gone
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -308,9 +345,10 @@ def ssh_options(host):
     return opts
 
 
-def ssh_argv(host, remote_command):
-    """An argument list for ssh: the target comes after -- so nothing in it can be read as an option."""
-    return ["ssh", *ssh_options(host), "--", host["ssh"], remote_command]
+def ssh_argv(host, remote_command, tty=False):
+    """An argument list for ssh: the target comes after -- so nothing in it can be read as an option. With tty, ssh
+    allocates a terminal for the command, so when the connection ends the host hangs the command up."""
+    return ["ssh", *ssh_options(host), *(["-tt"] if tty else []), "--", host["ssh"], remote_command]
 
 
 def rsync_rsh(host):
@@ -320,8 +358,14 @@ def rsync_rsh(host):
 def probe(host, rundir, timeout=30):
     """Make the run's folder on the host: proof that it is reachable, writable and ours. Returns (ok, why not)."""
     try:
-        res = subprocess.run(ssh_argv(host, "mkdir -p -- " + shlex.quote(rundir)), capture_output=True, text=True,
-                             timeout=timeout)
+        runs = rundir.rsplit("/", 1)[0]
+        run_id = rundir.rsplit("/", 1)[1]
+        # make the run's folder and a stamp for it, and sweep folders whose stamp is older than 12 h (a run that was
+        # killed before it could clean up; no run lasts that long)
+        line = (f"mkdir -p -- {shlex.quote(rundir)} && : > {shlex.quote(runs + '/.stamp-' + run_id)} && "
+                f"find {shlex.quote(runs)} -maxdepth 1 -name '.stamp-*' -mmin +720 -print | while read -r s; do "
+                f"rm -rf -- {shlex.quote(runs)}/\"${{s##*/.stamp-}}\" \"$s\"; done; true")
+        res = subprocess.run(ssh_argv(host, line), capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"no answer in {timeout} s"
     except OSError as e:
@@ -350,7 +394,9 @@ def fetch_artifacts(host, rundir, dest):
 def remove_rundir(host, rundir):
     if "/runs/" not in rundir:  # never remove anything but a run's own folder
         return
-    subprocess.run(ssh_argv(host, "rm -rf -- " + shlex.quote(rundir)), capture_output=True, timeout=60)
+    runs, run_id = rundir.rsplit("/", 1)
+    subprocess.run(ssh_argv(host, f"rm -rf -- {shlex.quote(rundir)} {shlex.quote(runs + '/.stamp-' + run_id)}"),
+                   capture_output=True, timeout=60)
 
 
 CONN_LOST = re.compile(r"^(ssh: |Connection (closed|reset|timed out)|client_loop:|packet_write_wait|Timeout, server)", re.M)
@@ -395,7 +441,7 @@ def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, lo
                 sent, why = send_files(host, cwd, rundir)
                 if not sent:
                     return finish(70, f"[mjengo] sending the files to {host['name']} failed: {why}\n", infra=True, host=host["name"])
-                return _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start)
+                return _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start, lease)
             finally:
                 try:
                     remove_rundir(host, rundir)
@@ -405,16 +451,23 @@ def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, lo
             lease.release()
 
 
-def _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start):
+def _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start, lease):
+    """Run the command on the host so that it can't outlive this process or overlap the next run of its slot:
+    ssh -tt, so the host hangs the command up when the connection goes (this process killed, the network gone); and a
+    lock on the host for the slot (flock around the command), so the slot is free there only when the command is gone."""
     pairs = {**(env or {}), "MJENGO_ARTIFACTS": f"{rundir}/.artifacts"}
     bad = [k for k in pairs if not VAR_RE.match(k)]
     if bad:
         raise common.ConfigError(f"not an environment variable name: {bad[0]!r}")
-    line = (f"cd {shlex.quote(rundir)} && mkdir -p .artifacts && env "
+    slots = f"{host['workdir']}/slots"
+    slot_lock = f"{slots}/{lease.kind}.{lease.index}"
+    line = (f"stty -onlcr 2>/dev/null; mkdir -p {shlex.quote(slots)} && cd {shlex.quote(rundir)} && mkdir -p .artifacts && "
+            f"flock -w {SLOT_WAIT_S} -E 97 {shlex.quote(slot_lock)} env "
             + " ".join(f"{k}={shlex.quote(str(v))}" for k, v in pairs.items())
             + f" timeout --kill-after=30 {int(timeout_s)} bash -c {shlex.quote(command)}")
-    proc = subprocess.Popen(ssh_argv(host, line), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            start_new_session=True)
+    # stdin stays an open pipe nobody writes to: the pty has something to read, and it closes when this process dies
+    proc = subprocess.Popen(ssh_argv(host, line, tty=True), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, start_new_session=True)
     # the remote timeout ends the command first; the local one only catches a hung connection
     output, local_timeout = _stream(proc, timeout_s + 90, log_path)
     code = proc.returncode
@@ -422,6 +475,9 @@ def _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, note
     timed_out = code == 124 or local_timeout
     if timed_out:
         code, output = 124, output + f"\n[timed out after {round(timeout_s / 60, 2):g} min]\n"
+    elif code == 97 and not output.strip():
+        infra = True
+        output = f"[mjengo] the slot on {host['name']} is still held there by an earlier run; not counted\n"
     elif code == 255 and CONN_LOST.search(output[-400:]):
         infra = True
         output += f"\n[mjengo] the connection to {host['name']} was lost; the run is not counted\n"

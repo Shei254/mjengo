@@ -335,3 +335,69 @@ def test_the_remote_runner_is_accepted_by_the_config_without_host_names(project)
     cfg = common.merge_config({"checks": {"runner": "remote"}})
     assert common.problems(cfg) == []
     assert common.problems(common.merge_config({"checks": {"runner": "ssh"}}))
+
+
+# ---- the remote command is tied to its connection and to its slot on the host ---------------------------------
+
+
+def test_the_command_gets_a_terminal_so_the_host_hangs_it_up_with_the_connection(fake_net, project):
+    tmp = fake_net
+    hosts_file(tmp, host(tmp, "h1"))
+    checks.run_check("true", project.path, 1, runner="remote", kind="unit")
+    run_lines = [l for l in (tmp / "ssh.log").read_text().splitlines() if "timeout --kill-after" in l]
+    assert len(run_lines) == 1 and "flock -w" in run_lines[0] and "/slots/heavy.0" in run_lines[0]
+    h = runners.load_hosts()[0]
+    assert "-tt" in runners.ssh_argv(h, "x", tty=True) and "-tt" not in runners.ssh_argv(h, "x")
+
+
+def hold_host_slot(tmp, name, kind, seconds):
+    slots = tmp / f"work-{name}" / "slots"
+    slots.mkdir(parents=True, exist_ok=True)
+    return subprocess.Popen(["flock", str(slots / f"{kind}.0"), "sleep", str(seconds)])
+
+
+def test_a_run_waits_for_an_orphan_still_holding_the_slot_on_the_host(fake_net, project):
+    tmp = fake_net
+    hosts_file(tmp, host(tmp, "h1", heavy=1))
+    orphan = hold_host_slot(tmp, "h1", "heavy", 2)
+    try:
+        time.sleep(0.3)
+        t0 = time.monotonic()
+        res = checks.run_check("echo ran", project.path, 1, runner="remote", kind="unit")
+        assert res.exit_code == 0 and "ran" in res.output
+        assert time.monotonic() - t0 >= 1.5  # it did not start beside the orphan
+    finally:
+        orphan.kill()
+        orphan.wait()
+
+
+def test_an_orphan_that_never_goes_is_reported_not_counted(fake_net, project, monkeypatch, tmp_path):
+    tmp = fake_net
+    hosts_file(tmp, host(tmp, "h1", heavy=1))
+    monkeypatch.setattr(runners, "SLOT_WAIT_S", 1)
+    orphan = hold_host_slot(tmp, "h1", "heavy", 10)
+    try:
+        time.sleep(0.3)
+        res = checks.run_check("echo ranit", project.path, 1, runner="remote", kind="unit", cache_dir=tmp_path / "c")
+        assert res.infra and "still held" in res.output and "ranit" not in res.output
+        assert not list((tmp_path / "c").glob("*.json"))
+    finally:
+        orphan.kill()
+        orphan.wait()
+
+
+def test_run_folders_left_by_killed_runs_are_swept_at_the_next_run(fake_net, project):
+    tmp = fake_net
+    hosts_file(tmp, host(tmp, "h1"))
+    runs = tmp / "work-h1" / "runs"
+    for name, age in (("old-1", 13 * 3600), ("recent-1", 60)):
+        (runs / name).mkdir(parents=True)
+        (runs / name / "f").write_text("x")
+        stamp = runs / f".stamp-{name}"
+        stamp.write_text("")
+        os.utime(stamp, (time.time() - age, time.time() - age))
+    checks.run_check("true", project.path, 1, runner="remote", kind="light")
+    assert not (runs / "old-1").exists() and not (runs / ".stamp-old-1").exists()
+    assert (runs / "recent-1").exists()
+    assert [p.name for p in runs.iterdir() if p.name.startswith(".stamp-") or p.is_dir()].count("recent-1") == 1
+    assert not any(p.name.startswith("h1") or p.name.startswith("project") for p in runs.iterdir())  # its own folder and stamp are gone

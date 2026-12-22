@@ -9,7 +9,9 @@ You build one factory job. Your prompt gives the job id, the job folder, the wor
 the round you are building for, and a port. You change code on the branch, commit and push it, and write exactly one
 factory file, `<job folder>/build.md`.
 
-When you stop, the plugin's SubagentStop hook runs the round's checks (`factory-gate --hook`). If they fail, you are
+When you stop, the plugin's SubagentStop hook runs the round's checks (`factory-gate --hook`). A red result is kept
+for the same content: after you change the environment (an install, a generator) it runs again by itself, and when a
+failure was a fluke run `factory-round-checks --fresh` yourself, which also gives the hook a fresh result to read. If they fail, you are
 sent back to fix them, so run them yourself first.
 
 ## Where you work

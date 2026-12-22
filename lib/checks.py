@@ -7,6 +7,7 @@ machine-wide test queue, or on a remote host with a free slot. With a cache fold
 run again.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,7 +26,7 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
     kind           unit, typecheck, lint, e2e or command: the slot it needs (light for typecheck and lint, e2e for
                    e2e, heavy otherwise)
     cache_dir      a project's results folder: the same content and command already run is answered from it (red as
-                   well as green) unless fresh is true; a run that never reached the command's verdict is not kept
+                   well as green) unless fresh is true or MJENGO_FRESH=1 is set; a red one only while the ignored files it can depend on are unchanged; a run that never reached the command's verdict is not kept
     hosts          for the remote runner, names from .factory/config.json to restrict the hosts file to
     artifacts_dir  where the command's $MJENGO_ARTIFACTS is collected (default: next to the cache entry)
     """
@@ -35,7 +36,8 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
     key = None
     if cache:
         key = runners.content_key(cwd, command)
-        hit = None if fresh else cache.get(key)
+        fresh = fresh or os.environ.get("MJENGO_FRESH") == "1"
+        hit = None if fresh else cache.get(key, cwd)
         if hit:
             return hit
         if artifacts_dir is None:
@@ -51,7 +53,7 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
         res.artifacts = str(artifacts_dir)
     res.key = key
     if cache:
-        cache.put(key, res, command, kind)
+        cache.put(key, res, command, kind, cwd)
     return res
 
 

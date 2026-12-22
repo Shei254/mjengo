@@ -337,3 +337,61 @@ def test_isolation_names_are_validated():
     cfg = common.merge_config({"worktree": {"isolate": ["maven", "cobol"]}})
     assert any("isolate" in p for p in common.problems(cfg))
     assert common.problems(common.merge_config({"worktree": {"isolate": {"maven": {"cache": "/x"}}}})) == []
+
+
+# ---- a kept red result and the environment it ran in --------------------------------------------------------
+
+
+def ignoring(project, *patterns):
+    (project.path / ".gitignore").write_text("\n".join(patterns) + "\n")
+    git(project.path, "add", ".gitignore")
+    git(project.path, "commit", "-q", "-m", "ignore")
+
+
+def test_a_red_result_runs_again_once_an_ignored_file_it_depends_on_appears(project, tmp_path):
+    ignoring(project, "gen/")
+    cache = tmp_path / "cache"
+    cmd = "test -f gen/out.txt"
+    assert checks.run_check(cmd, project.path, 1, cache_dir=cache).exit_code == 1
+    assert checks.run_check(cmd, project.path, 1, cache_dir=cache).cached  # nothing changed: kept
+    (project.path / "gen").mkdir()
+    (project.path / "gen" / "out.txt").write_text("generated")
+    res = checks.run_check(cmd, project.path, 1, cache_dir=cache)
+    assert res.exit_code == 0 and not res.cached
+    assert checks.run_check(cmd, project.path, 1, cache_dir=cache).cached  # green stays kept
+
+
+def test_caches_a_run_rewrites_do_not_invalidate_a_red_result(project, tmp_path):
+    ignoring(project, "__pycache__/", ".pytest_cache/", "build/")
+    cache = tmp_path / "cache"
+    cmd = "mkdir -p __pycache__ .pytest_cache build; echo x > __pycache__/a.pyc; echo y > .pytest_cache/v; echo z > build/o; exit 1"
+    assert not checks.run_check(cmd, project.path, 1, cache_dir=cache).cached
+    assert checks.run_check(cmd, project.path, 1, cache_dir=cache).cached  # the run's own build output is part of the state it left
+    (project.path / "__pycache__" / "b.pyc").write_text("more")
+    assert checks.run_check(cmd, project.path, 1, cache_dir=cache).cached
+
+
+def test_mjengo_fresh_in_the_environment_asks_for_a_new_run(project, tmp_path, monkeypatch):
+    cmd, log = counting(project, tmp_path, exit_code=1)
+    cache = tmp_path / "cache"
+    checks.run_check(cmd, project.path, 1, cache_dir=cache)
+    assert checks.run_check(cmd, project.path, 1, cache_dir=cache).cached
+    monkeypatch.setenv("MJENGO_FRESH", "1")
+    assert not checks.run_check(cmd, project.path, 1, cache_dir=cache).cached
+    assert log.read_text().split() == ["run", "run"]
+
+
+def test_the_gate_passes_fresh_on_to_the_checks(project, tmp_path):
+    log = tmp_path / "n.log"
+    project.config(checks={"round": {"targets": [{"name": "t", "match": ["a.txt"], "command": f"echo x >> {log}; exit 1"}]}})
+    (project.path / ".gitignore").write_text(".factory/jobs/\n")
+    git(project.path, "add", ".gitignore", ".factory/config.json")
+    git(project.path, "commit", "-q", "-m", "c")
+    git(project.path, "push", "-q", "origin", "main")
+    project.make_job("001-x", stage="build", round=1)
+    (project.jobs / "001-x" / "round-1").mkdir()
+    wt = project.path / ".factory" / "worktrees" / "001-x"
+    (wt / "a.txt").write_text("a")
+    for args in ([], [], ["--fresh"]):
+        project.run("factory-gate", "001-x", *args)
+    assert log.read_text().split() == ["x", "x"]  # the second call was answered from the kept result

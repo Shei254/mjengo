@@ -5,6 +5,8 @@ Usage:
   factory-gate <job-id>            the round's checks: write round-N/checks.md; exit 0 on PASS, 1 on FAIL
   factory-gate <job-id> --full     every suite, as round-N/full-checks.md (factory-job full runs it)
   factory-gate <job-id> --merge    every suite, as round-N/merge-checks.md (factory-job merge runs it)
+  factory-gate <job-id> [--full|--merge] --fresh   the same, ignoring kept results (also MJENGO_FRESH=1, which
+                                   factory-job full and merge pass on to the gate)
   factory-gate --hook              the plugin's SubagentStop hook for the builder: run the round's checks once, exit 2
                                    on failure, so the builder keeps working instead of stopping on a red build
 
@@ -146,6 +148,9 @@ def hook():
 
 
 def main(argv):
+    if "--fresh" in argv:  # the checks run again even where this content already has a kept (red) result
+        os.environ["MJENGO_FRESH"] = "1"
+        argv = [a for a in argv if a != "--fresh"]
     if argv == ["--hook"]:
         hook()
     elif len(argv) == 1 and not argv[0].startswith("-"):

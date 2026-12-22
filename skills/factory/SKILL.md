@@ -154,7 +154,10 @@ returns, read `build.md`'s first line:
 - `STATUS: BLOCKED`: `factory-job advance <id> needs-human`.
 
 **gate.** Run `factory-gate <id>` with Bash `run_in_background`: the checks can outlast Bash's 10-minute limit. Do the
-same for `factory-job full <id>` and `factory-job merge <id>`, which run every suite. The gate prints `GATE: PASS` or
+same for `factory-job full <id>` and `factory-job merge <id>`, which run every suite. A red result is kept for the same content
+(and the same ignored files: installed dependencies, generated code); when a failure wasn't the change's fault (a flaky
+test, a host that was down) run them again with `--fresh` (`factory-gate <id> --fresh`) or `MJENGO_FRESH=1` in front of
+`factory-job full|merge`. The gate prints `GATE: PASS` or
 `GATE: FAIL`.
 
 - PASS: `factory-job advance <id> review` and go to **review**. It writes the fixed check's findings to
