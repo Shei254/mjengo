@@ -145,7 +145,7 @@ def test_config_from_answers_is_valid_and_short():
     assert merged["labels"]["needs_info"] == "factory:needs-info"
 
 
-def test_planned_choices_are_recorded_but_the_scripts_refuse_them_until_built():
+def test_a_markdown_tracker_is_recorded_but_the_scripts_refuse_it_until_built():
     cfg = init_config.config_from_answers({**ANSWERS, "tracker": "markdown", "runner": "remote", "hosts": ["dev1"],
                                            "screens": {"has_screens": True, "command": "pnpm shots", "reference": "design"},
                                            "workers": ["claude", "opencode"]})
@@ -158,7 +158,7 @@ def test_planned_choices_are_recorded_but_the_scripts_refuse_them_until_built():
 
 @pytest.mark.parametrize("answers, message", [
     ({"concurrency": 0}, "concurrency"),
-    ({"runner": "remote"}, "host"),
+    ({"hosts": ["a b"], "runner": "remote", "isolate": ["cargo"]}, "isolate"),
     ({"tracker": "jira"}, "tracker.type"),
     ({"checks": {"unit": "x"}, "targets": [{"name": "a", "match": [], "command": "x"}]}, "targets"),
 ])

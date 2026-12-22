@@ -103,6 +103,15 @@ def workspace_dirs(repo, d, pkg):
     return found, source
 
 
+def known_host_names():
+    """The names in the machine-wide hosts file, when there is one that reads."""
+    import runners
+    try:
+        return [h["name"] for h in runners.load_hosts()]
+    except Exception:  # no file, or a broken one: init reports that when remote is chosen
+        return []
+
+
 def node_stack(repo, d, rel):
     pkg_path = Path(d) / "package.json"
     try:
@@ -151,7 +160,7 @@ def node_stack(repo, d, rel):
         targets.append({"name": f"{rel if rel not in ('', '.') else 'node'} tests", "match": [f"{prefix(rel)}**"] if rel not in ("", ".") else CODE_GLOBS,
                         "command": commands["unit"][0], "evidence": commands["unit"][1]})
     ui = sorted(UI_DEPS & set(deps))
-    return {"kind": "node", "dir": rel, "commands": commands, "targets": targets, "evidence": ev,
+    return {"kind": "node", "dir": rel, "pm": pm, "commands": commands, "targets": targets, "evidence": ev,
             "ui": ui, "scripts": scripts, "aggregates": bool(spaces)}
 
 
@@ -377,18 +386,26 @@ def detect(repo):
                      "the plugin has built one job here.")
         evidence["factory_folder"] = sorted(p.name for p in (repo / "factory").iterdir())[:20]
 
-    links = [f"{prefix(s['dir'])}node_modules" for s in stacks if s["kind"] == "node" and (repo / s["dir"] / "node_modules").is_dir()]
+    isolate = sorted({s["pm"] for s in stacks if s["kind"] == "node" and s["pm"] in ("npm", "pnpm", "yarn")}
+                     | {s["kind"] for s in stacks if s["kind"] in ("maven", "gradle")})
+    # a package manager that is isolated installs for real in each worktree; only the others may link the main checkout's folder
+    links = [f"{prefix(s['dir'])}node_modules" for s in stacks if s["kind"] == "node" and s["pm"] not in isolate
+             and (repo / s["dir"] / "node_modules").is_dir()]
+    known_hosts = known_host_names()
     cpus = os.cpu_count() or 2
     which = [w for w in ("opencode",) if shutil.which(w)]
     proposal = {
         "base_branch": base, "label": "factory", "tracker": tracker,
         "checks": commands, "targets": [{k: t[k] for k in ("name", "match", "command")} for t in targets],
         "screens": {"has_screens": has_screens, "command": shot, "reference": reference},
-        "runner": "local", "hosts": [], "workers": ["claude"],
+        "runner": "local", "hosts": known_hosts, "workers": ["claude"], "isolate": isolate,
         "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3,
         "context_files": context or ["AGENTS.md", "CLAUDE.md"], "worktree_link": links,
     }
-    evidence["runner"] = ["local is the default; remote hosts arrive in a later milestone (hosts are recorded now)"]
+    evidence["runner"] = ["local is the default: bash in the worktree behind the machine-wide test queue",
+                          (f"hosts file lists {', '.join(known_hosts)}: choose remote to use them" if known_hosts
+                           else "no hosts file yet: choose remote to add a host (factory-init host-add)")]
+    evidence["isolate"] = [f"{e}: each job gets its own cache" for e in isolate] or ["no maven, gradle or node project found"]
     evidence["workers"] = ["Claude only" + (f"; {', '.join(which)} is installed here (add-on, later)" if which else "")]
     evidence["concurrency"] = [f"{cpus} CPUs here"]
     evidence["max_rounds"] = ["the plugin's default"]

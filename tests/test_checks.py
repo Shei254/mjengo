@@ -23,8 +23,8 @@ def test_run_check_times_out_with_exit_124(tmp_path):
     assert res.exit_code == 124 and res.timed_out and "timed out" in res.output
 
 
-def test_only_the_local_runner_exists_and_the_refusal_says_so(tmp_path):
-    with pytest.raises(common.ConfigError, match="isn't available yet"):
+def test_an_unknown_runner_is_refused_and_the_refusal_says_so(tmp_path):
+    with pytest.raises(common.ConfigError, match="isn't one of local, remote"):
         checks.run_check("true", tmp_path, 1, runner="ssh")
 
 
@@ -114,6 +114,6 @@ def test_full_checks_with_no_suites_is_refused(project):
 
 
 def test_every_script_compiles():
-    for script in sorted(p for p in BIN.iterdir() if p.is_file()):
+    for script in sorted(p for p in BIN.iterdir() if p.is_file() and p.name != "test-queue"):
         subprocess.run([sys.executable, "-m", "py_compile", str(script)], check=True)
     assert json.loads((BIN.parent / "hooks" / "hooks.json").read_text())["hooks"]["SubagentStop"]

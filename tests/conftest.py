@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -20,6 +21,12 @@ os.environ.update({
     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
 })
+_STATE = tempfile.mkdtemp(prefix="mjengo-tests-")  # queue, scheduler, hosts and caches of the tests, not the machine's
+os.environ.update({
+    "TEST_QUEUE_DIR": f"{_STATE}/queue", "MJENGO_STATE": f"{_STATE}/state", "MJENGO_HOSTS": f"{_STATE}/hosts.json",
+    "MJENGO_CACHE": f"{_STATE}/cache", "MJENGO_TEST_QUEUE": str(Path(__file__).resolve().parents[1] / "bin" / "test-queue"),
+})
+os.environ.pop("MJENGO_QUEUED", None)
 for var in ("FACTORY_REPO", "FACTORY_JOBS", "FACTORY_JOB", "CLAUDE_PLUGIN_ROOT"):
     os.environ.pop(var, None)
 

@@ -26,6 +26,9 @@ Usage:
   job files <job>                the building job whose spec names a file this job's spec names, if any
   job plan <job>                 mark that a queued job's plan is being written (plan.started), so `queue` stops listing it
                                  as `plan` while the writer runs; a marker older than 2 hours counts as dead
+  job env <job> [--install]      set the job's worktree up for the isolation in worktree.isolate (own maven repository,
+                                 own gradle project cache, node_modules links removed); with --install, run the real
+                                 package install there. Done once at creation; run it again after a catch-up if needed
   job unlink <job>               remove the job worktree's links into the main checkout (config worktree.link),
                                  the safe way, before a dependency change installs in the worktree
   job sync <job>                 refresh reviews, gate and cost from the job's files
@@ -44,7 +47,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import checks  # noqa: E402
 import common  # noqa: E402
+import envsetup  # noqa: E402
 import repeats  # noqa: E402
 import tracker as trackers  # noqa: E402
 from common import Refused, run  # noqa: E402
@@ -586,6 +591,8 @@ def advance(job, stage):
             Path(job["worktree"]).parent.mkdir(parents=True, exist_ok=True)
             sh(["git", "worktree", "add", "-b", job["branch"], job["worktree"], f"origin/{BASE}"])
             link_worktree(job)
+            for note in envsetup.prepare(REPO, job["worktree"], job["id"], CONFIG["worktree"]["isolate"]):
+                print(f"{job['id']}: {note}", file=sys.stderr)
 
     elif old == "needs-info":
         require_slot(job["id"])
@@ -722,6 +729,8 @@ def advance(job, stage):
     if stage in TERMINAL and Path(job["worktree"]).exists():
         sh(["git", "worktree", "remove", "--force", job["worktree"]])
         sh(["git", "branch", "-D", job["branch"]], check=False)
+    if stage in TERMINAL:
+        envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
 
     job["stage"] = stage
     job["ended"] = now() if stage in TERMINAL | WAITING else None
@@ -1028,6 +1037,26 @@ def cmd_unlink(job):
     print(f"{job['id']}: removed {len(gone)} link(s)" + (": " + ", ".join(gone) if gone else ""))
 
 
+def cmd_env(job, install):
+    """Set the job's worktree up for worktree.isolate again, and with --install run the real installs in it."""
+    wt = Path(job["worktree"])
+    if not wt.exists():
+        die(f"{job['id']} has no worktree")
+    iso = CONFIG["worktree"]["isolate"]
+    if not iso:
+        print(f"{job['id']}: worktree.isolate is empty: nothing to set up")
+        return
+    for note in envsetup.prepare(REPO, wt, job["id"], iso):
+        print(f"{job['id']}: {note}")
+    if install:
+        for folder, command in envsetup.install_commands(wt, envsetup.normalize(iso)):
+            res = checks.run_check(command, folder, 30, runner="local", kind="unit",
+                                   env=envsetup.job_env(REPO, job["id"], iso))
+            print(f"{job['id']}: {command} in {Path(folder).relative_to(wt) or '.'}: exit {res.exit_code}")
+            if res.exit_code:
+                die("\n".join(res.output.rstrip().splitlines()[-20:]))
+
+
 def link_worktree(job):
     """Link the main checkout's dependency folders (config worktree.link) into a new worktree, so a build there
     doesn't install them again. A job that changes a dependency runs `job unlink` first."""
@@ -1101,6 +1130,8 @@ def main(argv):
             print(f"{hold[0]}: {hold[1]}" if hold else "none")
         elif cmd == "plan" and len(args) == 1:
             cmd_plan(resolve(args[0]))
+        elif cmd == "env" and len(args) in (1, 2) and args[1:] in ([], ["--install"]):
+            cmd_env(resolve(args[0]), len(args) == 2)
         elif cmd == "unlink" and len(args) == 1:
             cmd_unlink(resolve(args[0]))
         elif cmd == "sync" and len(args) == 1:
