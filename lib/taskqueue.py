@@ -757,9 +757,21 @@ def needing_foreman(repo, job):
         return [t for t in all_tasks(repo) if t["job"] == job and t["state"] in ("done", "blocked")]
 
 
-def fallback(repo, job, minutes, take=False, by="foreman"):
+def take_over(t, by, minutes):
+    """Under the lock: a ready task becomes the foreman's (or the orchestrator's builder's) to build; no worker can claim it."""
+    t["tries"].append({"n": t["attempts"] + 1, "harness": t["harness"], "model": "foreman", "by": by,
+                       "started": now(), "outcome": "fallback", "ended": now(), "failure": ""})
+    ledger_add(kind="attempt", task=t["id"], repo=t["repo"], job=t["job"], harness=t["harness"],
+               model="foreman", worker=by, attempt=t["attempts"] + 1, outcome="fallback", seconds=0,
+               tokens=None, failure="")
+    hist(t, "foreman", by, f"no worker claimed it in {minutes} min")
+    save(t)
+
+
+def fallback(repo, job, minutes, take=False, by="foreman", skip_harness=()):
     """Ready tasks of a job that no worker claimed for `minutes` minutes since they could be. With take, they are
-    the foreman's to build itself: no worker can claim them any more."""
+    the foreman's to build itself: no worker can claim them any more. Tasks of a harness in skip_harness are left to
+    claude_wait (the second account's tasks, which the orchestrator waits for)."""
     with Locked():
         reap_locked()
         tasks = all_tasks()
@@ -767,17 +779,38 @@ def fallback(repo, job, minutes, take=False, by="foreman"):
         for t in tasks:
             if t.get("repo") != str(Path(repo).resolve()) or t["job"] != job or t["state"] != "ready" or waiting_on(t, tasks):
                 continue
+            if t["harness"] in skip_harness:
+                continue
             if now() - claimable_since(t, tasks) >= minutes * 60:
                 out.append(t)
                 if take:
-                    t["tries"].append({"n": t["attempts"] + 1, "harness": t["harness"], "model": "foreman", "by": by,
-                                       "started": now(), "outcome": "fallback", "ended": now(), "failure": ""})
-                    ledger_add(kind="attempt", task=t["id"], repo=t["repo"], job=job, harness=t["harness"],
-                               model="foreman", worker=by, attempt=t["attempts"] + 1, outcome="fallback", seconds=0,
-                               tokens=None, failure="")
-                    hist(t, "foreman", by, f"no worker claimed it in {minutes} min")
-                    save(t)
+                    take_over(t, by, minutes)
         return out
+
+
+def claude_wait_step(repo, tid, minutes, started, by="orchestrator"):
+    """One look at a task marked for the second Claude account. Returns (line, started): a line to print, or None to keep
+    waiting. UNCLAIMED <id>: no worker claimed it for `minutes` minutes since it could be, so it is taken (no worker can
+    claim it any more) and the orchestrator's own builder builds it. BACK <id> <state>: it left the queue's hands (done,
+    blocked, merged, taken, cancelled). The minutes start again whenever a worker holds it and loses it."""
+    with Locked():
+        reap_locked()
+        t = load(tid)
+        if t.get("repo") != str(Path(repo).resolve()):
+            raise Refused(f"task {tid} belongs to another project")
+        if t["harness"] != "claude":
+            raise Refused(f"task {tid} is marked for {t['harness']}, not for the claude harness")
+        if t["state"] == "claimed":
+            return None, now()
+        if t["state"] != "ready":
+            return f"BACK {tid} {t['state']}", started
+        tasks = all_tasks()
+        if waiting_on(t, tasks):
+            return None, now()
+        if now() - max(started, claimable_since(t, tasks)) >= minutes * 60:
+            take_over(t, by, minutes)
+            return f"UNCLAIMED {tid}", started
+        return None, started
 
 
 def job_scope(repo, job):
