@@ -534,3 +534,53 @@ def test_the_factorys_own_issue_edits_do_not_block_the_local_merge(project, md):
     head2 = branch_with_commit(project, "second", "g.txt")
     with pytest.raises(common.Refused, match="uncommitted"):
         tracker.LocalHost(project.path).merge_branch("second", "main", "merge", head2, "m")
+
+
+def test_a_failed_local_merge_leaves_the_users_files_alone(project, md):
+    n = md.create_issue("Add f", "b", ["factory"])
+    git(project.path, "add", ".factory/issues")
+    git(project.path, "commit", "-qm", "issue")
+    head = branch_with_commit(project, file="README.md")  # conflicts with the base change below
+    (project.path / "README.md").write_text("base change\n")
+    git(project.path, "commit", "-qam", "base moved")
+    md.comment_issue(n, "### Factory intake: ACCEPT")  # uncommitted factory edit
+    edited = next(issues_dir(project).glob("0001-*.md")).read_text()
+    before = git(project.path, "rev-parse", "main")
+    with pytest.raises(common.Refused, match="failed"):
+        tracker.LocalHost(project.path).merge_branch("feature", "main", "merge", head, "m")
+    assert next(issues_dir(project).glob("0001-*.md")).read_text() == edited  # not reset
+    assert git(project.path, "rev-parse", "main") == before and (project.path / "README.md").read_text() == "base change\n"
+    assert "factory-merge" not in git(project.path, "worktree", "list")
+
+
+def test_the_base_checked_out_elsewhere_is_refused_and_the_merge_keeps_unrelated_edits(project, md):
+    n = md.create_issue("Add f", "b", ["factory"])
+    git(project.path, "add", ".factory/issues")
+    git(project.path, "commit", "-qm", "issue")
+    head = branch_with_commit(project)
+    md.close_issue(n)
+    edited = next(issues_dir(project).glob("0001-*.md")).read_text()
+    tracker.LocalHost(project.path).merge_branch("feature", "main", "merge", head, "m")
+    assert next(issues_dir(project).glob("0001-*.md")).read_text() == edited and (project.path / "f.txt").exists()
+    git(project.path, "checkout", "-q", "-b", "elsewhere")
+    other = project.path.parent / "main-wt"
+    git(project.path, "worktree", "add", "-q", str(other), "main")
+    head2 = branch_with_commit(project, "second", "g.txt")
+    with pytest.raises(common.Refused, match="another worktree"):
+        tracker.LocalHost(project.path).merge_branch("second", "main", "merge", head2, "m")
+
+
+def test_crlf_issue_files_read_and_one_bad_file_does_not_break_the_listing(project, md, capsys):
+    n = md.create_issue("Add f", "line one\nline two", ["factory"])
+    path = next(issues_dir(project).glob("0001-*.md"))
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    issue = md.fetch_issue(n)
+    assert issue["title"] == "Add f" and issue["body"] == "line one\nline two" and issue["state"] == "OPEN"
+    md.comment_issue(n, "ok", factory=False)
+    assert len(md.fetch_issue(n)["comments"]) == 1
+    (issues_dir(project) / "0002-broken.md").write_text("no header at all\n")
+    (issues_dir(project) / "0003-binary.md").write_bytes(b"\xff\xfe\x00")
+    assert md.list_queue("factory") == [{"number": 1, "title": "Add f"}]
+    assert md.fetch_tree(n)["is_spec"] is False
+    assert "0002-broken.md" in capsys.readouterr().err
+    assert md.create_issue("Next", "b", ["factory"]) == 4  # numbering still counts the broken files

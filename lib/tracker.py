@@ -15,6 +15,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -267,18 +268,21 @@ class LocalHost(CodeHost):
         tip = self.git("rev-parse", "--verify", f"refs/heads/{branch}").stdout.strip()
         if tip != head:
             raise Refused(f"{branch} is at {tip[:7]}, not {head[:7]}, the commit the suites passed on")
-        here = self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-        tmp = None
-        if here == base:
-            # The factory's own edits to the issue files (comments, labels, closing) are not the user's changes.
-            if self.git("status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){ISSUES_DIR}").stdout.strip():
-                raise Refused(f"{base} is checked out with uncommitted changes: commit or stash them, then merge again")
-            cwd = self.repo
-        else:
-            tmp = Path(tempfile.mkdtemp(prefix="factory-merge-"))
-            cwd = tmp / "tree"
-            self.git("worktree", "add", str(cwd), base)
+        old = self.git("rev-parse", "--verify", f"refs/heads/{base}").stdout.strip()
+        # Where the base is checked out: only the user's own checkout may be moved, and only when it is clean apart from
+        # the factory's own edits to the issue files. The merge itself happens in a throwaway worktree, so a failure
+        # leaves the user's files untouched.
+        mine = self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == base
+        for line in self.git("worktree", "list", "--porcelain").stdout.split("\n\n")[1:]:
+            if f"branch refs/heads/{base}" in line.split("\n"):
+                raise Refused(f"{base} is checked out in another worktree: merge there, or check out another branch")
+        if mine and self.git("status", "--porcelain", "--untracked-files=no", "--", ".",
+                             f":(exclude){ISSUES_DIR}").stdout.strip():
+            raise Refused(f"{base} is checked out with uncommitted changes: commit or stash them, then merge again")
+        tmp = Path(tempfile.mkdtemp(prefix="factory-merge-"))
+        cwd = tmp / "tree"
         try:
+            self.git("worktree", "add", "--detach", str(cwd), old)
             if method == "squash":
                 res = self.git("merge", "--squash", head, cwd=cwd, check=False)
                 if res.returncode == 0:
@@ -288,16 +292,23 @@ class LocalHost(CodeHost):
             else:
                 res = self.git("merge", "--no-ff", "-m", message, head, cwd=cwd, check=False)
             if res.returncode != 0:
-                self.git("merge", "--abort", cwd=cwd, check=False)
-                self.git("reset", "--hard", "-q", "HEAD", cwd=cwd, check=False)
                 raise Refused(f"merging {branch} into {base} failed: {(res.stderr or res.stdout).strip()}")
-            return self.git("rev-parse", base, cwd=cwd).stdout.strip()
+            new = self.git("rev-parse", "HEAD", cwd=cwd).stdout.strip()
+            if mine:
+                # Moves the branch and the checkout together, and refuses without touching anything if a local edit is in the way.
+                res = self.git("merge", "--ff-only", new, check=False)
+                if res.returncode != 0:
+                    raise Refused(f"{base} could not be moved to the merge: {(res.stderr or res.stdout).strip()}")
+            else:
+                res = self.git("update-ref", f"refs/heads/{base}", new, old, check=False)
+                if res.returncode != 0:
+                    raise Refused(f"{base} moved while it was merged: {(res.stderr or res.stdout).strip()}")
+            return new
         finally:
-            if tmp:
-                self.git("worktree", "remove", "--force", str(cwd), check=False)
-                self.git("worktree", "prune", check=False)
-                import shutil
-                shutil.rmtree(tmp, ignore_errors=True)
+            self.git("worktree", "remove", "--force", str(cwd), check=False)
+            self.git("worktree", "prune", check=False)
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def is_merged(self, branch, base):
         return self.git("merge-base", "--is-ancestor", branch, base, check=False).returncode == 0
@@ -380,7 +391,8 @@ class MarkdownTracker(Tracker):
         return path
 
     def _read(self, path):
-        lines = path.read_bytes().decode("utf-8", "replace").split("\n")  # split on LF only, never on a lone CR
+        # CRLF files (an editor, a Windows checkout) read as LF; a lone CR stays content, never a line break
+        lines = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
         if not lines or lines[0] != "---":
             raise Refused(f"{path.name}: no header")
         end = lines.index("---", 1) if "---" in lines[1:] else None
@@ -451,7 +463,13 @@ class MarkdownTracker(Tracker):
         }
 
     def _all(self):
-        return [self._read(p) for _, p in sorted(self._numbers().items())]
+        out = []
+        for _, p in sorted(self._numbers().items()):
+            try:
+                out.append(self._read(p))
+            except (Refused, ValueError) as e:  # one bad file is a warning, not the end of every listing
+                print(f"tracker: skipping {p.name}: {e}", file=sys.stderr)
+        return out
 
     @staticmethod
     def _numbers_in(text):
