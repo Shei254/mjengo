@@ -9,6 +9,7 @@ pyproject.toml, go.mod, Cargo.toml, CI workflow files, AGENTS.md and CLAUDE.md, 
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -60,7 +61,7 @@ def subdirs(repo):
 
 
 def at(rel, command):
-    return command if rel in ("", ".") else f"cd {rel} && {command}"
+    return command if rel in ("", ".") else f"cd {shlex.quote(rel)} && {command}"
 
 
 def prefix(rel):
@@ -79,7 +80,7 @@ def package_manager(repo, d):
 def pm_script(pm, script):
     if script == "test":
         return f"{pm} test"
-    return f"{pm} run {script}"
+    return f"{pm} run {shlex.quote(script)}"
 
 
 def workspace_dirs(repo, d, pkg):
@@ -137,8 +138,9 @@ def node_stack(repo, d, rel):
             name, wscripts = wp.get("name") or p.name, wp.get("scripts") or {}
             if "test" not in wscripts:
                 continue
-            cmd = {"pnpm": f"pnpm --filter {name} test", "yarn": f"yarn workspace {name} test",
-                   "bun": f"bun --filter {name} test"}.get(pm, f"npm test -w {name}")
+            q = shlex.quote(str(name))  # a repository's names are data: never let them reach the shell as syntax
+            cmd = {"pnpm": f"pnpm --filter {q} test", "yarn": f"yarn workspace {q} test",
+                   "bun": f"bun --filter {q} test"}.get(pm, f"npm test -w {q}")
             wrel = os.path.relpath(p, repo)
             targets.append({"name": name, "match": [f"{wrel}/**"], "command": at(rel, cmd),
                             "evidence": f"workspace {wrel}"})
@@ -158,7 +160,7 @@ def maven_stack(repo, d, rel):
     mvn = "./mvnw" if (Path(d) / "mvnw").exists() else "mvn"
     modules = re.findall(r"<module>\s*([^<\s]+)\s*</module>", text)
     ev = [f"{prefix(rel)}pom.xml" + (f" with {len(modules)} modules" if modules else ""), f"{mvn} chosen"]
-    targets = [{"name": m, "match": [f"{prefix(rel)}{m}/**"], "command": at(rel, f"{mvn} -q -pl {m} -am test"),
+    targets = [{"name": m, "match": [f"{prefix(rel)}{m}/**"], "command": at(rel, f"{mvn} -q -pl {shlex.quote(m)} -am test"),
                 "evidence": f"module {m} in pom.xml"} for m in modules]
     if not modules:
         targets = [{"name": "maven tests", "match": [f"{prefix(rel)}**"], "command": at(rel, f"{mvn} -q test"),
@@ -176,7 +178,7 @@ def gradle_stack(repo, d, rel):
     ev = [f"{prefix(rel)}gradle build files" + (f", {len(modules)} modules in settings" if modules else ""),
           f"{gw} chosen"]
     targets = [{"name": m, "match": [f"{prefix(rel)}{m.replace(':', '/')}/**"],
-                "command": at(rel, f"{gw} :{m}:test"), "evidence": f"module {m} in settings.gradle"} for m in modules]
+                "command": at(rel, f"{gw} {shlex.quote(':' + m + ':test')}"), "evidence": f"module {m} in settings.gradle"} for m in modules]
     if not modules:
         targets = [{"name": "gradle tests", "match": [f"{prefix(rel)}**"], "command": at(rel, f"{gw} test"),
                     "evidence": "single-project build"}]
@@ -359,7 +361,7 @@ def detect(repo):
     for s in stacks:
         for name in s.get("scripts", {}):
             if re.match(r"(screenshots?|screens|look)\b", name):
-                shot = at(s["dir"], f"{package_manager(repo, repo / s['dir'])[0]} run {name}")
+                shot = at(s["dir"], f"{package_manager(repo, repo / s['dir'])[0]} run {shlex.quote(name)}")
     reference = next((n for n in ("prototype", "design", "designs", "mockups") if (repo / n).is_dir()), None)
     evidence["screens"] = ([f"UI dependencies: {', '.join(ui_deps)}"] if ui_deps else
                            ["index.html at the root"] if has_screens else ["no UI framework found"])

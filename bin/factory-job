@@ -24,6 +24,8 @@ Usage:
   job tickets <job>              re-read a spec's tickets from GitHub after it was split or re-cut, before its gate
   job agents <job> <json>        record the routed agent set (called by factory-route)
   job files <job>                the building job whose spec names a file this job's spec names, if any
+  job plan <job>                 mark that a queued job's plan is being written (plan.started), so `queue` stops listing it
+                                 as `plan` while the writer runs; a marker older than 2 hours counts as dead
   job unlink <job>               remove the job worktree's links into the main checkout (config worktree.link),
                                  the safe way, before a dependency change installs in the worktree
   job sync <job>                 refresh reviews, gate and cost from the job's files
@@ -519,6 +521,25 @@ def file_conflict(job):
     return None
 
 
+PLAN_STALE_SECONDS = 2 * 3600
+
+
+def plan_wanted(job):
+    """True for a queued job with no plan.md and no live plan writer (plan.started younger than 2 hours)."""
+    d = job_dir(job["id"])
+    if (d / "plan.md").exists():
+        return False
+    marker = d / "plan.started"
+    return not (marker.exists() and datetime.now().timestamp() - marker.stat().st_mtime < PLAN_STALE_SECONDS)
+
+
+def cmd_plan(job):
+    require(job["stage"] == "queued", f"{job['id']} is {job['stage']}, not queued")
+    require(plan_wanted(job), "no plan is wanted: plan.md exists, or a writer started within 2 hours")
+    (job_dir(job["id"]) / "plan.started").write_text(now() + "\n")
+    print(job["id"])
+
+
 def has_workers():
     """True when the project's worker sources go beyond Claude itself (add-ons)."""
     return bool(set(CONFIG["workers"]["sources"]) - {"claude"})
@@ -777,7 +798,7 @@ def cmd_queue():
                 other_rows.append(("wait", n, j["id"], j["stage"], "waiting for the author"))
         elif j["stage"] == "queued":
             hold = file_conflict(j)
-            if hold and not has_workers() and not (job_dir(j["id"]) / "plan.md").exists():
+            if hold and not has_workers() and plan_wanted(j):
                 # No workers to hand tasks to: the wait is spent writing the plan, so the build starts at once.
                 other_rows.append(("plan", n, j["id"], j["stage"], f"waiting for {hold[0]}: {hold[1]}; write plan.md"))
             elif hold:
@@ -1078,6 +1099,8 @@ def main(argv):
         elif cmd == "files" and len(args) == 1:
             hold = file_conflict(resolve(args[0]))
             print(f"{hold[0]}: {hold[1]}" if hold else "none")
+        elif cmd == "plan" and len(args) == 1:
+            cmd_plan(resolve(args[0]))
         elif cmd == "unlink" and len(args) == 1:
             cmd_unlink(resolve(args[0]))
         elif cmd == "sync" and len(args) == 1:

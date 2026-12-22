@@ -1,6 +1,7 @@
 """/factory init: detection on small fixture repositories, the config it writes, the label, the dry check."""
 
 import json
+import shlex
 import subprocess
 import sys
 
@@ -221,3 +222,46 @@ def test_the_label_is_created_with_gh(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "run", lambda cmd, **k: calls.append(cmd) or R())
     ok, _ = init_config.create_label(tmp_path, "factory")
     assert ok and calls[0][:4] == ["gh", "label", "create", "factory"]
+
+
+# ---- names from the repository are data, never shell syntax ---------------------------------------------
+
+
+HOSTILE = ["a$(touch pwned)", "a;touch pwned", "a b|touch pwned", "a`touch pwned`", "a'\"&touch pwned"]
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_hostile_workspace_module_script_and_folder_names_stay_one_argument(tmp_path, name):
+    out = detect.detect(make_repo(tmp_path, {
+        "package.json": {"name": "r", "workspaces": ["packages/*"], "scripts": {"look" + name: "x", "screenshots": "y"}},
+        "pnpm-lock.yaml": "",
+        "packages/p/package.json": {"name": name, "scripts": {"test": "t"}},
+    }))
+    (target,) = out["proposal"]["targets"]
+    assert shlex.split(target["command"]) == ["pnpm", "--filter", name, "test"]
+    shot = out["proposal"]["screens"]["command"]
+    assert shot is None or shlex.split(shot) == ["pnpm", "run", "screenshots"] or shlex.split(shot)[-1].startswith("look")
+    assert len(shlex.split(shot)) == 3  # one script name, whatever it holds
+
+
+@pytest.mark.parametrize("name", HOSTILE[:3])
+def test_hostile_maven_gradle_and_folder_names_never_run(tmp_path, name):
+    repo = make_repo(tmp_path, {
+        "pom.xml": f"<project><modules><module>{name.replace('&', '')}</module></modules></project>",
+        "gradle/build.gradle": "", "gradle/settings.gradle": f"include '{name.replace(chr(39), '')}'\n",
+    })
+    out = detect.detect(repo)
+    for t in out["proposal"]["targets"]:
+        parts = shlex.split(t["command"])
+        assert not any(p in (";", "|", "&") for p in parts[:-1])
+    # the dry check is the one place these commands run: nothing in the repository's names may create a file
+    cfg = common.merge_config({"checks": {"full": {"commands": [
+        {"name": t["name"], "command": t["command"]} for t in out["proposal"]["targets"]]}}})
+    init_config.dry_check(repo, cfg, timeout_minutes=1)
+    assert not list(repo.rglob("pwned")) and not list(tmp_path.rglob("pwned"))
+
+
+def test_a_hostile_folder_name_is_quoted_in_cd(tmp_path):
+    repo = make_repo(tmp_path, {"go$(touch pwned)/go.mod": "module a\n"})
+    cmd = detect.detect(repo)["proposal"]["checks"]["unit"]
+    assert shlex.split(cmd)[:2] == ["cd", "go$(touch pwned)"]

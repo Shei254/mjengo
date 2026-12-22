@@ -197,16 +197,17 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
 1. Run `factory-dashboard` in the background once per session if the user wants it (it is read-only); tell them its
    address on the first run.
 2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `resume` (pick it up from its stage),
-   `plan` (a queued job with no workers behind it: spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
+   `plan` (a queued job with no workers behind it: run `factory-job plan <id>`, which marks the writer as started so the
+   line stops coming back, spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
    waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
    author or you, or a queued job waiting for another job's files) or `skip`. The script enforces `concurrency`: every
    job in a running stage holds a place, and only as many `new`, replied `needs-info` and freed `queued` lines as there
    are free places come out as `new` or `resume`; the rest are `hold`.
-3. Start every `resume` and `new` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
+3. Start every `resume`, `new` and `plan` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
    which decides whether it gets built. For a new issue, `factory-job create <n>` prints the job id; start it at
    **intake**.
 4. Each time a job finishes, run `factory-job queue` again and start its `resume` lines you aren't already running
-   and its `new` lines.
+   and its `new` and `plan` lines.
 5. When nothing is queued or running, print `factory-job summary <ids>` for the jobs this run touched, then list what
    waits on a human: PRs to review (merge one to approve it, or give feedback with `/factory`), questions waiting on
    authors, jobs waiting for files, and `blocked` issues with their reasons.
