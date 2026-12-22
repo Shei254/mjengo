@@ -1,0 +1,18 @@
+{
+  "_doc": "Copy to .factory/workers/ranking.json. Best model first; the queue offers a task to the first model with a free slot. max_slots: at most this many claims of the model at once. agent: the opencode subagent that runs it (the name in your opencode config). easy_only: only tasks added with --easy. disabled: never offered. A model that keeps failing gets fewer slots by itself.",
+  "models": [
+    {
+      "model": "provider-a/fast-model",
+      "harness": "opencode",
+      "agent": "w-fast",
+      "max_slots": 3
+    },
+    {
+      "model": "provider-b/strong-model",
+      "harness": "opencode",
+      "agent": "w-strong",
+      "max_slots": 1,
+      "easy_only": false
+    }
+  ]
+}
