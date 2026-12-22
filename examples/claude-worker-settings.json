@@ -89,7 +89,8 @@
    "Bash(git -C * checkout *)",
    "Bash(git -c *)",
    "Bash(git --git-dir*)",
-   "Bash(git --work-tree*)"
+   "Bash(git --work-tree*)",
+   "Bash(git *--output*)"
   ]
  }
 }

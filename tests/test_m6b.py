@@ -128,6 +128,22 @@ def test_a_second_c_or_a_c_option_cannot_ride_after_the_verb(project, tw):
     assert git(project.path, "rev-parse", "HEAD") == head and not os.path.exists("/tmp/should-not-exist-m6b")
 
 
+def rule_matches(rule, command):
+    """Claude Code's Bash rule matching as far as these rules need: * spans anything, the rest is literal."""
+    import fnmatch
+    return rule.startswith("Bash(") and fnmatch.fnmatchcase(command, rule[5:-1])
+
+
+@pytest.mark.parametrize("command", [
+    "git log -1 --format=%B --output=/home/u/.bashrc", "git diff --output=x HEAD", "git show --output /etc/x HEAD",
+    "git log --output=.git/hooks/pre-commit", "git -C wt log --output=x"])
+def test_a_read_only_git_command_cannot_write_a_file_with_output(command):
+    """git log, diff and show take --output=FILE: an allowed read would be a write anywhere, outside the Edit rules."""
+    assert any(rule_matches(r, command) for r in SETTINGS["deny"]), command
+    assert not any(rule_matches(r, "git log -1") for r in SETTINGS["deny"])  # plain reading still works
+    assert not any(rule_matches(r, "git diff --stat HEAD") for r in SETTINGS["deny"])
+
+
 def test_nothing_the_settings_allow_is_one_of_the_denied_commands():
     for rule in SETTINGS["allow"]:
         assert not any(rule.startswith(f"Bash({c}") for c in ("git push", "git fetch", "gh", "curl", "ssh", "kill"))
