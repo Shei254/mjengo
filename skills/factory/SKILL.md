@@ -29,7 +29,8 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | `factory-job` | the only writer of `job.json`; every stage change, and the tracker's side effects (labels, comments, the worktree, the merge) |
 | `factory-gate` | runs a round's checks (or every suite) in a job's worktree → `round-N/checks.md` |
 | `factory-route` | intake's risk and surfaces → the job's reviewers and their models |
-| `factory-round-checks`, `factory-full-checks` | the tests a change touches; every suite. The gate runs them |
+| `factory-round-checks`, `factory-full-checks` | the tests a change touches; every suite. The gate runs them; the same content is never run twice (a red result is kept until `--fresh`) |
+| `test-queue` | the machine-wide queue heavy local runs wait in (`test-queue status`) |
 | `factory-task-check` | the fixed check: what a change may not do, whatever the tests say |
 | `factory-metrics` | per-job numbers |
 | `factory-dashboard` | the read-only dashboard, on `dashboard.port` (8010) |
@@ -243,19 +244,27 @@ the conversation. Never run the project's tools yourself except through `factory
      target matches are covered by the full run only.
    - **Screens**: whether the app has screens; if so the screenshot command (may be none) and an optional reference
      design (a folder or file the builder compares screens with). Without screens the UI reviewer is switched off.
-   - **Where checks run**: `local`, or remote dev servers (ask for the ssh host names; they are recorded now and the
-     runners arrive in a later milestone).
+   - **Where checks run**: `local` (bash in the worktree; heavy runs take turns in the machine-wide test queue), or
+     `remote` on ssh hosts shared by every project on this machine. For remote, show the hosts already in the hosts
+     file (`factory-init hosts`, listed in the proposal) and ask which this project may use. To add a host, ask for its
+     name, ssh target (user@host or an ssh config name), optional identity file, the folder on the host to work in, and
+     its slots (light, heavy, e2e). Put the entry as JSON on the stdin of `factory-init host-check` and show the user
+     what it found (reachable, rsync, timeout); only after they agree put it on the stdin of `factory-init host-add`,
+     which writes `~/.config/mjengo/hosts.json` only when the host is reachable. Say that the hosts need the project's
+     tools and that ignored files such as `node_modules` are not sent.
+   - **Build caches**: the proposal's `isolate` lists the ecosystems found (maven, pnpm, npm, yarn, gradle) with the
+     evidence; each job then gets its own caches (docs/config.md, "Per-job build environments"). Confirm or change it.
    - **Workers**: Claude only, or add-ons for later (opencode, a second Claude account; they arrive in a later
      milestone and are recorded now).
    - **Limits**: concurrency (jobs at once) and max rounds.
 3. **Write.** Put the confirmed answers, in the shape of `proposal`, on the stdin of `factory-init write` (add `--force`
    only after the user agreed to replace a file). It validates them against docs/config.md, writes
    `.factory/config.json`, and adds `.factory/jobs/` and `.factory/worktrees/` to `.gitignore`. If it refuses, show the
-   message and ask again about that setting. Tell the user which recorded choices (a markdown tracker, a remote runner)
-   the scripts refuse until their milestone ships, and what to set meanwhile (`github`, `local`).
+   message and ask again about that setting. Tell the user if they chose a markdown tracker, which the scripts refuse until
+   its milestone ships, and what to set meanwhile (`github`).
 4. **Label.** When the tracker is GitHub, ask whether to create the label; if yes run `factory-init label`.
 5. **Dry check.** Run `factory-init check` (Bash `run_in_background`: it can outlast Bash's limit). It runs each check
-   command once on the base branch through the local runner. Report which pass and, for each failure, its last lines:
+   command once on the base branch through the chosen runner (a remote one needs its host reachable). Report which pass and, for each failure, its last lines:
    a command that fails on the untouched base is wrong or needs setup (`worktree.setup`), and the user should fix it
    before the first job.
 6. End by telling the user to review and commit `.factory/config.json` and `.gitignore` (don't commit for them), and that

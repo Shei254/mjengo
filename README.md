@@ -22,10 +22,12 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes) and M2 (`/factory init`) are
-done. Not built yet, and the plugin says so rather than pretend: runners that send checks to other machines and a shared test queue (M3), markdown issues in
-the repository as a tracker (M4), screenshots for the UI reviewers (M5), and the opencode and second-account worker
-add-ons (M6). Today: GitHub Issues as the tracker, checks run on this machine in the job's worktree.
+Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes), M2 (`/factory init`) and M3
+(runners) are done. Not built yet, and the plugin says so rather than pretend: markdown issues in the repository as a
+tracker (M4), screenshots for the UI reviewers (M5), and the opencode and second-account worker add-ons (M6). Today:
+GitHub Issues as the tracker; checks run on this machine behind a machine-wide queue, or on ssh hosts shared by every
+project's factory; the same content is never tested twice; each job can have its own build caches
+([docs/config.md](docs/config.md), "Runners").
 
 ## Requirements
 
