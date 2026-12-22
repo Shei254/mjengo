@@ -24,7 +24,8 @@ def test_config_merges_over_defaults_by_key(project):
 
 
 @pytest.mark.parametrize("cfg, message", [
-    ({"tracker": {"type": "markdown"}}, "tracker.type"),
+    ({"tracker": {"type": "jira"}}, "tracker.type"),
+    ({"code_host": {"type": "gitlab"}}, "code_host.type"),
     ({"checks": {"runner": "ssh"}}, "checks.runner"),
     ({"merge_method": "fast"}, "merge_method"),
     ({"concurrency": 0}, "concurrency"),

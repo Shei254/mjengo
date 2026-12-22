@@ -327,13 +327,14 @@ def detect(repo):
 
     remote = git_out(repo, "remote", "get-url", "origin")
     if "github.com" in remote:
-        tracker, evidence["tracker"] = "github", [f"origin is {remote}"]
-    elif remote:
-        tracker, evidence["tracker"] = "markdown", [f"origin {remote} is not GitHub"]
-        notes.append("Markdown issues arrive in a later milestone; the choice is recorded, GitHub stays the working one.")
+        tracker, code_host = "github", "github"
+        evidence["tracker"] = evidence["code_host"] = [f"origin is {remote}"]
     else:
-        tracker, evidence["tracker"] = "markdown", ["no origin remote"]
-        notes.append("Markdown issues arrive in a later milestone; the choice is recorded, GitHub stays the working one.")
+        why = f"origin {remote} is not GitHub" if remote else "no origin remote"
+        tracker, code_host = "markdown", "none"
+        evidence["tracker"], evidence["code_host"] = [why], [why]
+        notes.append("No GitHub remote: issues are markdown files in .factory/issues/ and, after approval, a job's branch is "
+                     "merged into the base here, with no pull request. Choose GitHub Issues to use gh instead.")
     evidence["label"] = ["the plugin's default"]
 
     stacks = stacks_in(repo, repo, "")
@@ -395,7 +396,7 @@ def detect(repo):
     cpus = os.cpu_count() or 2
     which = [w for w in ("opencode",) if shutil.which(w)]
     proposal = {
-        "base_branch": base, "label": "factory", "tracker": tracker,
+        "base_branch": base, "label": "factory", "tracker": tracker, "code_host": code_host,
         "checks": commands, "targets": [{k: t[k] for k in ("name", "match", "command")} for t in targets],
         "screens": {"has_screens": has_screens, "command": shot, "reference": reference},
         "runner": "local", "hosts": known_hosts, "workers": ["claude"], "isolate": isolate,

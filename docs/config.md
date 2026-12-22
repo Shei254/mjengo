@@ -3,7 +3,7 @@
 The project's settings, committed in the project. Every key is optional: what the file leaves out takes the default
 below. Objects merge with the defaults key by key; lists and scalars replace them. A key the plugin doesn't know is
 ignored. A file that is not valid JSON, or a value that can't work (a `merge_method` of `rebase-ish`, a tracker the
-plugin doesn't have yet), stops every script with a message naming the key.
+plugin doesn't have), stops every script with a message naming the key.
 
 State is not configured: jobs live in `.factory/jobs/` and worktrees in `.factory/worktrees/`, both for the project to
 gitignore. The scripts find the project by `git rev-parse` from the current directory (a job's worktree counts) and the
@@ -17,7 +17,8 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `concurrency` | `2` | Jobs in a working stage at once. A `queued`, `needs-info`, `needs-human` or finished job holds no place. |
 | `max_rounds` | `3` | Build rounds per job; feedback after an escalation gives a new budget. |
 | `max_tickets` | `5` | Open tickets a spec (a parent issue) may hold. |
-| `tracker` | `{"type": "github"}` | Where issues and PRs live. Only `github` exists (ADR 0008); `/factory init` can record `markdown`, which the scripts refuse until M4. |
+| `tracker` | `{"type": "github"}` | Where issues live: `github` (the `gh` CLI) or `markdown` (files in `.factory/issues/`, see "Trackers and code hosts"). |
+| `code_host` | `{"type": "auto"}` | Where a job's branch becomes a change: `github` (draft PR, merged through `gh`), `none` (no PR: the branch is merged into the local base after approval), or `auto`: `github` when `origin` is a GitHub URL, else `none`. |
 | `labels` | `{"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"}` | The issue labels the factory reads and sets. |
 | `routing` | `{"low": {"code": "haiku"}, "medium": {"code": "sonnet"}, "high": {"code": "sonnet"}}` | Intake's risk → the reviewers that always run, each with its model. |
 | `surface_reviewers` | `{"ui": {"ux": "sonnet", "ui": "sonnet"}, "security": {"security": "opus"}}` | Intake's surfaces → the extra reviewers. Set `"ui": null` for a project with no screens (a null removes a surface). A reviewer `x` is the agent `reviewer-x`. |
@@ -137,3 +138,57 @@ might set:
   "worktree": {"link": ["frontend/node_modules"]}
 }
 ```
+
+## Trackers and code hosts
+
+Two settings, two seams (ADR 0008, ADR 0016): `tracker.type` says where issues live and `code_host.type` where branches
+land. They combine freely: markdown issues with GitHub PRs, GitHub issues with no code host, and so on.
+
+**`tracker.type: "github"`** (the default). Issues, comments, labels, sub-issues and PRs go through `gh` run in the
+project's checkout. Merging a PR closes the issues its first line names.
+
+**`tracker.type: "markdown"`.** Each issue is a file `.factory/issues/NNNN-short-title.md`, committed with the project:
+
+```
+---
+status: open
+labels: factory, ready-for-agent
+parent: 3
+blocked_by: 4
+author: alice
+created: 2026-01-01T09:00:00Z
+intake: ACCEPT
+---
+# Short title
+
+The body.
+<!-- factory-comment author=alice at=2026-01-01T10:00:00Z -->
+A comment, appended under its own delimiter line.
+```
+
+- `status` is `open` or `closed`; `labels` is a comma-separated list (the queue label from `labels.queue` puts an issue in
+  the queue, `ready-for-agent` marks a ticket); `parent` makes the issue a ticket of a spec (at most `max_tickets` open
+  ones); `blocked_by` lists issue numbers.
+- `intake` is intake's decision, written when the job leaves intake; the reasoning is also appended as a comment.
+- Numbers are four digits and never collide: creating an issue takes a lock on `.factory/issues/.lock`. `factory-issue
+  create --title T` (body on stdin) makes one, `factory-issue comment N` appends a person's comment, `factory-issue list`
+  shows the queue. You can also write the file by hand: any `NNNN-name.md` with the header counts.
+- The file name comes from the title's lowercase letters and digits only; a title can't reach outside the folder. Body and
+  comment lines that look like a delimiter are stored with a backslash in front, so text can't forge a comment or header.
+- Issue text reaches agents only as quoted data in each job's `issue.md`, as with GitHub.
+- When a job merges, the factory closes the issue and its tickets itself (a PR can't).
+
+**`code_host.type`.** With `github` the builder opens a draft PR (`factory-job pr`) and `factory-job merge` merges it with
+`--match-head-commit` set to the commit the suites passed on. With `none`:
+
+- Jobs start from, catch up with and are compared against the local `base_branch`, not `origin/<base>`; nothing is
+  pushed or fetched for a job, and there are no PR steps (no draft, no ready, no closing line).
+- After approval `factory-job merge` runs the same sync and the same merge gate, then merges the job's branch into the
+  base here: `merge_method` `merge` makes a merge commit, `squash` one squashed commit, `rebase` fast-forwards. It
+  merges only if the branch is still the commit the suites passed on, and the approver's `Head:` must still match, as
+  with a PR. If the base is checked out it must have no uncommitted changes; if `origin` exists the base is pushed to it
+  afterwards, and a failed push is only reported.
+- An escalation is commented on the issue instead of the PR.
+
+`/factory init` asks which tracker and shows what it detected for the code host (a GitHub `origin` means GitHub for both;
+anything else proposes markdown issues and no code host).

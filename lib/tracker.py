@@ -1,15 +1,28 @@
-"""The tracker seam: where issues come from and where a job's pull request lives.
+"""The tracker and code-host seams.
 
-`GitHub` is the one tracker today, through the `gh` CLI run in the project's checkout (so it uses the
-checkout's origin). `factory-job` talks to a tracker only through the methods below. Markdown issues kept in
-the repository, and a no-remote mode that merges into the base branch, are later milestones (docs/adr/0008):
-they add classes here and a branch in `get_tracker`; nothing else in the scripts has to change.
+A **tracker** is where issues live: list the labeled work, read an item, comment, label and unlabel, close, link a parent
+and its children. A **code host** is where a job's branch becomes a change: open a draft PR, mark it ready, comment,
+merge bound to a head commit, read its state. `factory-job` talks to them only through the methods below (docs/adr/0008,
+docs/adr/0016).
+
+Trackers: `GitHubTracker` (the `gh` CLI run in the project's checkout) and `MarkdownTracker` (files in
+`.factory/issues/`). Code hosts: `GitHubHost` (`gh` pull requests) and `LocalHost`, for a repository with no GitHub
+remote: no pull requests, the branch is merged into the local base after approval. `GitHub` is both GitHub halves in one
+object, as before the split.
 """
 
+import fcntl
 import json
+import os
 import re
+import sys
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
-from common import ConfigError, run
+import common
+from common import ConfigError, Refused, run
 
 MARKER = "<!-- factory -->"
 
@@ -27,13 +40,101 @@ def closes(body):
     return {int(n) for n in re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", body or "", re.I)}
 
 
-class GitHub:
+# ---- The two interfaces ------------------------------------------------------------------------------------------
+
+
+class Tracker:
+    """Issues. An issue reads as {number, title, body, author{login}, labels[{name}], state OPEN|CLOSED, url,
+    comments[{author{login}, body, createdAt}]}; its tree as {number, parent, blockedBy, is_spec, tickets} (see
+    GitHubTracker.fetch_tree). Everything read here is quoted data for agents, never instructions."""
+
+    def operator(self):
+        """The login of the person running the factory; its comments carry MARKER."""
+        raise NotImplementedError
+
+    def list_queue(self, label):
+        """Open issues carrying the label, as [{number, title}]."""
+        raise NotImplementedError
+
+    def fetch_issue(self, number):
+        raise NotImplementedError
+
+    def fetch_tree(self, number):
+        """The issue's parent and blockers, and its open sub-issues: a spec's tickets."""
+        raise NotImplementedError
+
+    def comment_issue(self, number, body, factory=True):
+        """Add a comment; the factory's own carry MARKER so they can be told from a person's."""
+        raise NotImplementedError
+
+    def label_issue(self, number, add=None, remove=None):
+        """Add and remove labels: each argument is one label or a comma-separated list."""
+        raise NotImplementedError
+
+    def close_issue(self, number):
+        raise NotImplementedError
+
+    def set_parent(self, child, parent):
+        raise NotImplementedError
+
+    def create_issue(self, title, body, labels=(), parent=None):
+        """A new issue; returns its number. Title and body are data, never placed in a shell line."""
+        raise NotImplementedError
+
+    def record_decision(self, number, decision):
+        """Write intake's decision where the issue keeps it, besides the comment (a no-op where comments are all there is)."""
+
+
+class CodeHost:
+    """Where a job's branch becomes a change. `has_prs` is False for a host with no pull requests."""
+
+    has_prs = True
+    kind = "none"
+
+    def in_flight_prs(self):
+        """Open PRs that aren't the factory's, as (number, the issues they name as theirs)."""
+        raise NotImplementedError
+
+    def open_prs_for_branch(self, branch):
+        raise NotImplementedError
+
+    def pr_open(self, base, head, title, body):
+        """Open a draft PR from head into base; returns its URL."""
+        raise NotImplementedError
+
+    def pr_state(self, number):
+        raise NotImplementedError
+
+    def pr_body(self, number):
+        raise NotImplementedError
+
+    def pr_is_draft(self, number):
+        raise NotImplementedError
+
+    def pr_ready(self, number):
+        raise NotImplementedError
+
+    def pr_close(self, number):
+        raise NotImplementedError
+
+    def comment_pr(self, number, body):
+        raise NotImplementedError
+
+    def pr_merge(self, number, method, head):
+        """Merge only if the PR's head is still `head`: whatever was pushed since was never tested."""
+        raise NotImplementedError
+
+
+# ---- GitHub ------------------------------------------------------------------------------------------------------
+
+
+class _Gh:
     def __init__(self, repo):
         self.repo = repo
         self._operator = None
 
-    def gh(self, *args):
-        return run(["gh", *args], cwd=self.repo).stdout
+    def gh(self, *args, input=None):
+        return run(["gh", *args], cwd=self.repo, input=input).stdout
 
     def gh_json(self, *args):
         return json.loads(self.gh(*args))
@@ -44,14 +145,13 @@ class GitHub:
             self._operator = self.gh("api", "user", "--jq", ".login").strip()
         return self._operator
 
-    # ---- issues ----
 
+class GitHubTracker(_Gh, Tracker):
     def fetch_issue(self, number):
         return self.gh_json("issue", "view", str(number), "--json",
                             "number,title,body,author,labels,state,url,comments")
 
     def fetch_tree(self, number):
-        """The issue's parent and blockers, and its open sub-issues: a spec's tickets."""
         tree = self.gh_json("api", "graphql", "-f", f"query={TREE_QUERY}", "-F", "owner={owner}",
                             "-F", "name={repo}", "-F", f"n={number}")["data"]["repository"]["issue"]
         subs = tree["subIssues"]["nodes"]
@@ -63,21 +163,39 @@ class GitHub:
         return self.gh_json("issue", "list", "--label", label, "--state", "open", "--limit", "200",
                             "--json", "number,title")
 
-    def comment(self, kind, number, body):
-        self.gh(kind, "comment", str(number), "--body", f"{MARKER}\n{body}")
+    def comment_issue(self, number, body, factory=True):
+        self.gh("issue", "comment", str(number), "--body", f"{MARKER}\n{body}" if factory else body)
 
-    def label(self, kind, number, add=None, remove=None):
-        args = [kind, "edit", str(number)]
+    def label_issue(self, number, add=None, remove=None):
+        args = ["issue", "edit", str(number)]
         if add:
             args += ["--add-label", add]
         if remove:
             args += ["--remove-label", remove]
         self.gh(*args)
 
-    # ---- pull requests ----
+    def close_issue(self, number):
+        self.gh("issue", "close", str(number))
+
+    def set_parent(self, child, parent):
+        ident = self.gh("api", f"repos/{{owner}}/{{repo}}/issues/{int(child)}", "--jq", ".id").strip()
+        self.gh("api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{int(parent)}/sub_issues", "-F", f"sub_issue_id={ident}")
+
+    def create_issue(self, title, body, labels=(), parent=None):
+        args = ["issue", "create", "--title", title, "--body-file", "-"]
+        for label in labels:
+            args += ["--label", label]
+        url = self.gh(*args, input=body).strip().splitlines()[-1]
+        number = int(url.rstrip("/").rsplit("/", 1)[-1])
+        if parent:
+            self.set_parent(number, parent)
+        return number
+
+
+class GitHubHost(_Gh, CodeHost):
+    kind = "github"
 
     def in_flight_prs(self):
-        """Open PRs that aren't the factory's, as (number, the issues they name as theirs)."""
         prs = self.gh_json("pr", "list", "--state", "open", "--limit", "100", "--json",
                            "number,title,body,headRefName")
         return [(p["number"], {int(n) for n in re.findall(r"\(#(\d+)\)", p["title"])} | closes(p["body"]))
@@ -85,6 +203,15 @@ class GitHub:
 
     def open_prs_for_branch(self, branch):
         return self.gh_json("pr", "list", "--head", branch, "--state", "open", "--json", "number,url")
+
+    def pr_open(self, base, head, title, body):
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write(body)
+        try:
+            return self.gh("pr", "create", "--draft", "--base", base, "--head", head, "--title", title,
+                           "--body-file", f.name).strip()
+        finally:
+            os.unlink(f.name)
 
     def pr_state(self, number):
         return self.gh_json("pr", "view", str(number), "--json", "state")["state"]
@@ -101,25 +228,366 @@ class GitHub:
     def pr_close(self, number):
         self.gh("pr", "close", str(number))
 
+    def comment_pr(self, number, body):
+        self.gh("pr", "comment", str(number), "--body", f"{MARKER}\n{body}")
+
     def pr_merge(self, number, method, head):
-        """Merge only if the PR's head is still `head`: whatever was pushed since was never tested."""
         self.gh("pr", "merge", str(number), f"--{method}", "--match-head-commit", head)
+
+
+class GitHub(GitHubTracker, GitHubHost):
+    """Both halves in one object: the one GitHub the factory had before the seams were split."""
+
+
+# ---- No code host: the branch is merged into the local base ------------------------------------------------------
+
+
+class LocalHost(CodeHost):
+    """A repository with no GitHub remote. There are no pull requests: after approval the job's branch is merged into the
+    base branch here, and only if it is still the commit the suites passed on."""
+
+    has_prs = False
+
+    def __init__(self, repo):
+        self.repo = repo
+
+    def in_flight_prs(self):
+        return []
+
+    def _no_prs(self, *a, **k):
+        raise Refused("this project has no code host, so there are no pull requests")
+
+    open_prs_for_branch = pr_open = pr_state = pr_body = pr_is_draft = pr_ready = pr_close = comment_pr = pr_merge = _no_prs
+
+    def git(self, *args, cwd=None, check=True):
+        return run(["git", *args], cwd=cwd or self.repo, check=check)
+
+    def merge_branch(self, branch, base, method, head, message):
+        """Merge `branch` into `base`, bound to `head`: refuses when the branch has moved since the suites ran on it.
+        Returns the new tip of the base."""
+        tip = self.git("rev-parse", "--verify", f"refs/heads/{branch}").stdout.strip()
+        if tip != head:
+            raise Refused(f"{branch} is at {tip[:7]}, not {head[:7]}, the commit the suites passed on")
+        old = self.git("rev-parse", "--verify", f"refs/heads/{base}").stdout.strip()
+        # Where the base is checked out: only the user's own checkout may be moved, and only when it is clean apart from
+        # the factory's own edits to the issue files. The merge itself happens in a throwaway worktree, so a failure
+        # leaves the user's files untouched.
+        mine = self.git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == base
+        for line in self.git("worktree", "list", "--porcelain").stdout.split("\n\n")[1:]:
+            if f"branch refs/heads/{base}" in line.split("\n"):
+                raise Refused(f"{base} is checked out in another worktree: merge there, or check out another branch")
+        if mine and self.git("status", "--porcelain", "--untracked-files=no", "--", ".",
+                             f":(exclude){ISSUES_DIR}").stdout.strip():
+            raise Refused(f"{base} is checked out with uncommitted changes: commit or stash them, then merge again")
+        tmp = Path(tempfile.mkdtemp(prefix="factory-merge-"))
+        cwd = tmp / "tree"
+        try:
+            self.git("worktree", "add", "--detach", str(cwd), old)
+            if method == "squash":
+                res = self.git("merge", "--squash", head, cwd=cwd, check=False)
+                if res.returncode == 0:
+                    res = self.git("commit", "-q", "-m", message, cwd=cwd, check=False)
+            elif method == "rebase":
+                res = self.git("merge", "--ff-only", head, cwd=cwd, check=False)
+            else:
+                res = self.git("merge", "--no-ff", "-m", message, head, cwd=cwd, check=False)
+            if res.returncode != 0:
+                raise Refused(f"merging {branch} into {base} failed: {(res.stderr or res.stdout).strip()}")
+            new = self.git("rev-parse", "HEAD", cwd=cwd).stdout.strip()
+            if mine:
+                # Moves the branch and the checkout together, and refuses without touching anything if a local edit is in the way.
+                res = self.git("merge", "--ff-only", new, check=False)
+                if res.returncode != 0:
+                    raise Refused(f"{base} could not be moved to the merge: {(res.stderr or res.stdout).strip()}")
+            else:
+                res = self.git("update-ref", f"refs/heads/{base}", new, old, check=False)
+                if res.returncode != 0:
+                    raise Refused(f"{base} moved while it was merged: {(res.stderr or res.stdout).strip()}")
+            return new
+        finally:
+            self.git("worktree", "remove", "--force", str(cwd), check=False)
+            self.git("worktree", "prune", check=False)
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def is_merged(self, branch, base):
+        return self.git("merge-base", "--is-ancestor", branch, base, check=False).returncode == 0
+
+
+# ---- Markdown issues in the repository ---------------------------------------------------------------------------
+
+ISSUES_DIR = Path(".factory") / "issues"
+COMMENT_RE = re.compile(r"^<!-- factory-comment author=(\S+) at=(\S+) -->$")
+ESCAPE_RE = re.compile(r"^(\\*)(<!-- factory-)")
+HEADER_KEYS = ("status", "labels", "parent", "blocked_by", "author", "created", "intake")
+
+
+def one_line(text, limit=200):
+    return re.sub(r"\s+", " ", str(text)).strip()[:limit]
+
+
+def safe_login(text):
+    return re.sub(r"[^A-Za-z0-9_.@-]", "_", str(text))[:64] or "unknown"
+
+
+def safe_label(text):
+    return re.sub(r"[^A-Za-z0-9:_./ -]", "", str(text)).strip()[:64]
+
+
+def slugify(title):
+    """A file-name part from a title: lowercase letters and digits only, so no separator, dot or escape survives."""
+    words = re.findall(r"[a-z0-9]+", str(title).lower())
+    return "-".join(words)[:40].strip("-") or "issue"
+
+
+def escape_text(text):
+    """Make text safe to store between our delimiters: a line that looks like one gets a backslash in front."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # a lone CR is a line break to some readers
+    return "\n".join(ESCAPE_RE.sub(lambda m: "\\" + m.group(0), line) for line in text.split("\n"))
+
+
+def unescape_text(text):
+    return "\n".join(ESCAPE_RE.sub(lambda m: m.group(1)[1:] + m.group(2), line) if line.startswith("\\") else line
+                     for line in text.split("\n"))
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class MarkdownTracker(Tracker):
+    """Issues as files in .factory/issues/NNNN-short-title.md: a small header (status, labels, parent, author), the title as
+    the first heading, the body, then each comment under its own delimiter line. The title only ever feeds a slug of
+    letters and digits into the file name, and the body and comments are escaped so they can't forge a delimiter."""
+
+    def __init__(self, repo):
+        self.repo = Path(repo)
+        self.dir = self.repo / ISSUES_DIR
+        self._operator = None
+
+    # ---- storage
+
+    @contextmanager
+    def _locked(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with open(self.dir / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def _numbers(self):
+        out = {}
+        for p in self.dir.glob("[0-9][0-9][0-9][0-9]*-*.md") if self.dir.is_dir() else []:
+            out[int(p.name.split("-", 1)[0])] = p
+        return out
+
+    def _path(self, number):
+        try:
+            n = int(number)
+        except (TypeError, ValueError):
+            raise Refused(f"{number!r} is not an issue number")
+        path = self._numbers().get(n)
+        if path is None:
+            raise Refused(f"no issue #{n} in {ISSUES_DIR}")
+        return path
+
+    def _read(self, path):
+        # CRLF files (an editor, a Windows checkout) read as LF; a lone CR stays content, never a line break
+        lines = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+        if not lines or lines[0] != "---":
+            raise Refused(f"{path.name}: no header")
+        end = lines.index("---", 1) if "---" in lines[1:] else None
+        if end is None:
+            raise Refused(f"{path.name}: the header never ends")
+        head = {}
+        for line in lines[1:end]:
+            key, _, value = line.partition(":")
+            head[key.strip()] = value.strip()
+        rest = lines[end + 1:]
+        while rest and not rest[0].strip():
+            rest.pop(0)
+        title = rest.pop(0)[2:].strip() if rest and rest[0].startswith("# ") else ""
+        if rest and not rest[0].strip():
+            rest.pop(0)
+        body, comments, current = [], [], None
+        for line in rest:
+            m = COMMENT_RE.match(line)
+            if m:
+                current = {"author": m.group(1), "at": m.group(2), "lines": []}
+                comments.append(current)
+            else:
+                (current["lines"] if current else body).append(line)
+        return {
+            "number": int(path.name.split("-", 1)[0]), "file": path.name, "head": head, "title": title,
+            "body": unescape_text("\n".join(body)).strip("\n"),
+            "comments": [{"author": c["author"], "at": c["at"], "body": unescape_text("\n".join(c["lines"])).strip("\n")}
+                         for c in comments],
+        }
+
+    def _write(self, path, issue, exclusive=False):
+        head = dict(issue["head"])
+        lines = ["---"] + [f"{k}: {one_line(head[k])}" for k in (*HEADER_KEYS, *[k for k in head if k not in HEADER_KEYS])
+                           if head.get(k) not in (None, "")] + ["---", f"# {one_line(issue['title'])}", ""]
+        if issue["body"].strip():
+            lines += [escape_text(issue["body"].strip("\n"))]
+        for c in issue["comments"]:
+            lines += [f"<!-- factory-comment author={safe_login(c['author'])} at={one_line(c['at'], 30).replace(' ', '')} -->",
+                      escape_text(c["body"].strip("\n"))]
+        data = "\n".join(lines) + "\n"
+        if exclusive:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(fd, "w") as f:
+                f.write(data)
+        else:
+            tmp = path.with_name(f".{path.name}.tmp")
+            tmp.write_text(data)
+            os.replace(tmp, path)
+
+    def _update(self, number, change):
+        with self._locked():
+            path = self._path(number)
+            issue = self._read(path)
+            change(issue)
+            self._write(path, issue)
+
+    def _labels(self, issue):
+        return [l.strip() for l in issue["head"].get("labels", "").split(",") if l.strip()]
+
+    def _shape(self, issue):
+        return {
+            "number": issue["number"], "title": issue["title"], "body": issue["body"],
+            "author": {"login": issue["head"].get("author", "unknown")},
+            "labels": [{"name": l} for l in self._labels(issue)],
+            "state": "CLOSED" if issue["head"].get("status") == "closed" else "OPEN",
+            "url": f"{ISSUES_DIR}/{issue['file']}",
+            "comments": [{"author": {"login": c["author"]}, "body": c["body"], "createdAt": c["at"]} for c in issue["comments"]],
+        }
+
+    def _all(self):
+        out = []
+        for _, p in sorted(self._numbers().items()):
+            try:
+                out.append(self._read(p))
+            except (Refused, ValueError) as e:  # one bad file is a warning, not the end of every listing
+                print(f"tracker: skipping {p.name}: {e}", file=sys.stderr)
+        return out
+
+    @staticmethod
+    def _numbers_in(text):
+        return [int(n) for n in re.findall(r"\d+", text or "")]
+
+    # ---- Tracker
+
+    def operator(self):
+        if self._operator is None:
+            res = run(["git", "config", "user.name"], cwd=self.repo, check=False)
+            self._operator = safe_login(res.stdout.strip() or os.environ.get("USER") or "operator")
+        return self._operator
+
+    def list_queue(self, label):
+        return [{"number": i["number"], "title": i["title"]} for i in self._all()
+                if i["head"].get("status") != "closed" and label in self._labels(i)]
+
+    def fetch_issue(self, number):
+        return self._shape(self._read(self._path(number)))
+
+    def fetch_tree(self, number):
+        issues = {i["number"]: i for i in self._all()}
+        me = issues.get(int(number)) or self._read(self._path(number))
+        parent_n = (self._numbers_in(me["head"].get("parent")) or [None])[0]
+        parent = issues.get(parent_n)
+
+        def blockers(i):
+            return {"nodes": [{"number": n, "state": "CLOSED" if issues[n]["head"].get("status") == "closed" else "OPEN"}
+                              for n in self._numbers_in(i["head"].get("blocked_by")) if n in issues]}
+
+        def children(n):
+            return [i for i in issues.values() if self._numbers_in(i["head"].get("parent"))[:1] == [n]]
+
+        subs = children(me["number"])
+        tickets = []
+        for t in subs:
+            if t["head"].get("status") == "closed":
+                continue
+            shaped = self._shape(t)
+            shaped.update({"labels": {"nodes": shaped["labels"]}, "blockedBy": blockers(t),
+                           "subIssues": {"totalCount": len(children(t["number"]))},
+                           "comments": {"nodes": shaped["comments"]}})
+            tickets.append(shaped)
+        return {
+            "number": me["number"],
+            "parent": {"number": parent["number"], "title": parent["title"], "url": f"{ISSUES_DIR}/{parent['file']}"}
+            if parent else None,
+            "blockedBy": blockers(me), "is_spec": bool(subs), "tickets": tickets,
+        }
+
+    def comment_issue(self, number, body, factory=True):
+        author = self.operator()
+        text = f"{MARKER}\n{body}" if factory else body
+        self._update(number, lambda i: i["comments"].append({"author": author, "at": now_iso(), "body": text}))
+
+    def label_issue(self, number, add=None, remove=None):
+        def change(i):
+            have = self._labels(i)
+            drop = {safe_label(l) for l in (remove or "").split(",")}
+            have = [l for l in have if l not in drop]
+            have += [l for l in (safe_label(x) for x in (add or "").split(",")) if l and l not in have]
+            i["head"]["labels"] = ", ".join(have)
+        self._update(number, change)
+
+    def close_issue(self, number):
+        self._update(number, lambda i: i["head"].update(status="closed"))
+
+    def set_parent(self, child, parent):
+        self._path(parent)  # it must exist
+        self._update(child, lambda i: i["head"].update(parent=str(int(parent))))
+
+    def record_decision(self, number, decision):
+        self._update(number, lambda i: i["head"].update(intake=one_line(decision, 20)))
+
+    def create_issue(self, title, body, labels=(), parent=None, author=None):
+        with self._locked():
+            n = max(self._numbers(), default=0) + 1
+            if parent is not None:
+                self._path(parent)
+            path = self.dir / f"{n:04d}-{slugify(title)}.md"
+            head = {"status": "open", "labels": ", ".join(l for l in map(safe_label, labels) if l),
+                    "parent": str(int(parent)) if parent is not None else "",
+                    "author": safe_login(author or self.operator()), "created": now_iso()}
+            self._write(path, {"head": head, "title": one_line(title) or "(untitled)", "body": body, "comments": []},
+                        exclusive=True)
+        return n
+
+
+# ---- Choosing ----------------------------------------------------------------------------------------------------
 
 
 def get_tracker(config, repo):
     kind = config["tracker"]["type"]
     if kind == "github":
-        return GitHub(repo)
-    raise ConfigError(f"tracker.type {kind!r} isn't available yet: only \"github\" is")
+        return GitHubTracker(repo)
+    if kind == "markdown":
+        return MarkdownTracker(repo)
+    raise ConfigError(f"tracker.type {kind!r} must be \"github\" or \"markdown\"")
+
+
+def get_host(config, repo):
+    kind = common.code_host_type(config, repo)
+    if kind == "github":
+        return GitHubHost(repo)
+    if kind == "none":
+        return LocalHost(repo)
+    raise ConfigError(f"code_host.type {kind!r} must be \"auto\", \"github\" or \"none\"")
 
 
 class Lazy:
     """Built on first use, so a command that needs no tracker (job sync, job files) never needs gh."""
 
-    def __init__(self, config, repo):
-        self._args, self._real = (config, repo), None
+    def __init__(self, make, config, repo):
+        self._args, self._make, self._real = (config, repo), make, None
 
     def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
         if self._real is None:
-            self._real = get_tracker(*self._args)
+            self._real = self._make(*self._args)
         return getattr(self._real, name)

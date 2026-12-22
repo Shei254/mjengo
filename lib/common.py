@@ -35,6 +35,7 @@ DEFAULTS = {
     "max_rounds": 3,
     "max_tickets": 5,
     "tracker": {"type": "github"},
+    "code_host": {"type": "auto"},
     "labels": {"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"},
     "routing": {"low": {"code": "haiku"}, "medium": {"code": "sonnet"}, "high": {"code": "sonnet"}},
     "surface_reviewers": {
@@ -123,9 +124,8 @@ def deep_merge(base, extra):
     return out
 
 
-# Choices `/factory init` may record before the milestone that builds them (docs/config.md): the scripts still refuse
-# them until then.
-PLANNED_TRACKERS = {"markdown"}
+TRACKERS = {"github", "markdown"}
+CODE_HOSTS = {"auto", "github", "none"}
 RUNNERS = {"local", "remote"}
 CHECK_KINDS = {"unit", "typecheck", "lint", "e2e", "command"}
 ISOLATE = {"maven", "npm", "pnpm", "yarn", "gradle"}
@@ -139,9 +139,8 @@ def merge_config(user):
     return cfg
 
 
-def problems(cfg, allow_planned=False):
-    """What is wrong with a merged config; an empty list when it is usable. With allow_planned, the choices init
-    may record ahead of their milestone (a markdown tracker) pass."""
+def problems(cfg):
+    """What is wrong with a merged config; an empty list when it is usable."""
     bad = []
 
     def want(cond, msg):
@@ -152,8 +151,10 @@ def problems(cfg, allow_planned=False):
     want(cfg["merge_method"] in {"merge", "squash", "rebase"}, "merge_method must be merge, squash or rebase")
     for key in ("concurrency", "max_rounds", "max_tickets"):
         want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
-    want(cfg["tracker"].get("type") in ({"github"} | (PLANNED_TRACKERS if allow_planned else set())),
-         f"tracker.type {cfg['tracker'].get('type')!r} isn't available yet: only \"github\" is (docs/adr/0008)")
+    want(cfg["tracker"].get("type") in TRACKERS,
+         f"tracker.type {cfg['tracker'].get('type')!r} must be \"github\" or \"markdown\" (docs/adr/0008)")
+    want(cfg["code_host"].get("type") in CODE_HOSTS,
+         f"code_host.type {cfg['code_host'].get('type')!r} must be \"auto\", \"github\" or \"none\" (docs/adr/0016)")
     want(cfg["checks"].get("runner") in RUNNERS,
          f"checks.runner {cfg['checks'].get('runner')!r} must be \"local\" or \"remote\" (docs/adr/0003)")
     want(isinstance(cfg["checks"].get("wait_minutes"), (int, float)) and cfg["checks"]["wait_minutes"] > 0,
@@ -218,6 +219,26 @@ def path_matches(path, patterns):
         if fnmatch.fnmatch(path, p):
             return True
     return False
+
+
+def origin_url(repo):
+    """The URL of the origin remote, or "" when the repository has none."""
+    res = run(["git", "remote", "get-url", "origin"], cwd=repo, check=False)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def code_host_type(cfg, repo):
+    """"github" or "none": where a job's branch becomes a pull request, or is merged locally when there is none.
+    `auto` is GitHub when origin is a GitHub URL, else none."""
+    kind = cfg["code_host"]["type"]
+    if kind == "auto":
+        return "github" if "github.com" in origin_url(repo) else "none"
+    return kind
+
+
+def base_ref(cfg, repo):
+    """What a job starts from and catches up with: origin's base branch behind a code host, else the local base."""
+    return f"origin/{cfg['base_branch']}" if code_host_type(cfg, repo) == "github" else cfg["base_branch"]
 
 
 def die(tool, msg, code=1):

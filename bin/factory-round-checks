@@ -59,7 +59,7 @@ def last_passed(jobs, job_id):
 
 def changed(jobs, job_id, base):
     """(path, still there) of each file the branch changes and no passed round has covered."""
-    files = diff(git("merge-base", f"origin/{base}", "HEAD").strip())
+    files = diff(git("merge-base", base, "HEAD").strip())
     passed = last_passed(jobs, job_id)
     if passed:
         since = diff(passed)
@@ -110,7 +110,7 @@ def main(argv):
         return
     targets = cfg["checks"]["round"]["targets"]
     if targets:
-        commands, left = plan(changed(jobs, job_id, cfg["base_branch"]), targets)
+        commands, left = plan(changed(jobs, job_id, common.base_ref(cfg, repo)), targets)
         if left:
             print("Only the full run covers these changed files:\n" + "\n".join(f"  {p}" for p in left))
         if not commands:

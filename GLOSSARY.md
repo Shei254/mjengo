@@ -30,8 +30,10 @@ Results are kept by content key, so the same content is never tested twice.
 **Spec**: the issue's tickets as one buildable document, `spec.md`, ending with the list of files the job changes. Also a
 parent issue of at most `max_tickets` tickets that is labeled for the factory.
 
-**Tracker**: where issues come from and where a job's pull request lives. Today GitHub; markdown issues in the
-repository are milestone M4.
+**Tracker**: where issues come from: GitHub Issues, or markdown files in `.factory/issues/`.
+
+**Code host**: where a job's branch becomes a change: a GitHub pull request, or, with none, a merge into the local base
+after approval.
 
 **Worker source**: somewhere extra coding capacity comes from, besides the builder agent (opencode sessions, a second
 Claude account). Add-ons, milestone M6.

@@ -8,7 +8,7 @@ The factory reads issues, sub-issues, labels and PRs. Today that is GitHub throu
 
 ## Decision
 
-`lib/tracker.py` holds every call to the tracker as a method; `factory-job` calls nothing else. `tracker.type` selects the class; only `github` exists and any other value is refused with a message. Milestone M4 adds markdown issues in `.factory/issues/NNNN-title.md` (status, label and parent in a header; intake writes its decision into the file) and a no-remote mode that merges into the base after approval.
+`lib/tracker.py` holds every call to the tracker as a method; `factory-job` calls nothing else. `tracker.type` selects the class and any unknown value is refused with a message. Milestone M4 added markdown issues and a no-remote mode; see ADR 0016, which also splits the code host out of this seam.
 
 ## Consequences
 

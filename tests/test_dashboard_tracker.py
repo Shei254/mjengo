@@ -41,9 +41,9 @@ def test_one_failing_section_does_not_blank_the_page(load, project, monkeypatch)
 
 def test_tracker_seam_refuses_unknown_types_and_builds_github_lazily(project):
     import tracker
-    with pytest.raises(common.ConfigError, match="isn't available yet"):
-        tracker.get_tracker({"tracker": {"type": "markdown"}}, project.path)
-    lazy = tracker.Lazy({"tracker": {"type": "github"}}, project.path)
+    with pytest.raises(common.ConfigError, match="must be"):
+        tracker.get_tracker({"tracker": {"type": "jira"}}, project.path)
+    lazy = tracker.Lazy(tracker.get_tracker, {"tracker": {"type": "github"}}, project.path)
     assert lazy._real is None  # building it needs nothing until a method is used
 
 
