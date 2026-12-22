@@ -79,11 +79,12 @@ path on the host, and `slots` how many runs of each kind may use the host at onc
 factory shares the hosts without overlap; a run waits for a slot up to `checks.wait_minutes`. A slot is a lock the kernel
 drops when its run ends, however it ends. The run sends the worktree's files as they are (tracked plus untracked-not-ignored, never `.git`
 or ignored files) with rsync over ssh to `<workdir>/runs/<id>`, runs the command there under `timeout` with the output streamed
-back, fetches the artifacts folder, and removes the run's folder. The command is tied to the connection (`ssh -tt`: the host
-hangs it up when the connection ends, so a killed factory process leaves nothing running) and runs under `flock` on a
+back, fetches the artifacts folder, and removes the run's folder. The command gets no terminal and is tied to the connection (a
+wrapper on the host kills its session when the ssh connection's input ends, so a killed factory process leaves nothing
+running); it runs with `CI=1`, `NO_COLOR=1` and `FORCE_COLOR=0`, and runs under `flock` on a
 per-slot lock file in `<workdir>/slots/`, so the slot is free on the host only when its earlier command is gone; a run
 waits up to 10 minutes for it and is then reported, not counted. Run folders whose stamp is older than 12 hours are swept at
-the start of the next run. The host also needs `flock`. A host that can't be reached is skipped for a minute and
+the start of the next run. The host also needs `flock` and `pkill`. A host that can't be reached is skipped for a minute and
 named at the top of the output; when none can be reached the run is reported, not counted. The host needs `rsync`, `bash`
 and GNU `timeout` and `flock`, and has the project's tools installed: ignored files such as `node_modules` are not sent, so a command
 installs what it needs first. `factory-init hosts` lists the hosts and their busy slots.

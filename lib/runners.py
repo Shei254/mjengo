@@ -345,10 +345,10 @@ def ssh_options(host):
     return opts
 
 
-def ssh_argv(host, remote_command, tty=False):
-    """An argument list for ssh: the target comes after -- so nothing in it can be read as an option. With tty, ssh
-    allocates a terminal for the command, so when the connection ends the host hangs the command up."""
-    return ["ssh", *ssh_options(host), *(["-tt"] if tty else []), "--", host["ssh"], remote_command]
+def ssh_argv(host, remote_command):
+    """An argument list for ssh: the target comes after -- so nothing in it can be read as an option. No terminal is
+    asked for (a test tool must not see a tty: Vitest would watch, output would be coloured)."""
+    return ["ssh", *ssh_options(host), "--", host["ssh"], remote_command]
 
 
 def rsync_rsh(host):
@@ -398,6 +398,23 @@ def remove_rundir(host, rundir):
     subprocess.run(ssh_argv(host, f"rm -rf -- {shlex.quote(rundir)} {shlex.quote(runs + '/.stamp-' + run_id)}"),
                    capture_output=True, timeout=60)
 
+
+# The remote side of a run, as a small script: the command starts in a session of its own with no stdin, and a watcher
+# reads the ssh connection's stdin; when that ends (this process died, the network went) the whole session is killed
+# (timeout puts its command in a group of its own, so a group kill alone would miss it; pkill -s needs procps).
+# $@ is the command line to run. The watcher's output goes nowhere so that ssh can end when the command does.
+REMOTE_WRAPPER = r"""
+exec 3<&0
+setsid "$@" </dev/null &
+pid=$!
+( cat <&3 >/dev/null
+  pkill -TERM -s "$pid"; kill -TERM -- "-$pid"; sleep 5; pkill -KILL -s "$pid"; kill -KILL -- "-$pid" ) >/dev/null 2>&1 &
+watcher=$!
+wait "$pid"
+code=$?
+kill "$watcher" 2>/dev/null
+exit "$code"
+"""
 
 CONN_LOST = re.compile(r"^(ssh: |Connection (closed|reset|timed out)|client_loop:|packet_write_wait|Timeout, server)", re.M)
 
@@ -453,20 +470,22 @@ def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, lo
 
 def _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start, lease):
     """Run the command on the host so that it can't outlive this process or overlap the next run of its slot:
-    ssh -tt, so the host hangs the command up when the connection goes (this process killed, the network gone); and a
-    lock on the host for the slot (flock around the command), so the slot is free there only when the command is gone."""
-    pairs = {**(env or {}), "MJENGO_ARTIFACTS": f"{rundir}/.artifacts"}
+    a wrapper that kills the command's session when the ssh connection's stdin ends (this process killed, the
+    network gone), with no terminal given to the command; and a lock on the host for the slot (flock around the
+    command), so the slot is free there only when the command is gone."""
+    pairs = {"CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0", **(env or {}), "MJENGO_ARTIFACTS": f"{rundir}/.artifacts"}
     bad = [k for k in pairs if not VAR_RE.match(k)]
     if bad:
         raise common.ConfigError(f"not an environment variable name: {bad[0]!r}")
     slots = f"{host['workdir']}/slots"
     slot_lock = f"{slots}/{lease.kind}.{lease.index}"
-    line = (f"stty -onlcr 2>/dev/null; mkdir -p {shlex.quote(slots)} && cd {shlex.quote(rundir)} && mkdir -p .artifacts && "
-            f"flock -w {SLOT_WAIT_S} -E 97 {shlex.quote(slot_lock)} env "
-            + " ".join(f"{k}={shlex.quote(str(v))}" for k, v in pairs.items())
-            + f" timeout --kill-after=30 {int(timeout_s)} bash -c {shlex.quote(command)}")
-    # stdin stays an open pipe nobody writes to: the pty has something to read, and it closes when this process dies
-    proc = subprocess.Popen(ssh_argv(host, line, tty=True), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    inner = (f"flock -w {SLOT_WAIT_S} -E 97 {shlex.quote(slot_lock)} env "
+             + " ".join(f"{k}={shlex.quote(str(v))}" for k, v in pairs.items())
+             + f" timeout --kill-after=30 {int(timeout_s)} bash -c {shlex.quote(command)}")
+    line = (f"mkdir -p {shlex.quote(slots)} && cd {shlex.quote(rundir)} && mkdir -p .artifacts && "
+            f"bash -c {shlex.quote(REMOTE_WRAPPER)} wrapper {inner}")
+    # stdin stays an open pipe nobody writes to: it closes when this process dies, and the wrapper on the host sees it
+    proc = subprocess.Popen(ssh_argv(host, line), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, start_new_session=True)
     # the remote timeout ends the command first; the local one only catches a hung connection
     output, local_timeout = _stream(proc, timeout_s + 90, log_path)

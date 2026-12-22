@@ -340,14 +340,56 @@ def test_the_remote_runner_is_accepted_by_the_config_without_host_names(project)
 # ---- the remote command is tied to its connection and to its slot on the host ---------------------------------
 
 
-def test_the_command_gets_a_terminal_so_the_host_hangs_it_up_with_the_connection(fake_net, project):
+def test_the_command_runs_under_the_wrapper_and_the_host_lock(fake_net, project):
     tmp = fake_net
     hosts_file(tmp, host(tmp, "h1"))
     checks.run_check("true", project.path, 1, runner="remote", kind="unit")
     run_lines = [l for l in (tmp / "ssh.log").read_text().splitlines() if "timeout --kill-after" in l]
     assert len(run_lines) == 1 and "flock -w" in run_lines[0] and "/slots/heavy.0" in run_lines[0]
-    h = runners.load_hosts()[0]
-    assert "-tt" in runners.ssh_argv(h, "x", tty=True) and "-tt" not in runners.ssh_argv(h, "x")
+    assert "-t" not in runners.ssh_argv(runners.load_hosts()[0], "x") and "-tt" not in runners.ssh_argv(runners.load_hosts()[0], "x")
+
+
+def test_the_remote_command_has_no_terminal_and_runs_in_ci_mode(fake_net, project):
+    tmp = fake_net
+    hosts_file(tmp, host(tmp, "h1"))
+    cmd = '[ ! -t 0 ] && [ ! -t 1 ] && [ ! -t 2 ] && echo "notty CI=$CI NO_COLOR=$NO_COLOR FORCE_COLOR=$FORCE_COLOR"'
+    res = checks.run_check(cmd, project.path, 1, runner="remote", kind="light")
+    assert res.exit_code == 0 and "notty CI=1 NO_COLOR=1 FORCE_COLOR=0" in res.output
+    res = checks.run_check('echo "$CI"', project.path, 1, runner="remote", kind="light",
+                           env={"CI": "0"})
+    assert "\n0\n" in res.output  # a project's own setting wins
+
+
+def test_when_the_local_side_dies_the_remote_command_is_killed(fake_net, project):
+    tmp = fake_net
+    hosts_file(tmp, host(tmp, "h1"))
+    pidfile = tmp / "remote.pid"
+    script = f"""
+import sys
+sys.path.insert(0, {str(BIN.parent / 'lib')!r})
+import checks
+checks.run_check("echo $$ > {pidfile}; sleep 60", sys.argv[1], 5, runner="remote", kind="unit")
+"""
+    local = subprocess.Popen([sys.executable, "-c", script, str(project.path)], env=os.environ.copy())
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        time.sleep(0.1)
+    pid = int(pidfile.read_text())
+    os.kill(pid, 0)  # running
+    local.kill()
+    local.wait()
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("the remote command was still running after its local side died")
+    # and its slot on the host is free again for the next run
+    assert checks.run_check("echo again", project.path, 1, runner="remote", kind="unit").exit_code == 0
 
 
 def hold_host_slot(tmp, name, kind, seconds):

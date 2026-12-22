@@ -24,7 +24,7 @@ started together and starved each other, and a job's build wrote into caches sha
   scheduler per machine (ADR 0011) places runs: a slot is an flock the kernel drops when its holder dies, so there is no
   state to go stale. Files are sent with rsync over ssh as they are (tracked plus untracked-not-ignored), the command runs in a
   per-run folder, the log streams back, artifacts are fetched, the folder is removed. The command is tied to the connection
-  (`ssh -tt`) and runs under a per-slot flock on the host, so a run whose local side died neither lingers nor overlaps the
+  (no terminal: a host-side wrapper kills its session when the connection's input ends; `CI=1`, `NO_COLOR=1`) and runs under a per-slot flock on the host, so a run whose local side died neither lingers nor overlaps the
   next run of its slot; stale run folders are swept. ssh and rsync get argument lists; the
   only shell text is the configured command, quoted for the one remote line that carries it. Unreachable hosts are skipped and
   reported.
