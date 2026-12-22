@@ -73,6 +73,14 @@ task is free again.
 **Ledger**: the append-only list of every worker attempt (task, model, tokens if known, duration, outcome) and the foreman's
 verdicts. The ranking's slots and the guards read it.
 
+**Second account**: a second Claude Code session, under its own account and a settings file the plugin ships, that claims only
+the tasks marked for the `claude` harness. The user starts it; mjengo never does. A task nobody claims in `workers.fallback_minutes`
+is built by the orchestrator's builder instead (docs/workers.md).
+
+**Retro**: the agent that runs after a merge when `retro.enabled`: it reads the job's numbers and logs, improves the project's
+worker texts and ranking in a small PR, drafts riskier changes for the user, and undoes its own change when the numbers got worse
+(docs/retro.md). Never edits code, tests or the guardrails.
+
 **Ranking**: `.factory/workers/ranking.json`: the models in order, best first, each with the number of claims it may hold at once.
 
 **Worktree**: the job's own checkout of its branch, in `.factory/worktrees/<job-id>`, so jobs never touch each other or

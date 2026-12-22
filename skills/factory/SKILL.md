@@ -33,7 +33,8 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | `factory-round-checks`, `factory-full-checks` | the tests a change touches; every suite. The gate runs them; the same content is never run twice (a red result is kept until `--fresh`) |
 | `test-queue` | the machine-wide queue heavy local runs wait in (`test-queue status`) |
 | `factory-task-check` | the fixed check: what a change may not do, whatever the tests say |
-| `factory-task` | the worker add-on's task queue (only with `opencode` in `workers.sources`; docs/workers.md): the foreman adds and reviews tasks, workers claim them |
+| `factory-task` | the worker add-on's task queue (only with `opencode` or `claude-account` in `workers.sources`; docs/workers.md): the foreman adds and reviews tasks, workers claim them; `claude-wait` waits for the second account |
+| `factory-retro` | the retro add-on's inputs, guard and log (only with `retro.enabled`; docs/retro.md) |
 | `factory-metrics` | per-job numbers |
 | `factory-dashboard` | the read-only dashboard, on `dashboard.port` (8010) |
 
@@ -133,6 +134,18 @@ builder's stop hook does not run for it; its own checks do. A `split` line of `f
 foreman should start the tasks that avoid the held files: spawn `foreman-<id>` with `<header> Queued: split only (docs/workers.md).`
 and leave the job queued. When its files are free (`resume`), `factory-job advance <id> build` and resume the same foreman.
 
+**The second account** (`claude-account` in `workers.sources`; docs/workers.md): when the foreman returns `CLAUDE <task-id>`, a
+task is marked for the claude harness and a worker session you don't control may take it. Run
+`factory-task claude-wait <task-id>` in the background (Bash `run_in_background`, timeout 2 hours; it waits as long as a
+worker holds the task) and don't poll. It prints one line:
+
+- `BACK <task-id> <state>` (the task is done or blocked): resume `foreman-<id>` with `<task-id> is back from the second account.`
+- `UNCLAIMED <task-id>` (no worker claimed it in `workers.fallback_minutes`; the task is now the foreman's): spawn `builder`
+  named `builder-<task-id>` with `<header> Single task: <task-id>.` and, when it returns, resume `foreman-<id>` with
+  `<task-id> was built by the builder.` At most one such builder runs per job at a time.
+
+Without `claude-account` the foreman never replies `CLAUDE`, and none of this applies.
+
 Name the builder `builder-<id>`. Resume it with `SendMessage` to that name when this session spawned it; otherwise
 spawn a new `builder` with that name and tell it that it is resuming (it reads `build.md` and `git log`). Start every
 message to it with `<header>` too.
@@ -199,6 +212,11 @@ reviewer has finished:
 
 A job is finished for this run when it reaches `merged`, `rejected`, `needs-info`, `needs-human` or `queued`. When one
 finishes, its place and its files are free: run `factory-job queue` and start what it lists.
+
+**Retro.** With `retro.enabled` true in the config, each time a job reaches `merged`, run `factory-metrics record <id>` and spawn
+`retro` in the background, named `retro-<id>`, with `<header> Retro.` (docs/retro.md). It never blocks a job or the next one;
+when it returns, report its one line, and tell the user about any "Drafts for the user" in its `retro.md`. With the setting off,
+no retro runs.
 
 With a code host, a person can merge a job's PR by hand at any stage. `factory-job queue` then moves the job to `merged`; stop any agents
 still running for it. After a merge that changed a lock file, tell the user to install dependencies in the main
@@ -277,8 +295,10 @@ the conversation. Never run the project's tools yourself except through `factory
    - **Build caches**: the proposal's `isolate` lists the ecosystems found (maven, pnpm, npm, yarn, gradle) with the
      evidence; each job then gets its own caches (docs/config.md, "Per-job build environments"). Confirm or change it.
    - **Workers**: Claude only, or the opencode add-on (a task queue and a foreman; docs/workers.md says what the user must
-     run themselves, and the plugin never starts a worker). The second Claude account arrives later and is recorded
-     now. Only on a yes, record `opencode` and show the user docs/workers.md.
+     run themselves, and the plugin never starts a worker). The second Claude account is a further, separate question
+     (docs/workers.md says how the user starts its session): only when the user wants it too, record `claude-account`. Only on a yes,
+     record `opencode` and show the user docs/workers.md. **Retro**: ask "Let a retro agent improve the factory's worker texts
+     after each merge?" (docs/retro.md), default no; a yes goes to `write` as `"retro": true`.
    - **Companions**: the optional companion plugin (docs/companions.md): run `factory-init companions` and `claude plugin list`
      to see what it is and whether it is installed. Ask "Use the companion skills (TDD, bug diagnosis, review and
      design vocabulary)?", default no. Only on a yes, and only when it is not installed yet, ask once more

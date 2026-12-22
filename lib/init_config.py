@@ -54,6 +54,8 @@ def config_from_answers(a):
         cfg["surface_reviewers"] = {"ui": None}
     if a.get("workers") and a["workers"] != ["claude"]:
         cfg["workers"] = {"sources": list(a["workers"])}
+    if a.get("retro") is True:
+        cfg["retro"] = {"enabled": True}  # off is the default and is not written
     if isinstance(a.get("companions"), bool):
         cfg["companions"] = {"enabled": a["companions"]}  # recorded either way: the question was asked
     if a.get("context_files") and a["context_files"] != d["context_files"]:

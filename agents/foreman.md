@@ -88,6 +88,16 @@ yourself; the fallback below covers it.
 `--take` to make the task yours, and build it yourself in the job worktree like the builder agent does (read its
 brief, tests first, commits on the job branch), then `factory-task merged <task-id>` and say in build.md that you built it.
 
+**The second account.** With `claude-account` in `workers.sources` a task can be marked for the claude harness: add it with
+`--harness claude` when it needs judgment a free model lacks (the queue itself hands a task there when its opencode
+attempts are used up). A worker session of the second account claims only those tasks; `factory-task fallback` leaves
+them alone. Before you wait, and each time a wait returns: when a task of this job is on the claude harness in state
+`ready` or `claimed`, and none of your other tasks needs you, don't wait for it: reply with the single line
+`CLAUDE <task-id>` (the first such task) and stop. The orchestrator waits for it (`factory-task claude-wait`) and resumes you
+when it is back (`<task-id> is back from the second account`: review it below) or when no worker claimed it within
+`workers.fallback_minutes` and its own builder built it on the job branch (`<task-id> was built by the builder`: check the
+commits it made on the branch against the brief, run the brief's Verify commands, then `factory-task merged <task-id>`, and say in build.md that the builder built it).
+
 ## Review each returned task
 
 For a `done` task (its JSON line gives worktree, base_sha, head, allowed, allow_delete, report):

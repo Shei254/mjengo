@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""The retro add-on's tool: what the retro agent reads, what it may change, and its own log (docs/retro.md).
+
+Off unless .factory/config.json has retro.enabled. Every command prints JSON.
+
+  inputs JOB                    the files, worker tasks, ledger rows and metrics rows of a merged job
+  guard [--base REF]            run in the retro's worktree: the paths changed against REF (default: origin/<base_branch>),
+                                and why any of them is refused. Exit 1 when one is: draft that change, don't make it
+  judge                         each change still being watched: waiting (not in the base yet, or too few jobs since it landed),
+                                kept, or undo (with the numbers that got worse).  add --topic T --job J --file F... --cause TEXT --metric M [--commit SHA]
+                                log a change as watching; refuses a topic that was undone before
+  mark ID kept|undone|dropped [--numbers JSON]   dropped: its PR was closed, never merged
+  list                          the log
+
+The log (.factory/retro/changes.json) is read and written in the checkout the command runs in: run add, mark and judge in
+the retro's worktree, and commit the file with the change it describes.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import common  # noqa: E402
+import retro as R  # noqa: E402
+from common import Refused  # noqa: E402
+
+
+def out(obj):
+    print(json.dumps(obj))
+
+
+def setup():
+    repo = common.repo_root()
+    cfg = common.load_config(repo)
+    R.require_enabled(cfg)
+    return repo, cfg
+
+
+def log_root():
+    """The checkout the log is kept in: the one this command runs in (the retro's worktree), so the log is part of its change."""
+    return Path(common.run(["git", "rev-parse", "--show-toplevel"], cwd=Path.cwd()).stdout.strip()).resolve()
+
+
+def cmd_inputs(a):
+    repo, _ = setup()
+    out(R.inputs(repo, a.job, log_root()))
+
+
+def cmd_guard(a):
+    repo, cfg = setup()
+    base = a.base or f"origin/{cfg['base_branch']}"
+    paths, bad = R.guard(Path.cwd(), cfg, base)
+    out({"base": base, "changed": paths, "refused": [{"path": p, "why": w} for p, w in bad]})
+    return 1 if bad else 0
+
+
+def cmd_judge(a):
+    repo, cfg = setup()
+    for row in R.judge(repo, cfg["retro"]["window"], log_root(), cfg["base_branch"]):
+        out(row)
+
+
+def cmd_add(a):
+    setup()
+    out(R.add_change(log_root(), a.topic, a.job, a.file, a.cause, a.metric, time.strftime("%Y-%m-%d"), a.commit))
+
+
+def cmd_mark(a):
+    setup()
+    try:
+        numbers = json.loads(a.numbers) if a.numbers else None
+    except ValueError:
+        raise Refused("--numbers is JSON")
+    out(R.mark(log_root(), a.id, a.status, numbers))
+
+
+def cmd_list(a):
+    setup()
+    for c in R.load_changes(log_root()):
+        out(c)
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="factory-retro", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("inputs"); s.add_argument("job"); s.set_defaults(fn=cmd_inputs)
+    s = sub.add_parser("guard"); s.add_argument("--base"); s.set_defaults(fn=cmd_guard)
+    s = sub.add_parser("judge"); s.set_defaults(fn=cmd_judge)
+    s = sub.add_parser("add")
+    s.add_argument("--topic", required=True); s.add_argument("--job", required=True)
+    s.add_argument("--file", action="append", required=True); s.add_argument("--cause", required=True)
+    s.add_argument("--metric", required=True); s.add_argument("--commit")
+    s.set_defaults(fn=cmd_add)
+    s = sub.add_parser("mark"); s.add_argument("id"); s.add_argument("status"); s.add_argument("--numbers")
+    s.set_defaults(fn=cmd_mark)
+    s = sub.add_parser("list"); s.set_defaults(fn=cmd_list)
+    return p
+
+
+def main(argv):
+    args = parser().parse_args(argv)
+    try:
+        return args.fn(args) or 0
+    except Refused as e:
+        print(f"factory-retro: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

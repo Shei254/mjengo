@@ -55,6 +55,7 @@ DEFAULTS = {
     },
     "workers": {"sources": ["claude"], "lease_minutes": 20, "max_minutes": 60, "max_attempts": 3, "same_failure_limit": 2,
                 "fallback_minutes": 30, "default_slots": 4, "pause_minutes": 5},
+    "retro": {"enabled": False, "window": 3},
     "companions": {"enabled": False},
     "hosts": [],
     "screens": {"command": None, "reference": None, "sizes": [1280, 360]},
@@ -189,6 +190,10 @@ def problems(cfg):
         low = 0 if key == "default_slots" else 1
         want(isinstance(w.get(key), int) and not isinstance(w.get(key), bool) and w[key] >= low,
              f"workers.{key} must be a whole number of at least {low}")
+    r = cfg["retro"]
+    want(isinstance(r, dict) and isinstance(r.get("enabled"), bool) and isinstance(r.get("window"), int)
+         and not isinstance(r.get("window"), bool) and r["window"] >= 1,
+         "retro must be an object with enabled: true or false and window: a whole number of at least 1")
     want(isinstance(cfg["companions"], dict) and isinstance(cfg["companions"].get("enabled"), bool),
          "companions must be an object with enabled: true or false")
     want(isinstance(cfg["hosts"], list) and all(isinstance(h, str) and h for h in cfg["hosts"]),

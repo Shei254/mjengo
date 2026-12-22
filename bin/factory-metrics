@@ -8,8 +8,8 @@ Usage:
   factory-metrics show                     every row
 
 A row: rounds, cost_usd, minutes, findings (CHANGES findings per review). Lower is better for all of them.
-Worker-task numbers (rework rate, share of tasks that needed a stronger model) join the row with the worker
-add-ons (M6).
+With the worker add-ons, a job that built tasks also has tasks, rework_rate (the share of the foreman's verdicts that sent
+a task back) and claude_share (the share of tasks that went to the second account); a job without tasks has neither.
 """
 
 import json
@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import common  # noqa: E402
 import repeats  # noqa: E402
+import retro  # noqa: E402
 
 try:
     JOBS = common.jobs_dir(common.repo_root())
@@ -28,7 +29,7 @@ except common.Refused as e:
     sys.exit(f"factory-metrics: {e}")
 FILE = JOBS / "metrics.jsonl"
 
-LOWER_IS_BETTER = ["rounds", "cost_usd", "minutes", "findings"]
+LOWER_IS_BETTER = retro.METRICS
 
 
 def rows():
@@ -52,7 +53,7 @@ def row_for(job):
         found += len(repeats.findings(f.read_text())) if f.read_text().startswith("VERDICT: CHANGES") else 0
     return {"job": job["id"], "issue": job["issue"], "stage": job["stage"], "ended": job.get("ended"),
             "rounds": job["round"], "cost_usd": job.get("cost_usd", 0.0), "minutes": minutes(job),
-            "findings": round(found / reviews, 2) if reviews else 0.0}
+            "findings": round(found / reviews, 2) if reviews else 0.0, **retro.task_numbers(common.repo_root(), job["id"])}
 
 
 def record(job_id):
@@ -65,19 +66,7 @@ def record(job_id):
     print(json.dumps(new))
 
 
-def mean(rs, k):
-    vals = [r[k] for r in rs if r.get(k) is not None]
-    return sum(vals) / len(vals) if vals else None
-
-
-def compare(before, after):
-    """{metric: (before, after)} for the metrics that got worse by more than 10%."""
-    worse = {}
-    for k in LOWER_IS_BETTER:
-        b, a = mean(before, k), mean(after, k)
-        if b is not None and a is not None and a > b * 1.1 and a - b > 1e-9:
-            worse[k] = (round(b, 2), round(a, 2))
-    return worse
+mean, compare = retro.mean, retro.compare
 
 
 def merged():
