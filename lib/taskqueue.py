@@ -376,8 +376,10 @@ def waiting_on(t, tasks):
                 overlap(a, b) for a in t["allowed"] for b in x["allowed"]):
             out.append(("file", x["id"]))
     hold = t.get("hold_for")
-    if hold and job_stage(t["repo"], hold) not in ("merged", "rejected", None):
-        out.append(("job", hold))
+    if hold and job_stage(t["repo"], t["job"]) == "queued":
+        # Held for the waiting job's own sake: until it leaves queued, which is when it has caught up with the base the
+        # holding job changed. Once it builds, the hold is over, whatever the holding job is doing.
+        out.append(("job", hold) if job_stage(t["repo"], hold) not in ("merged", "rejected", None) else ("catch-up", t["job"]))
     return out
 
 
@@ -391,7 +393,7 @@ def claimable_since(t, tasks):
         if x is not None and x.get("ended_at"):
             since = max(since, x["ended_at"])
     if t.get("hold_for"):
-        since = max(since, job_released_at(t["repo"], t["hold_for"]))
+        since = max(since, job_released_at(t["repo"], t["hold_for"]), job_released_at(t["repo"], t["job"]))
     return since
 
 

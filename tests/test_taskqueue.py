@@ -359,8 +359,23 @@ def test_tasks_on_files_another_job_holds_wait_for_it_and_start_from_the_new_bas
     job = env.project.job("001-a")
     job["stage"] = "merged"
     (env.project.jobs / "001-a" / "job.json").write_text(json.dumps(job))
-    c = env.claim(by="w2")
-    assert c["id"] == held
+    # The holding job is merged, but the waiting job has not caught up with the new base yet: still held.
+    assert env.claim(by="w2")["id"] is None
+    assert Q.waiting_on(Q.load(held), Q.all_tasks()) == [("catch-up", "002-b")]
+    job = env.project.job("002-b")
+    job["stage"] = "build"
+    (env.project.jobs / "002-b" / "job.json").write_text(json.dumps(job))
+    assert env.claim(by="w2")["id"] == held
+
+
+def test_a_held_task_is_released_when_its_job_builds_even_if_the_holder_is_still_going(env):
+    env.project.make_job("002-b", stage="queued", spec=spec_with("src/a.py"))
+    held = env.add("held", "src/a.py", job="002-b", hold_for="001-a")
+    assert env.claim()["id"] is None
+    job = env.project.job("002-b")
+    job["stage"] = "build"  # the holder went to needs-human and freed its files
+    (env.project.jobs / "002-b" / "job.json").write_text(json.dumps(job))
+    assert env.claim()["id"] == held
 
 
 def test_a_task_cannot_hold_for_its_own_job(env):

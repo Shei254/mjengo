@@ -74,7 +74,7 @@ one is added with `hold_for` and waits for that job to end; every other task sta
 the job branch as usual, but don't push, open a PR or write build.md: the job is still queued. When the job's files
 are free and it goes to build, `factory-job` merges the base into the job branch itself (the held tasks start from the new
 base) and they become ready by themselves. When `<job folder>/catch-up-conflict.md` exists, that merge conflicted:
-merge the base yourself and resolve it before anything else.
+merge the base yourself, resolve it, and delete that file.
 
 ## Wait
 
