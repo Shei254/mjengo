@@ -6,14 +6,16 @@ Run from the project, or set FACTORY_REPO. Workers and foremen use the same scri
 
 A foreman:
   add --job J --slug S --title T --brief FILE|- --allow PATH... [--allow-delete PATH...] [--after ID,...] [--easy]
-      [--hold-for JOB]
+      [--no-install] [--hold-for JOB]
                        put a task on the queue. Tasks of one job that allow the same path run in the order they were
                        added, whatever --after says. On a queued job, a task that touches a file another job holds
-                       waits for that job (factory-job holds); the others can start at once.
+                       waits for that job (factory-job holds); the others can start at once. --no-install: no Verify
+                       command of the brief needs the project's packages, so the worker doesn't install them
   wait --job J [--timeout S]       return when a task of J needs the foreman (done or blocked), or after S seconds (540)
   rework ID --reason R --notes FILE|- [--brief FILE|-] [--failure TEXT]
                        send a done or blocked task back; the same reason twice blocks it, a new --brief starts afresh
-  merged ID            the task's work is merged into the job branch
+  merged ID            the task's work is merged into the job branch: its worktrees and branches are removed ("cleaned"),
+                       or kept until the job ends when the job branch doesn't hold its commits
   cancel ID
   fallback --job J [--minutes N] [--take]
                        ready tasks no worker claimed for N minutes (workers.fallback_minutes); --take makes them the
@@ -22,6 +24,8 @@ A worker (every command after next takes the claim's --token):
   next --by NAME [--harness opencode] [--model M]
                        claim the next ready task: {"id", "brief", "worktree", "branch", "model", "agent", "token", ...},
                        or {"id": null, "reason": ...}
+  setup ID --token T               install the project's packages in the claim's worktree (worktree.isolate, worktree.setup),
+                       keeping the lease; needed before done when the brief says so
   heartbeat ID --token T           keep the lease (20 minutes; workers.lease_minutes). Exit 3 and STOP: the claim ended
   done ID --token T --result FILE|- [--tokens-in N] [--tokens-out N]
   fail ID --token T --error TEXT [--result FILE|-]     the attempt failed; the queue decides whether to retry
@@ -59,7 +63,7 @@ def config_for(path=None):
 
 def summary(t):
     keys = ("id", "job", "title", "state", "harness", "model_used", "attempts", "claimed_by", "allowed", "allow_delete",
-            "after", "hold_for", "easy", "worktree", "branch", "base", "base_sha", "head", "block_reason")
+            "after", "hold_for", "easy", "worktree", "branch", "base", "base_sha", "head", "setup", "block_reason")
     return {k: t.get(k) for k in keys}
 
 
@@ -87,7 +91,8 @@ def cmd_add(a):
     if hold is None:
         hold = auto_hold(repo, a.job, [Q.clean_path(p, cfg["protected_paths"]) for p in a.allow])
     after = [x for x in (a.after or "").split(",") if x]
-    tid = Q.add(repo, cfg, a.job, a.slug, a.title, brief, a.allow, a.allow_delete or [], after, a.easy, a.harness, hold)
+    tid = Q.add(repo, cfg, a.job, a.slug, a.title, brief, a.allow, a.allow_delete or [], after, a.easy, a.harness, hold,
+                no_install=a.no_install)
     out({"id": tid, "hold_for": hold})
 
 
@@ -109,6 +114,14 @@ def result_text(path, default=""):
 def cmd_heartbeat(a):
     until = Q.heartbeat(a.id, a.token, a.by)
     out({"id": a.id, "state": "claimed", "lease_until": until})
+
+
+def cmd_setup(a):
+    code, output = Q.setup(config_for(common.repo_root()), a.id, a.token, a.by)
+    if code:
+        out({"id": a.id, "setup": "failed", "exit": code})
+        raise Refused("\n".join(output.rstrip().splitlines()[-20:]))
+    out({"id": a.id, "setup": "ready"})
 
 
 def cmd_done(a):
@@ -216,7 +229,8 @@ def cmd_rework(a):
 
 
 def cmd_merged(a):
-    out(summary(Q.merged(a.id)))
+    t = Q.merged(a.id)
+    out({**summary(t), "cleaned": Q.clean_merged(config_for(Path(t["repo"])), t)})
 
 
 def cmd_cancel(a):
@@ -249,9 +263,10 @@ def parser():
     num = {"type": int}
     cmd("add", cmd_add, job={"required": True}, slug={"required": True}, title={"required": True},
         brief={"required": True}, allow={"action": "append", "required": True}, allow_delete={"action": "append"},
-        after={}, easy={"action": "store_true"}, harness={"default": "opencode"}, hold_for={})
+        after={}, easy={"action": "store_true"}, no_install={"action": "store_true"}, harness={"default": "opencode"}, hold_for={})
     cmd("next", cmd_next, by={"required": True}, harness={"default": "opencode"}, model={})
     cmd("heartbeat", cmd_heartbeat, "id", token={"required": True}, by={})
+    cmd("setup", cmd_setup, "id", token={"required": True}, by={})
     cmd("done", cmd_done, "id", token={"required": True}, result={"required": True}, by={}, tokens_in=num, tokens_out=num)
     cmd("fail", cmd_fail, "id", token={"required": True}, error={"required": True}, result={}, by={}, tokens_in=num,
         tokens_out=num)

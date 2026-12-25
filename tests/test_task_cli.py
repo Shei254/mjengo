@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PLUGIN, spec_with
+from conftest import PLUGIN, git, spec_with
 from test_queue_real_changes import queue_rows
 from test_state_machine import FakeTracker
 
@@ -56,14 +56,31 @@ def test_a_task_goes_from_add_to_merged_on_the_command_line(p):
     r, lines = task(p, "wait", "--job", "001-a", "--timeout", "1")
     assert lines[0]["id"] == c["id"] and lines[-1]["need_you"] == 1
     assert (Path(lines[0]["report"])).read_text() == "done, tests green\n"
+    git(p.path / ".factory" / "worktrees" / "001-a", "merge", "-q", "--no-ff", c["branch"], "-m", "merge login")
     r, [m] = task(p, "merged", c["id"])
-    assert m["state"] == "merged"
+    assert m["state"] == "merged" and m["cleaned"] is True and not Path(c["worktree"]).exists()
     r, rows = task(p, "ledger", "--by", "worker")
     assert rows == [{"worker": "orch-1", "attempts": 1, "accepted": 1, "rework": 0, "failed": 0, "seconds": rows[0]["seconds"]}]
     r, [shown] = task(p, "show", c["id"])
     assert shown["state"] == "merged"
     r, listed = task(p, "list", "--job", "001-a", "--state", "merged")
     assert [t["id"] for t in listed] == [c["id"]]
+
+
+def test_a_worker_sets_its_worktree_up_on_the_command_line(p):
+    p.config(workers={"sources": ["claude", "opencode"]}, worktree={"setup": "test ! -e broken || { echo no network; exit 4; }"})
+    add(p, "a")
+    add(p, "b", extra=("--no-install",))
+    r, [c] = task(p, "next", "--by", "w1")
+    broken = Path(c["worktree"]) / "broken"
+    broken.write_text("")
+    r, out = task(p, "setup", c["id"], "--token", c["token"], "--by", "w1")
+    assert r.returncode == 1 and out == [{"id": c["id"], "setup": "failed", "exit": 4}] and "no network" in r.stderr
+    broken.unlink()
+    r, out = task(p, "setup", c["id"], "--token", c["token"], "--by", "w1")
+    assert r.returncode == 0 and out == [{"id": c["id"], "setup": "ready"}]
+    r, [b] = task(p, "next", "--by", "w2")
+    assert "## Set up first" not in Path(b["brief"]).read_text()
 
 
 def test_a_worker_whose_claim_ended_gets_stop_and_exit_3(p):
@@ -384,5 +401,8 @@ def test_advancing_a_job_to_rejected_cancels_its_tasks(load, p):
     p.make_job("002-b", stage="needs-human", worktree=False, spec=spec_with("src/z.py"))
     tid = Q.add(p.path, common.load_config(p.path), "002-b", "a", "t", "b", ["src/z.py"])
     (p.jobs / "002-b" / "rejection.md").write_text("REJECT\nnot wanted\n")
+    claimed = Q.claim(p.path, common.load_config(p.path), "w1")
+    assert claimed["id"] == tid
     jm.advance(jm.load("002-b"), "rejected")
     assert Q.load(tid)["state"] == "cancelled"
+    assert not Path(claimed["worktree"]).exists()  # and what its worker left is removed

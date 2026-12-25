@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -269,6 +270,41 @@ def test_maven_older_than_3_9_is_not_isolated_and_says_so(project, fake_mvn):
     assert "3.9" in notes[0]
 
 
+def wrapper(folder, url):
+    d = Path(folder) / ".mvn" / "wrapper"
+    d.mkdir(parents=True)
+    (d / "maven-wrapper.properties").write_text(f"wrapperVersion=3.3.4\ndistributionUrl={url}\n")
+
+
+MAVEN_ZIP = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{0}/apache-maven-{0}-bin.zip"
+
+
+def test_the_projects_own_maven_wrapper_decides_not_the_machines_older_mvn(project, fake_mvn):
+    fake_mvn("3.6.3")
+    job = project.make_job("001-x")
+    wrapper(job["worktree"], MAVEN_ZIP.format("3.9.11"))
+    notes = envsetup.prepare(project.path, job["worktree"], "001-x", ["maven"])
+    own = envsetup.cache_folder(project.path, "maven", {}, "001-x")
+    assert (Path(job["worktree"]) / ".mvn" / "maven.config").read_text().startswith(f"-Dmaven.repo.local={own}\n")
+    assert "own repository" in notes[0] and "not checked" not in notes[0]
+
+
+def test_a_wrapper_with_an_old_maven_is_not_isolated_whatever_the_machine_has(project, fake_mvn):
+    fake_mvn("3.9.6")
+    job = project.make_job("001-x")
+    wrapper(job["worktree"], MAVEN_ZIP.format("3.8.8"))
+    notes = envsetup.prepare(project.path, job["worktree"], "001-x", ["maven"])
+    assert not (Path(job["worktree"]) / ".mvn" / "maven.config").exists() and "Maven 3.8 found" in notes[0]
+
+
+def test_a_wrapper_that_names_no_version_is_isolated_and_says_it_was_not_checked(project, fake_mvn):
+    fake_mvn("3.6.3")
+    job = project.make_job("001-x")
+    wrapper(job["worktree"], "https://mirror.example/maven.zip")
+    notes = envsetup.prepare(project.path, job["worktree"], "001-x", ["maven"])
+    assert (Path(job["worktree"]) / ".mvn" / "maven.config").exists() and "not checked" in notes[0]
+
+
 def test_a_tracked_maven_config_is_left_alone(project, fake_mvn):
     fake_mvn("3.9.0")
     (project.path / ".mvn").mkdir()
@@ -311,6 +347,21 @@ def test_install_commands_use_the_lock_file_and_never_a_link(project):
     (wt / "package-lock.json").write_text("{}")
     assert envsetup.install_commands(wt, envsetup.normalize(["npm"]))[0][1] == "npm ci"
     assert envsetup.install_commands(wt, envsetup.normalize(["yarn"]))[0][1] == "yarn install"  # no yarn.lock
+
+
+def test_the_setup_of_a_fresh_checkout_installs_once_and_runs_the_projects_command(project):
+    wt = project.path
+    (wt / "package.json").write_text("{}")
+    (wt / "package-lock.json").write_text("{}")
+
+    def commands(setup, isolate):
+        return [c for _, c in envsetup.setup_commands(wt, {"setup": setup, "isolate": isolate})]
+
+    assert commands(None, []) == []
+    assert commands(None, ["maven", "npm"]) == ["npm ci"]
+    assert commands("npm ci --no-audit", ["npm"]) == ["npm ci --no-audit"]  # the project's own form of the same install
+    assert commands("make codegen", ["npm"]) == ["npm ci", "make codegen"]
+    assert commands("make deps", ["maven"]) == ["make deps"]
 
 
 def test_gradle_gets_its_own_project_cache_through_the_environment(project):

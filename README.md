@@ -22,13 +22,13 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.2.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
-changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the five jobs that tested it.
+**0.2.1 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
 | --- | --- |
 | In it | GitHub Issues or markdown files as the ticket tracker; pull requests on GitHub, or a merge into the local base; checks on this machine or on ssh hosts; reviews that look at screenshots |
-| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). Neither has been run in a real project yet, and `/factory init` doesn't offer them |
+| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). The workers have built one small job in the pilot, the retro none, and `/factory init` doesn't offer them |
 | Not in it | macOS, GitHub merge queues, code hosts other than GitHub |
 
 ## Requirements

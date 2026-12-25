@@ -22,12 +22,16 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
+import threading
 import time
 from fnmatch import fnmatch
 from pathlib import Path
 
+import checks
 import common
+import envsetup
 import scheduler
 from common import Refused
 
@@ -41,6 +45,8 @@ JOB_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,59}\Z")
 WORKER_RE = re.compile(r"[A-Za-z0-9._-]{1,40}\Z")
 TOKEN_RE = re.compile(r"[a-z0-9]{8,64}\Z")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+BEAT_SECONDS = 60          # how often setup renews the lease while it installs
+SETUP_MINUTES = 30         # each command of setup, once it has its turn in the test queue
 PLACEHOLDERS = ("id", "worktree", "branch", "base", "base_sha", "report", "task_tool", "by", "token")
 
 
@@ -415,7 +421,7 @@ def claimable_since(t, tasks):
 # ---- adding ------------------------------------------------------------------------------------------------------
 
 def add(repo, cfg, job, name, title, brief, allowed, allow_delete=(), after=(), easy=False, harness="opencode",
-        hold_for=None, by="foreman"):
+        hold_for=None, by="foreman", no_install=False):
     """Put a task on the queue and return its id. The brief is text; it is stored, never run."""
     require_enabled(cfg)
     repo = Path(repo).resolve()
@@ -447,7 +453,7 @@ def add(repo, cfg, job, name, title, brief, allowed, allow_delete=(), after=(), 
             if a not in mine:
                 raise Refused(f"--after {a!r}: no such task in this project")
         t = {"id": tid, "repo": str(repo), "job": job, "title": title, "state": "ready", "harness": harness,
-             "easy": bool(easy), "allowed": allowed, "allow_delete": allow_delete, "after": list(after),
+             "easy": bool(easy), "no_install": bool(no_install), "allowed": allowed, "allow_delete": allow_delete, "after": list(after),
              "hold_for": hold_for, "seq": max([x.get("seq", 0) for x in tasks], default=0) + 1, "created": now(),
              "attempts": 0, "claims": 0, "rework": 0, "tries": [], "exhausted": [], "guard_from": 0,
              "limits": limits(cfg), "history": []}
@@ -530,14 +536,18 @@ def base_for(repo, cfg, job):
     return common.base_ref(cfg, repo)
 
 
+def attempt(repo, t, n):
+    """(name, worktree, branch) of a task's n-th claim."""
+    name = f"{t['id']}--a{n}"
+    return name, common.worktrees_dir(repo) / "tasks" / name, f"factory-task/{name}"
+
+
 def make_worktree(repo, cfg, t):
     base = base_for(repo, cfg, t["job"])
     sha = common.run(["git", "rev-parse", "--verify", "-q", base], cwd=repo, check=False)
     if sha.returncode != 0:
         raise Refused(f"the task's base {base} does not exist in {repo}")
-    n = t["claims"] + 1
-    branch = f"factory-task/{t['id']}--a{n}"
-    wt = common.worktrees_dir(repo) / "tasks" / f"{t['id']}--a{n}"
+    _, wt, branch = attempt(repo, t, t["claims"] + 1)
     wt.parent.mkdir(parents=True, exist_ok=True)
     common.run(["git", "worktree", "add", "-q", "-B", branch, str(wt), sha.stdout.strip()], cwd=repo)
     return base, sha.stdout.strip(), branch, str(wt)
@@ -548,11 +558,25 @@ def plugin_file(repo, name):
     return mine if mine.is_file() and not mine.is_symlink() else common.plugin_root() / "workers" / name
 
 
+SETUP_STEP = """## Set up first
+
+Your worktree is a fresh checkout without the project's packages. Before any other step run
+
+    {task_tool} setup {id} --by {by} --token {token}
+
+It installs them there and can take many minutes: give your shell tool a timeout of 3600000 ms, and wait for it. When it
+prints `"setup": "ready"`, go on. When it fails, block with its last lines as the reason. Never install anything yourself:
+without this step your tests would run on another folder's packages, and `done` is refused."""
+
+
 def compose(repo, t, vals):
-    """playbook + the foreman's brief + any rework notes + footer, with {id}-style placeholders filled in one pass,
+    """playbook + the setup step when the worktree needs one + the foreman's brief + any rework notes + footer, with {id}-style placeholders filled in one pass,
     so a placeholder written inside a brief is never expanded twice."""
     d = task_dir(t["id"])
-    parts = [plugin_file(repo, "playbook.md").read_text(), (d / "brief.md").read_text()]
+    parts = [plugin_file(repo, "playbook.md").read_text()]
+    if t.get("setup") == "needed":
+        parts.append(SETUP_STEP)
+    parts.append((d / "brief.md").read_text())
     for k in range(1, t.get("rework", 0) + 1):
         f = d / f"rework-{k}.md"
         if f.exists():
@@ -602,6 +626,9 @@ def claim(repo, cfg, by, harness="opencode", model=None):
                 notes.append(f"{t['id']} has no model with a free slot")
                 continue
             base, sha, branch, wt = make_worktree(repo, cfg, t)
+            notes = envsetup.prepare_task(repo, wt, Path(wt).name, cfg["worktree"])
+            install = not t.get("no_install") and envsetup.setup_commands(wt, cfg["worktree"])
+            t["setup"] = "needed" if install else None
             token = secrets.token_hex(8)
             t["attempts"] += 1
             t["claims"] += 1
@@ -620,6 +647,7 @@ def claim(repo, cfg, by, harness="opencode", model=None):
             return {"id": t["id"], "job": t["job"], "title": t["title"], "brief": brief, "worktree": wt, "branch": branch,
                     "base": base, "base_sha": sha, "report": vals["report"], "attempt": t["attempts"],
                     "harness": harness, "model": pick["model"], "agent": pick["agent"], "token": token,
+                    "environment": notes,
                     "lease_until": lease, "lease_minutes": t["limits"]["lease_minutes"]}
         return {"id": None, "reason": "; ".join(notes) if notes else "empty"}
 
@@ -647,6 +675,46 @@ def heartbeat(tid, token, by=None):
         return t["lease_until"]
 
 
+def setup(cfg, tid, token, by=None):
+    """Install the project's packages in the claim's worktree, as a job's worktree gets them, and keep the lease meanwhile.
+    Returns (exit code, output): (0, "") when the worktree is ready, at once when it already was. A second call waits for one
+    that is still running."""
+    with Locked():
+        reap_locked()
+        held(load(tid), token, by)
+    with open(task_dir(tid) / "setup.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        heartbeat(tid, token, by)
+        t = load(tid)
+        if t.get("setup") != "needed":
+            return 0, ""
+        finished = threading.Event()
+
+        def beat():
+            while not finished.wait(BEAT_SECONDS):
+                try:
+                    heartbeat(tid, token, by)
+                except Refused:
+                    return  # the claim ended: the check below says so
+
+        beating = threading.Thread(target=beat, daemon=True)
+        beating.start()
+        try:
+            for folder, command in envsetup.setup_commands(t["worktree"], cfg["worktree"]):
+                res = checks.run_check(command, folder, SETUP_MINUTES, runner="local", kind="unit")
+                if res.exit_code:
+                    return res.exit_code, f"{command}: exit {res.exit_code}\n{res.output}"
+        finally:
+            finished.set()
+            beating.join()
+        with Locked():
+            t = load(tid)
+            held(t, token, by)
+            t["setup"] = "ready"
+            save(t)
+        return 0, ""
+
+
 def finish(tid, token, outcome, text, by=None, tokens=None, error=""):
     """outcome: done, failed or blocked. text is the worker's result, kept as report.md."""
     if outcome not in ("done", "failed", "blocked"):
@@ -661,6 +729,9 @@ def finish(tid, token, outcome, text, by=None, tokens=None, error=""):
         reap_locked()
         t = load(tid)
         held(t, token, by)
+        if outcome == "done" and t.get("setup") == "needed":
+            raise Refused(f"task {tid} was never set up, so its tests ran on another folder's packages: run setup, then "
+                          "every Verify command again, then done")
         (task_dir(tid) / "report.md").write_text(text)
         who = by or t["claimed_by"]
         t.update(claimed_by=None, token=None, lease_until=None)
@@ -733,6 +804,37 @@ def merged(tid, by="foreman"):
         hist(t, "merged", by)
         save(t)
         return t
+
+
+def git_ok(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True).returncode == 0
+
+
+def clean_task(repo, cfg, t):
+    """Remove the worktree, the branch and the caches of every attempt at a task. Its record and report stay."""
+    for n in range(1, t["claims"] + 1):
+        name, wt, branch = attempt(repo, t, n)
+        if wt.exists() and not git_ok(repo, "worktree", "remove", "--force", str(wt)):
+            shutil.rmtree(wt, ignore_errors=True)  # something still wrote there, or git no longer knows it
+            git_ok(repo, "worktree", "prune")
+        git_ok(repo, "branch", "-D", branch)
+        envsetup.cleanup(repo, name, cfg["worktree"]["isolate"])
+
+
+def clean_merged(cfg, t):
+    """Clean up after a merged task, if the job branch really holds its commits. Otherwise they stay until the job ends."""
+    if t["claims"] and not git_ok(t["repo"], "merge-base", "--is-ancestor", attempt(t["repo"], t, t["claims"])[2],
+                                  f"factory/{t['job']}"):
+        return False
+    clean_task(t["repo"], cfg, t)
+    return True
+
+
+def clean_job(repo, cfg, job):
+    """Clean up after every task of a job that has ended."""
+    for t in all_tasks(repo):
+        if t["job"] == job:
+            clean_task(repo, cfg, t)
 
 
 def cancel(tid, by="foreman"):

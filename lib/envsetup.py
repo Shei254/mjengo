@@ -1,4 +1,4 @@
-"""A job's own build environment: caches that one job writes and no other job, and not the user's, sees.
+"""A worktree's own build environment: caches that one job, or one attempt at a worker's task, writes and nobody else sees.
 
 Declared per ecosystem in the config (worktree.isolate), for example ["maven", "pnpm", "gradle"], or an object
 {"maven": {"cache": "/fast/disk", "shared": "/opt/m2"}}:
@@ -56,6 +56,15 @@ def maven_version():
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+def wrapper_version(worktree):
+    """(has a wrapper, (major, minor) of the Maven it downloads or None): ./mvnw runs that one, whatever mvn the machine has."""
+    path = Path(worktree) / ".mvn" / "wrapper" / "maven-wrapper.properties"
+    if not path.is_file():
+        return False, None
+    m = re.search(r"^\s*distributionUrl\s*=.*apache-maven-(\d+)\.(\d+)", path.read_text(errors="replace"), re.M)
+    return True, (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def _exclude(worktree, line):
     res = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], cwd=worktree,
                          capture_output=True, text=True)
@@ -74,7 +83,9 @@ def _tracked(worktree, rel):
 
 
 def setup_maven(repo, worktree, job_id, options):
-    version = maven_version()
+    wrapped, version = wrapper_version(worktree)
+    if not wrapped:
+        version = maven_version()
     if version and version < (3, 9):
         return f"maven: Maven {version[0]}.{version[1]} found, 3.9 or newer is needed for maven.repo.local.tail; not isolated"
     config = Path(worktree) / ".mvn" / "maven.config"
@@ -86,13 +97,27 @@ def setup_maven(repo, worktree, job_id, options):
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(f"-Dmaven.repo.local={own}\n-Dmaven.repo.local.tail={shared}\n")
     _exclude(worktree, "/.mvn/maven.config")
-    return f"maven: own repository {own}, reading {shared}" + ("" if version else " (mvn not found here: version not checked)")
+    return f"maven: own repository {own}, reading {shared}" + ("" if version else " (Maven's version is unknown here: not checked)")
 
 
 def setup_gradle(repo, worktree, job_id, options):
     own = cache_folder(repo, "gradle", options, job_id)
     own.mkdir(parents=True, exist_ok=True)
     return f"gradle: own project cache folder {own}"
+
+
+def link(repo, worktree, patterns):
+    """Link the main checkout's folders that match the patterns (config worktree.link) into a worktree, so a build there
+    doesn't install them again."""
+    repo, worktree = Path(repo), Path(worktree)
+    for pattern in patterns:
+        for source in sorted(repo.glob(pattern)):
+            rel = source.relative_to(repo)
+            target = worktree / rel
+            if source.exists() and not target.exists() and not target.is_symlink():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(source)
+                _exclude(worktree, f"/{rel}")  # git doesn't ignore a symlink with a `node_modules/` pattern
 
 
 def remove_node_links(worktree):
@@ -130,6 +155,26 @@ def install_commands(worktree, isolate):
                 cmd = "npm ci" if (d / "package-lock.json").exists() else "npm install"
             out.append((str(d), cmd))
     return out
+
+
+def setup_commands(worktree, settings):
+    """[(folder, command)]: what a fresh checkout needs before its tests can run, from the config's worktree settings: the
+    installs worktree.isolate asks for, then worktree.setup. An install that setup itself starts with is not run twice."""
+    setup = (settings["setup"] or "").strip()
+    installs = [(folder, command) for folder, command in install_commands(worktree, normalize(settings["isolate"]))
+                if not (Path(folder) == Path(worktree) and setup.startswith(" ".join(command.split()[:2])))]
+    return installs + ([(str(worktree), setup)] if setup else [])
+
+
+def prepare_task(repo, worktree, name, settings):
+    """Set the worktree of one attempt at a worker's task up as a job's is, under the attempt's own name: the linked
+    folders, its own maven repository, no node_modules links where installs are real (setup_commands lists those). Gradle
+    needs nothing: each worktree has its own .gradle, and GRADLE_OPTS would not reach a worker's shell."""
+    link(repo, worktree, settings["link"])
+    isolate = normalize(settings["isolate"])
+    if any(e in isolate for e in NODE):
+        remove_node_links(worktree)
+    return [setup_maven(repo, worktree, name, isolate["maven"])] if "maven" in isolate else []
 
 
 def prepare(repo, worktree, job_id, isolate):

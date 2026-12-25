@@ -882,6 +882,7 @@ def advance(job, stage):
         sh(["git", "branch", "-D", job["branch"]], check=False)
     if stage in TERMINAL and taskqueue.enabled(CONFIG):
         taskqueue.cancel_job(REPO, job["id"])  # no worker starts a task of a job that has ended
+        taskqueue.clean_job(REPO, CONFIG, job["id"])
     if stage in TERMINAL:
         envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
 
@@ -1387,25 +1388,9 @@ def cmd_env(job, install):
 
 
 def link_worktree(job):
-    """Link the main checkout's dependency folders (config worktree.link) into a new worktree, so a build there
-    doesn't install them again. A job that changes a dependency runs `job unlink` first."""
-    wt = Path(job["worktree"])
-    links = []
-    for pattern in CONFIG["worktree"]["link"]:
-        for source in sorted(REPO.glob(pattern)):
-            target = wt / source.relative_to(REPO)
-            if source.exists() and not target.exists() and not target.is_symlink():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.symlink_to(source)
-                links.append("/" + str(source.relative_to(REPO)))
-    if links:  # git doesn't ignore a symlink with a `node_modules/` pattern: keep the links out of status
-        exclude = Path(git(job, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip())
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        have = exclude.read_text().splitlines() if exclude.exists() else []
-        add = [link for link in links if link not in have]
-        if add:
-            with open(exclude, "a") as f:
-                f.write("\n".join(add) + "\n")
+    """Link the main checkout's dependency folders (config worktree.link) into a new worktree. A job that changes a
+    dependency runs `job unlink` first."""
+    envsetup.link(REPO, job["worktree"], CONFIG["worktree"]["link"])
 
 
 def elapsed(job):

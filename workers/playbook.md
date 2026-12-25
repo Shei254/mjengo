@@ -35,8 +35,10 @@ The task tool is {task_tool}. Every call to it passes `--by {by} --token {token}
   with one line: `{id} stopped`.
 
 ## Build and test
-- Run only the commands in the brief's Verify table, exactly as written, and read their output. Never retry a red run
-  unchanged. If a command exits 75 (the machine's test queue gave up), say so in your report and block.
+- Run only the commands in the brief's Verify table, exactly as written (and "Set up first" below, when it is there), and
+  read their output. Never retry a red run unchanged. One that can take more than two minutes: give your shell tool a longer
+  timeout and wait for its result. Never start it a second time while it runs. If a command exits 75 (the machine's test
+  queue gave up), say so in your report and block.
 - Run only the tests the brief names.
 
 ## Stop: write the report, then block
