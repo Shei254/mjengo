@@ -22,8 +22,8 @@ from common import Refused
 
 # the only places the retro changes on its own: the project's copies of the worker texts and its own log
 EDITABLE = (".factory/workers/", ".factory/retro/")
-# a metric is better when lower; the first four are in every row, the last three when worker tasks were used
-METRICS = ["rounds", "cost_usd", "minutes", "findings", "rework_rate", "claude_share"]
+# a metric is better when lower; the first four are in every row, the last when worker tasks were used
+METRICS = ["rounds", "cost_usd", "minutes", "findings", "rework_rate"]
 STATUSES = {"watching", "kept", "undone", "dropped"}
 TOPIC_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,59}\Z")
 
@@ -53,16 +53,14 @@ def compare(before, after):
 
 
 def task_numbers(repo, job):
-    """The worker add-on's numbers of one job, or {} when it built no task: the share of verdicts that were rework and the
-    share of tasks that went to the second account."""
+    """The worker add-on's numbers of one job, or {} when it built no task: the share of verdicts that were rework."""
     tasks = [t for t in Q.all_tasks(repo) if t["job"] == job]
     if not tasks:
         return {}
     verdicts = [r for r in Q.ledger_rows() if r.get("job") == job and r.get("kind") == "verdict"]
     rework = sum(1 for r in verdicts if r.get("outcome") != "accepted")
     return {"tasks": len(tasks),
-            "rework_rate": round(rework / len(verdicts), 2) if verdicts else 0.0,
-            "claude_share": round(sum(1 for t in tasks if t["harness"] == "claude") / len(tasks), 2)}
+            "rework_rate": round(rework / len(verdicts), 2) if verdicts else 0.0}
 
 
 # ---- the inputs of one job ---------------------------------------------------------------------------------------

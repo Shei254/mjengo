@@ -145,7 +145,7 @@ ANSWERS = {
     "checks": {"unit": "pytest -q", "typecheck": None, "lint": "ruff check .", "e2e": None},
     "targets": [{"name": "py", "match": ["*.py"], "command": "pytest -q"}],
     "screens": {"has_screens": False, "command": None, "reference": None},
-    "runner": "local", "hosts": [], "workers": ["claude"], "concurrency": 2, "max_rounds": 3,
+    "runner": "local", "hosts": [], "concurrency": 2, "max_rounds": 3,
     "context_files": ["AGENTS.md", "CLAUDE.md"], "worktree_link": [],
 }
 
@@ -163,8 +163,7 @@ def test_config_from_answers_is_valid_and_short():
 
 def test_a_markdown_tracker_is_recorded_and_the_scripts_accept_it():
     cfg = init_config.config_from_answers({**ANSWERS, "tracker": "markdown", "runner": "remote", "hosts": ["dev1"],
-                                           "screens": {"has_screens": True, "command": "pnpm shots", "reference": "design"},
-                                           "workers": ["claude", "opencode"]})
+                                           "screens": {"has_screens": True, "command": "pnpm shots", "reference": "design"}})
     assert init_config.validate(cfg) == []
     assert cfg["tracker"] == {"type": "markdown"} and cfg["hosts"] == ["dev1"]
     assert cfg["screens"] == {"command": "pnpm shots", "reference": "design"}

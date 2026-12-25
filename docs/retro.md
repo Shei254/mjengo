@@ -1,5 +1,7 @@
 # The retro
 
+**Experimental:** it has not been run in a real project yet, and `/factory init` doesn't offer it.
+
 An add-on, off by default (ADR 0019): `"retro": {"enabled": true}` in `.factory/config.json`. After each job merges, a
 `retro` agent reads how the job went and makes the factory's own worker texts a little better. Nothing in the core needs it,
 and with it off no retro runs and no file is written.
@@ -11,7 +13,7 @@ the fixed check, the full run, the merge-failed notes), the reviews that asked f
 feedback, the job's worker tasks with their reports and tries, the worker ledger's rows for those tasks, the job's row in
 `.factory/jobs/metrics.jsonl` and the rows before it, and its own log of earlier changes. Other jobs' tasks, reviews that passed and
 other projects' tasks are left out. A row of `factory-metrics` has rounds, cost, minutes and findings per review; a job that built
-tasks also has `rework_rate` and `claude_share`.
+tasks also has `rework_rate`.
 
 ## What it may change
 

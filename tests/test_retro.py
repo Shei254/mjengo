@@ -1,8 +1,7 @@
-"""M6b: the second Claude account's worker (settings, fallback timer) and the retro add-on; and that off means unchanged."""
+"""The retro add-on (docs/retro.md), and that every add-on is off, and changes nothing, unless the settings turn it on."""
 
 import json
 import os
-import re
 
 import pytest
 
@@ -12,278 +11,6 @@ import taskqueue as Q
 from common import Refused
 from conftest import PLUGIN, git, spec_with
 from test_task_cli import BANNED
-from test_taskqueue import Clock, Env
-
-SETTINGS = json.loads((PLUGIN / "examples" / "claude-worker-settings.json").read_text())["permissions"]
-
-
-# ---- the worker's settings file -----------------------------------------------------------------------------------
-
-def test_the_settings_never_ask_and_cannot_be_bypassed():
-    assert SETTINGS["defaultMode"] == "dontAsk"
-    assert SETTINGS["disableBypassPermissionsMode"] == "disable"
-
-
-@pytest.mark.parametrize("rule", [
-    "Bash(git push*)", "Bash(git -C * push*)", "Bash(git fetch*)", "Bash(git pull*)", "Bash(gh *)",
-    "Bash(curl *)", "Bash(wget *)", "Bash(ssh *)", "Bash(scp *)", "Bash(rsync *)", "WebFetch", "WebSearch",
-    "Bash(kill *)", "Bash(pkill *)", "Bash(killall *)", "Bash(systemctl *)", "Bash(sudo *)",
-    "Bash(git reset --hard*)", "Bash(git worktree*)", "Bash(git checkout -b*)",
-])
-def test_the_settings_deny(rule):
-    assert rule in SETTINGS["deny"]
-
-
-@pytest.mark.parametrize("name", ["task.json", "brief.md", "composed.md"])
-def test_the_settings_deny_editing_a_tasks_files(name):
-    assert f"Edit(~/.local/state/mjengo/tasks/*/{name})" in SETTINGS["deny"]
-    assert "Edit(~/.local/state/mjengo/tasks/ledger.jsonl)" in SETTINGS["deny"]
-    assert "Edit(.factory/config.json)" in SETTINGS["deny"]
-
-
-def test_the_settings_allow_only_the_queue_commands_task_worktrees_and_reading():
-    allow = SETTINGS["allow"]
-    bash = [r for r in allow if r.startswith("Bash(")]
-    # the task tool is allowed by its full path only, with arguments
-    assert "Bash(@PLUGIN@/bin/factory-task *)" in bash
-    for rule in bash:
-        body = rule[5:-1]
-        assert not body.startswith("*") and body != "*", rule
-        assert not re.match(r"(git push|gh|curl|wget|ssh|kill|pkill|sudo|rm|python|bash|sh|npm|pnpm)\b", body), rule
-    edits = [r for r in allow if r.startswith(("Edit(", "Write("))]
-    assert edits and all(
-        re.fullmatch(r"Edit\((\.factory/worktrees/tasks/\*\*|~/\.local/state/mjengo/tasks/\*/report\.md)\)", r)
-        for r in edits), edits
-    assert {"Read", "Glob", "Grep"} <= set(allow)
-    assert not set(allow) & set(SETTINGS["deny"])
-
-
-@pytest.mark.parametrize("verb", ["add", "commit", "rm", "mv", "restore", "checkout"])
-def test_git_writes_are_denied_in_every_form_but_the_wrapper(verb):
-    assert f"Bash(git {verb} *)" in SETTINGS["deny"] or verb == "checkout"
-    assert f"Bash(git -C * {verb} *)" in SETTINGS["deny"]
-    assert not any(r.startswith(("Bash(git -C", f"Bash(git {verb}")) for r in SETTINGS["allow"])
-    assert "Bash(git -c *)" in SETTINGS["deny"]
-    assert "Bash(@PLUGIN@/bin/factory-task-git *)" in SETTINGS["allow"]
-
-
-def test_no_allowed_command_writes_with_git_or_runs_arbitrary_code():
-    for rule in SETTINGS["allow"]:
-        if rule.startswith("Bash(git"):
-            assert re.match(r"git (status|log|diff|show|rev-parse|merge-base)\*", rule[5:-1]), rule
-        assert not rule.startswith(("Bash(timeout", "Bash(sed", "Bash(awk", "Bash(xargs", "Bash(env", "Bash(bash", "Bash(sh ")), rule
-
-
-@pytest.fixture
-def tw(project):
-    """A task worktree where the queue puts them, and the project's main checkout."""
-    wt = project.path / ".factory" / "worktrees" / "tasks" / "t-1--a1"
-    wt.parent.mkdir(parents=True)
-    git(project.path, "worktree", "add", "-q", "-b", "factory-task/t-1--a1", str(wt), "main")
-    (wt / "f.txt").write_text("x\n")
-    return wt
-
-
-def task_git(project, *args):
-    return project.run("factory-task-git", *args)
-
-
-def test_the_git_wrapper_commits_in_a_task_worktree(project, tw):
-    assert task_git(project, str(tw), "add", "f.txt").returncode == 0
-    r = task_git(project, str(tw), "commit", "-q", "-m", "a..b: dots are fine in a message")
-    assert r.returncode == 0, r.stderr
-    assert git(tw, "log", "-1", "--format=%s") == "a..b: dots are fine in a message"
-
-
-@pytest.mark.parametrize("how", ["main", "dot", "dots", "job_worktree", "symlink", "nested"])
-def test_the_git_wrapper_refuses_anything_that_is_not_a_task_worktree(project, tw, how, tmp_path):
-    (project.path / "g.txt").write_text("user's own work\n")
-    tasks = tw.parent
-    job = project.path / ".factory" / "worktrees" / "001-a"
-    git(project.path, "worktree", "add", "-q", "-b", "factory/001-a", str(job), "main")
-    (tasks / "link").symlink_to(project.path)
-    (tw / "sub").mkdir()
-    target = {"main": project.path, "dot": tasks / ".", "dots": tasks / "t-1--a1" / ".." / "..", "job_worktree": job,
-              "symlink": tasks / "link", "nested": tw / "sub"}[how]
-    head = git(project.path, "rev-parse", "HEAD")
-    r = task_git(project, str(target), "commit", "-a", "-m", "x")
-    assert r.returncode == 1 and "factory-task-git" in r.stderr
-    assert git(project.path, "rev-parse", "HEAD") == head and (project.path / "g.txt").read_text().startswith("user")
-
-
-@pytest.mark.parametrize("args", [["push"], ["-C", "..", "commit"], ["-c", "core.fsmonitor=x", "add", "."], ["--git-dir=.git", "add"],
-                                  ["reset", "--hard"], ["config", "core.x", "y"], ["checkout", "main"]])
-def test_the_git_wrapper_takes_only_the_five_verbs_and_no_global_options(project, tw, args):
-    r = task_git(project, str(tw), *args) if args[0] in ("push", "reset", "config", "checkout") else task_git(project, *args)
-    assert r.returncode != 0
-    assert "Usage" in r.stderr or "factory-task-git" in r.stderr
-
-
-def test_a_second_c_or_a_c_option_cannot_ride_after_the_verb(project, tw):
-    """Everything after the verb is the verb's own: git itself refuses a global option there."""
-    (project.path / "g.txt").write_text("user's own work\n")
-    head = git(project.path, "rev-parse", "HEAD")
-    for extra in (["-C", str(project.path)], ["-c", "core.fsmonitor=touch /tmp/should-not-exist-m6b"]):
-        task_git(project, str(tw), "commit", "-q", "-m", "x", *extra)
-    assert git(project.path, "rev-parse", "HEAD") == head and not os.path.exists("/tmp/should-not-exist-m6b")
-
-
-def rule_matches(rule, command):
-    """Claude Code's Bash rule matching as far as these rules need: * spans anything, the rest is literal."""
-    import fnmatch
-    return rule.startswith("Bash(") and fnmatch.fnmatchcase(command, rule[5:-1])
-
-
-@pytest.mark.parametrize("command", [
-    "git log -1 --format=%B --output=/home/u/.bashrc", "git diff --output=x HEAD", "git show --output /etc/x HEAD",
-    "git log --output=.git/hooks/pre-commit", "git -C wt log --output=x"])
-def test_a_read_only_git_command_cannot_write_a_file_with_output(command):
-    """git log, diff and show take --output=FILE: an allowed read would be a write anywhere, outside the Edit rules."""
-    assert any(rule_matches(r, command) for r in SETTINGS["deny"]), command
-    assert not any(rule_matches(r, "git log -1") for r in SETTINGS["deny"])  # plain reading still works
-    assert not any(rule_matches(r, "git diff --stat HEAD") for r in SETTINGS["deny"])
-
-
-def test_nothing_the_settings_allow_is_one_of_the_denied_commands():
-    for rule in SETTINGS["allow"]:
-        assert not any(rule.startswith(f"Bash({c}") for c in ("git push", "git fetch", "gh", "curl", "ssh", "kill"))
-
-
-def test_the_prompt_in_the_docs_is_the_prompt_file():
-    docs = (PLUGIN / "docs" / "workers.md").read_text()
-    prompt = (PLUGIN / "workers" / "claude-prompt.md").read_text().strip()
-    assert prompt in docs
-    assert "--harness claude" in prompt and "git push" in prompt  # it only claims claude tasks and never pushes
-
-
-def test_the_setup_command_leaves_no_placeholder_behind():
-    for name in ("examples/claude-worker-settings.json", "workers/claude-prompt.md"):
-        text = (PLUGIN / name).read_text().replace("@PLUGIN@", "/opt/plugin")
-        assert "@" not in text, name  # only @PLUGIN@ is a placeholder
-
-
-# ---- the fallback timer -------------------------------------------------------------------------------------------
-
-@pytest.fixture
-def env(project, tmp_path, monkeypatch):
-    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
-    clock = Clock()
-    monkeypatch.setattr(Q, "now", clock.now)
-    e = Env(project, clock)
-    e.reload(sources=["claude", "opencode", "claude-account"])
-    return e
-
-
-def test_a_task_nobody_claims_is_unclaimed_after_the_minutes_and_taken(env):
-    a = env.add("a", harness="claude")
-    started = env.clock.now()
-    assert Q.claude_wait_step(env.repo, a, 30, started) == (None, started)
-    env.clock.minutes(29)
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] is None
-    env.clock.minutes(2)
-    line, _ = Q.claude_wait_step(env.repo, a, 30, started)
-    assert line == f"UNCLAIMED {a}"
-    assert Q.load(a)["state"] == "foreman"
-    assert env.claim(harness="claude")["id"] is None  # no worker can take it now
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] == f"BACK {a} foreman"
-
-
-def test_a_task_a_worker_handed_back_is_back(env):
-    a = env.add("a", harness="claude")
-    c = env.claim(by="acct2", harness="claude")
-    assert c["id"] == a and c["model"] == "claude"
-    started = env.clock.now()
-    line, started = Q.claude_wait_step(env.repo, a, 30, started)
-    assert line is None
-    env.finish(c)
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] == f"BACK {a} done"
-    Q.merged(a)
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] == f"BACK {a} merged"
-
-
-def test_a_blocked_task_is_back_too(env):
-    a = env.add("a", harness="claude")
-    c = env.claim(harness="claude")
-    env.finish(c, outcome="blocked", error="brief unclear")
-    assert Q.claude_wait_step(env.repo, a, 30, env.clock.now())[0] == f"BACK {a} blocked"
-
-
-def test_the_minutes_start_again_when_a_worker_holds_the_task_and_loses_it(env):
-    a = env.add("a", harness="claude")
-    started = env.clock.now()
-    env.clock.minutes(10)
-    c = env.claim(harness="claude")
-    _, started = Q.claude_wait_step(env.repo, a, 30, started)  # claimed: the timer restarts here
-    env.clock.minutes(25)  # the lease (20) runs out at 30 minutes in; the task is ready again at minute 30
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] is None
-    assert Q.load(a)["state"] == "ready" and c["id"] == a
-    env.clock.minutes(29)
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] is None
-    env.clock.minutes(2)
-    assert Q.claude_wait_step(env.repo, a, 30, started)[0] == f"UNCLAIMED {a}"
-
-
-def test_a_task_waiting_for_an_earlier_one_does_not_run_down_the_timer(env):
-    first = env.add("first", "src/s.py", harness="claude")
-    second = env.add("second", "src/s.py", harness="claude")
-    started = env.clock.now()
-    env.clock.minutes(40)
-    assert Q.claude_wait_step(env.repo, second, 30, started)[0] is None  # it waits for the first
-    assert Q.claude_wait_step(env.repo, first, 30, started)[0] == f"UNCLAIMED {first}"
-
-
-def test_only_a_claude_task_of_this_project_can_be_waited_for(env):
-    a = env.add("a")  # opencode
-    with pytest.raises(Refused, match="not for the claude harness"):
-        Q.claude_wait_step(env.repo, a, 30, env.clock.now())
-    with pytest.raises(Refused, match="belongs to another project"):
-        Q.claude_wait_step(env.repo / "elsewhere", a, 30, env.clock.now())
-
-
-def test_the_foremans_own_fallback_leaves_the_second_accounts_tasks_alone(env, project):
-    a = env.add("a", harness="claude")
-    b = env.add("b")
-    env.clock.minutes(60)
-    assert [t["id"] for t in Q.fallback(env.repo, "001-a", 30, skip_harness=("claude",))] == [b]
-    assert {t["id"] for t in Q.fallback(env.repo, "001-a", 30)} == {a, b}
-
-
-def run_task(project, *args):
-    return project.run("factory-task", *args, env={"MJENGO_POLL_SECONDS": "0.05"})
-
-
-def test_claude_wait_on_the_command_line(env, project, tmp_path):
-    a = env.add("a", harness="claude")
-    r = run_task(project, "claude-wait", a, "--minutes", "0")
-    assert r.returncode == 0 and r.stdout.strip() == f"UNCLAIMED {a}", r.stderr
-    r = run_task(project, "claude-wait", a, "--minutes", "0")
-    assert r.stdout.strip() == f"BACK {a} foreman"
-    # the foreman's fallback command leaves a second-account task alone, and lists an opencode one
-    env.add("b", harness="claude")
-    c = env.add("c")
-    r = run_task(project, "fallback", "--job", "001-a", "--minutes", "0")
-    assert [json.loads(l)["id"] for l in r.stdout.splitlines()] == [c]
-
-
-def test_claude_wait_refuses_when_the_second_account_is_off(project, tmp_path, monkeypatch):
-    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
-    project.make_job("001-a", stage="build", spec=spec_with("src/a.py"))
-    project.config(workers={"sources": ["claude", "opencode"]})
-    r = run_task(project, "claude-wait", "x")
-    assert r.returncode == 1 and "second account is off" in r.stderr
-
-
-def test_without_the_second_account_the_foremans_fallback_takes_every_ready_task(project, tmp_path, monkeypatch):
-    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
-    clock = Clock()
-    monkeypatch.setattr(Q, "now", clock.now)
-    e = Env(project, clock)
-    a = e.add("a", harness="claude")
-    clock.minutes(31)
-    assert [t["id"] for t in Q.fallback(e.repo, "001-a", 30)] == [a]
-    r = run_task(project, "fallback", "--job", "001-a", "--minutes", "0")
-    assert [json.loads(l)["id"] for l in r.stdout.splitlines()] == [a]
-
 
 # ---- the retro: which inputs it reads ----------------------------------------------------------------------------
 
@@ -343,15 +70,15 @@ def test_task_numbers_join_the_metrics_row_only_when_tasks_were_built(rp):
     rp.make_job("002-b", stage="merged", worktree=False, round=1, ended="2026-01-01T00:30:00Z")
     cfg = common.load_config(rp.path)
     Q.add(rp.path, cfg, "001-a", "x", "x", "b\n", ["src/x.py"])
-    Q.add(rp.path, cfg, "001-a", "y", "y", "b\n", ["src/y.py"], harness="claude")
+    Q.add(rp.path, cfg, "001-a", "y", "y", "b\n", ["src/y.py"])
     c = Q.claim(rp.path, cfg, "w1")
     Q.finish(c["id"], c["token"], "done", "r\n")
     Q.merged(c["id"])
     rp.make_job("001-a", stage="merged", worktree=False, round=1, ended="2026-01-01T00:30:00Z")
     row = json.loads(rp.run("factory-metrics", "record", "001-a").stdout.strip().splitlines()[-1])
-    assert row["tasks"] == 2 and row["rework_rate"] == 0.0 and row["claude_share"] == 0.5
+    assert row["tasks"] == 2 and row["rework_rate"] == 0.0
     row = json.loads(rp.run("factory-metrics", "record", "002-b").stdout.strip().splitlines()[-1])
-    assert "tasks" not in row and "claude_share" not in row
+    assert "tasks" not in row
 
 
 # ---- the retro: what it may change -------------------------------------------------------------------------------
@@ -623,7 +350,7 @@ def test_with_everything_off_the_commands_refuse_and_write_nothing(project, tmp_
     project.make_job("001-a", stage="merged", worktree=False)
     before = sorted(p.name for p in (project.path / ".factory").rglob("*"))
     for args in (("factory-retro", "inputs", "001-a"), ("factory-retro", "judge"), ("factory-retro", "list"),
-                 ("factory-retro", "guard"), ("factory-task", "claude-wait", "x"), ("factory-task", "fallback", "--job", "001-a")):
+                 ("factory-retro", "guard"), ("factory-task", "fallback", "--job", "001-a")):
         r = project.run(*args)
         assert r.returncode == 1 and ("off" in r.stderr), (args, r.stderr)
     assert sorted(p.name for p in (project.path / ".factory").rglob("*")) == before
@@ -639,30 +366,27 @@ def test_with_everything_off_a_metrics_row_is_what_it_was(project, tmp_path, mon
     assert set(row) == {"job", "issue", "stage", "ended", "rounds", "cost_usd", "minutes", "findings"}
 
 
-def test_init_records_the_retro_and_the_second_account_only_on_a_yes():
+def test_init_neither_asks_about_the_experimental_add_ons_nor_turns_them_on(project):
+    import detect
     import init_config
-    base = {"base_branch": "main"}
-    assert "retro" not in init_config.config_from_answers({**base, "retro": False})
-    cfg = init_config.config_from_answers({**base, "retro": True, "workers": ["claude", "opencode", "claude-account"]})
-    assert cfg["retro"] == {"enabled": True} and cfg["workers"]["sources"] == ["claude", "opencode", "claude-account"]
-    assert init_config.validate(cfg) == []
+    proposal = detect.detect(project.path)["proposal"]
+    assert not {"workers", "retro"} & set(proposal)
+    assert not {"workers", "retro"} & set(init_config.config_from_answers({**proposal, "workers": ["opencode"], "retro": True}))
 
 
-def test_the_skill_runs_a_retro_and_the_second_account_only_when_the_settings_say_so():
+def test_the_skill_runs_a_retro_only_when_the_settings_say_so():
     skill = (PLUGIN / "skills" / "factory" / "SKILL.md").read_text()
     assert "With `retro.enabled` true" in skill and "With the setting off,\nno retro runs" in skill
-    assert "Without `claude-account` the foreman never replies `CLAUDE`" in skill
 
 
 # ---- the files say nothing about a project, a person, a tool or a machine ----------------------------------------
 
-NEW_FILES = ["lib/retro.py", "bin/factory-retro", "bin/factory-task-git", "agents/retro.md", "docs/retro.md", "docs/workers.md",
-             "docs/adr/0019-retro-edits-only-its-own-texts.md", "docs/adr/0020-second-account-fallback-is-the-orchestrators.md",
-             "examples/claude-worker-settings.json", "workers/claude-prompt.md"]
+FILES = ["lib/retro.py", "bin/factory-retro", "agents/retro.md", "docs/retro.md", "docs/workers.md",
+         "docs/adr/0019-retro-edits-only-its-own-texts.md"]
 
 
-@pytest.mark.parametrize("name", NEW_FILES)
-def test_the_m6b_files_name_no_project_person_tool_or_machine(name):
+@pytest.mark.parametrize("name", FILES)
+def test_the_retros_files_name_no_project_person_tool_or_machine(name):
     text = (PLUGIN / name).read_text()
     banned = BANNED
     assert not banned.search(text), banned.search(text).group(0)

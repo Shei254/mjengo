@@ -29,7 +29,7 @@ Changes made in this plugin (GPL-3.0 section 5(a): modified versions carry notic
 - from the second adaptation: a job waits at `queued` while a building job's spec names the same files; a job
   catches up with the base before it merges and is reviewed again only when the builder wrote code to fit; builds in a
   worktree stay out of the user's shared caches;
-- the worker queue, the opencode and second-account workers, and the retro of the first adaptation are not part of the
-  core; they return as add-ons (docs/adr/0010-worker-sources-are-add-ons.md).
+- the worker queue, the opencode workers and the retro of the first adaptation are not part of the core; they return as
+  experimental add-ons, and its second-account worker is left out (docs/adr/0010-worker-sources-are-add-ons.md).
 
 Everything in this repository is released under the GPL-3.0 (LICENSE), as the reference requires.
