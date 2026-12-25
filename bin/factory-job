@@ -1064,6 +1064,19 @@ def holds_base(job):
 POLL_SECONDS = 15
 MERGED_POLLS = 4
 SETTLE_SECONDS = 120  # how long GitHub gets to start or restart a check before "blocked" is taken as its last word
+OUTAGE_SECONDS = 300  # how long GitHub may be out of reach during a wait before a person hears of it
+
+
+def read_host(read):
+    """What `read` returns, tried again through a short outage: one lost connection in an hour of waiting is no answer."""
+    since = time.monotonic()
+    while True:
+        try:
+            return read()
+        except Refused:
+            if time.monotonic() - since >= OUTAGE_SECONDS:
+                raise
+        time.sleep(POLL_SECONDS)
 
 
 def wait_for_host(job, head):
@@ -1080,7 +1093,7 @@ def wait_for_host(job, head):
     deadline = time.monotonic() + minutes * 60
     stuck_since, seen = None, "GitHub has not shown the pushed commit on the PR yet"
     while True:
-        s = H.pr_gate(job["pr"])
+        s = read_host(lambda: H.pr_gate(job["pr"]))
         if s["state"] != "OPEN":
             return ("merged", "") if s["state"] == "MERGED" else ("person", f"PR #{job['pr']} was closed without merging.")
         stuck = None
@@ -1092,7 +1105,7 @@ def wait_for_host(job, head):
                 return "moved", ""
             seen = f"GitHub says the PR is {status.lower()}"
             if status == "BLOCKED":
-                checks = H.required_checks(job["pr"])
+                checks = read_host(lambda: H.required_checks(job["pr"]))
                 named = lambda bucket: [c for c in checks if c["bucket"] == bucket]
                 if named("fail"):
                     return "red", "\n".join(f"- {c['name']}: {c['link']}" for c in named("fail"))
@@ -1243,7 +1256,7 @@ def cmd_merge(job, asked=False):
                 # The host merges only if the PR's head is still the commit the suites passed on.
                 H.pr_merge(job["pr"], CONFIG["merge_method"], tested)
                 for _ in range(MERGED_POLLS):  # GitHub can take a moment to show it
-                    if pr_state(job) == "MERGED":
+                    if read_host(lambda: pr_state(job)) == "MERGED":
                         break
                     time.sleep(POLL_SECONDS)
                 else:
