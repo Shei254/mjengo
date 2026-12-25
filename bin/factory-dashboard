@@ -85,7 +85,7 @@ def stage_times(job_dir, job):
         step("review", max([t for t in reviews if t], default=None))
     step("approve", mtime(job_dir / "decision.md"))
     stage = job.get("stage")
-    if stage not in ("merged", "rejected", "needs-human"):
+    if stage not in ("merged", "rejected", "needs-human", "awaiting-merge"):
         step({"gate": "build", "needs-info": "intake", "merging": "approve", "queued": "spec"}.get(stage, stage)
              or "build", end)
     elif job.get("ended"):

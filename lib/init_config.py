@@ -28,6 +28,8 @@ def config_from_answers(a):
     for key in ("concurrency", "max_rounds"):
         if key in a and a[key] != d[key]:
             cfg[key] = a[key]
+    if isinstance(a.get("merge_auto"), bool):
+        cfg["merge"] = {"auto": a["merge_auto"]}  # recorded either way: the question was asked
     if a.get("tracker") and a["tracker"] != "github":
         cfg["tracker"] = {"type": a["tracker"]}
     if a.get("code_host") in ("github", "none"):

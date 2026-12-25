@@ -14,7 +14,9 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | --- | --- | --- |
 | `base_branch` | `"main"` | The branch every job starts from, catches up with and merges into. |
 | `merge_method` | `"merge"` | `merge`, `squash` or `rebase`: how the PR is merged. |
-| `concurrency` | `2` | Jobs in a working stage at once. A `queued`, `needs-info`, `needs-human` or finished job holds no place. |
+| `merge.auto` | `false` | Who merges an approved job. `false`: it waits at `awaiting-merge` for a person's `/factory merge <n>` (ADR 0021). `true`: the factory merges it with nobody looking. |
+| `merge.checks_minutes` | `60` | How long a merge waits for the PR's required GitHub checks. A red one sends the job back to the builder; a review the repository requires, or the time running out, sends it to a human. Checks nobody requires never hold a merge. |
+| `concurrency` | `2` | Jobs in a working stage at once. A `queued`, `needs-info`, `needs-human`, `awaiting-merge` or finished job holds no place. |
 | `max_rounds` | `3` | Build rounds per job; feedback after an escalation gives a new budget. |
 | `max_tickets` | `5` | Open tickets a spec (a parent issue) may hold. |
 | `tracker` | `{"type": "github"}` | Where issues live: `github` (the `gh` CLI) or `markdown` (files in `.factory/issues/`, see "Trackers and code hosts"). |
@@ -158,7 +160,7 @@ The worktree is set up when it is created (`factory-job env <job>` repeats it), 
 ## The spec's `## Files` section
 
 `spec.md` ends with a `## Files` section: one backtick-quoted path per bullet, for every file the job changes, adds or
-deletes. `factory-job advance <job> build` compares it with the spec of every job at build, gate, review, approve or
+deletes. `factory-job advance <job> build` compares it with the spec of every job at build, gate, review, approve, awaiting-merge or
 merging, and refuses when they share a path (not one of `queue.ignore_files`); the job goes to `queued` until that
 job ends. A spec without the section names no files and never waits. A job also holds the files it has really changed: the
 check uses the union of its spec's list and `git diff` of its branch against the merge base with the base branch, run
@@ -199,6 +201,12 @@ land. They combine freely: markdown issues with GitHub PRs, GitHub issues with n
 **`tracker.type: "github"`** (the default). Issues, comments, labels, sub-issues and PRs go through `gh` run in the
 project's checkout. Merging a PR closes the issues its first line names.
 
+The queue label approves an issue's text as it stood when the label was added (ADR 0022), and counts only when a person who can
+label issues (triage access or more) added it: not an issue template, an app or a workflow. When someone without that access
+edits the issue or one of its tickets, renames it, or comments on it as its author after that, `factory-job` takes nothing
+from the issue until a person has read it and added the label again, on GitHub or with `/factory ok <n>`. An author's answer
+to a `needs-info` question is such a comment.
+
 **`tracker.type: "markdown"`.** Each issue is a file `.factory/issues/NNNN-short-title.md`, committed with the project:
 
 ```
@@ -235,7 +243,7 @@ A comment, appended under its own delimiter line.
 
 - Jobs start from, catch up with and are compared against the local `base_branch`, not `origin/<base>`; nothing is
   pushed or fetched for a job, and there are no PR steps (no draft, no ready, no closing line).
-- After approval `factory-job merge` runs the same sync and the same merge gate, then merges the job's branch into the
+- `factory-job merge` runs the same sync and the same merge gate, then merges the job's branch into the
   base here: `merge_method` `merge` makes a merge commit, `squash` one squashed commit, `rebase` fast-forwards. It
   merges only if the branch is still the commit the suites passed on, and the approver's `Head:` must still match, as
   with a PR. If the base is checked out it must have no uncommitted changes; if `origin` exists the base is pushed to it

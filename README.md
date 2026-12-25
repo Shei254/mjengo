@@ -1,9 +1,9 @@
 # mjengo
 
 A software factory for [Claude Code](https://code.claude.com). Label an issue `factory`, run `/factory run`, and a
-team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request that
-merges itself when every check and reviewer agrees, or comes to you with one question when they don't. One PR per
-issue; up to `concurrency` jobs at once, each in its own git worktree.
+team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request
+that every check and reviewer agrees on, ready for you to merge, or comes to you with one question when they don't. It can
+merge by itself too, once you turn that on. One PR per issue; up to `concurrency` jobs at once, each in its own git worktree.
 
 - **Intake** (Opus) decides whether the issue is worth building and at what scope.
 - **Spec-writer** (Opus) writes testable acceptance criteria and the list of files the job will change.
@@ -11,7 +11,7 @@ issue; up to `concurrency` jobs at once, each in its own git worktree.
 - **Gate** (a script) runs the tests the change touches. A red build never reaches a reviewer.
 - **Reviewers** (code, security, UX, UI; chosen by the issue's risk) run in parallel.
 - **Full run** (a script) runs every suite once the reviews pass, on the branch merged with the latest base.
-- **Approver** (Opus) merges, or escalates to you.
+- **Approver** (Opus) approves, or escalates to you. An approved job waits for your `/factory merge`, unless `merge.auto` is on.
 
 Everything that differs between projects (the base branch, labels, check commands, which files a test covers,
 what the agents should read first) is read from the project's `.factory/config.json`. Nothing in the plugin names a
@@ -85,11 +85,16 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 ```
 /factory run          every open issue labeled "factory", concurrency at a time
 /factory run 42       one issue
+/factory merge 42     merge an approved job: catch up with the base, run every suite, merge exactly that commit
+/factory ok 42        approve issue 42's text again, after someone who can't label issues changed it
 /factory <anything>   ask about a job, give feedback on an escalated one, or describe a new feature
 ```
 
 The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factory`. Watch it with
 `factory-dashboard` (read-only, on port 8010 unless `dashboard.port` says otherwise).
+
+On a public repository anyone can open an issue, so the `factory` label approves its text only as it stood when you added the
+label. If someone who can't label issues edits it or comments on their own issue later, the factory waits until you have read it.
 
 A job's state is plain files under `.factory/jobs/<job-id>/` (the issue, intake's decision, the spec, the build notes,
 each round's gate and reviews, the approver's decision), so you can read, resume or restart anything by hand.

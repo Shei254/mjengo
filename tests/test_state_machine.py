@@ -27,6 +27,15 @@ class FakeTracker:
     def open_prs_for_branch(self, branch):
         return [{"number": 5, "url": "u"}]
 
+    def may_label(self, login):
+        return login != "outsider"
+
+    def pr_gate(self, n):
+        return {"state": self._state, "headRefOid": self.head(), "mergeStateStatus": "CLEAN", "reviewDecision": ""}
+
+    def head(self):  # GitHub shows what was pushed: the tip of the job's branch at origin
+        return git(self.repo, "ls-remote", "origin", "refs/heads/factory/*").split()[0]
+
     def pr_merge(self, number, method, head):
         self.calls.append(("pr_merge", number, method, head))
         self._state = "MERGED"
@@ -39,9 +48,11 @@ class FakeTracker:
 
 @pytest.fixture
 def sm(load, project):
-    project.config(concurrency=1, max_rounds=3, code_host={"type": "github"}, checks={"full": {"commands": [{"name": "ok", "command": "true"}]}})
+    project.config(concurrency=1, max_rounds=3, code_host={"type": "github"}, merge={"auto": True},
+                   checks={"full": {"commands": [{"name": "ok", "command": "true"}]}})
     mod = load("factory-job", project)
     mod.T = mod.H = FakeTracker()
+    mod.H.repo = project.path
     return mod
 
 

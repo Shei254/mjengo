@@ -431,7 +431,7 @@ def detect(repo):
         "checks": commands, "targets": [{k: t[k] for k in ("name", "match", "command")} for t in targets],
         "screens": {"has_screens": has_screens, "command": shot, "reference": reference},
         "runner": "local", "hosts": known_hosts, "workers": ["claude"], "isolate": isolate,
-        "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3,
+        "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3, "merge_auto": False,
         "context_files": context or ["AGENTS.md", "CLAUDE.md"], "worktree_link": links, "companions": False,
     }
     evidence["runner"] = ["local is the default: bash in the worktree behind the machine-wide test queue",
@@ -442,6 +442,7 @@ def detect(repo):
     evidence["concurrency"] = [f"{cpus} CPUs here"]
     evidence["companions"] = ["off until you say yes: the companion plugin is optional (docs/companions.md)"]
     evidence["max_rounds"] = ["the plugin's default"]
+    evidence["merge_auto"] = ["off until you say yes: an approved job waits for you to merge it"]
     evidence["worktree_link"] = [f"{l} exists" for l in links] or ["no dependency folders to link"]
     return {"proposal": proposal, "evidence": evidence,
             "stacks": [{"kind": s["kind"], "dir": s["dir"] or ".", "evidence": s["evidence"]} for s in stacks],

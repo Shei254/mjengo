@@ -40,6 +40,7 @@ PRICES = {
 DEFAULTS = {
     "base_branch": "main",
     "merge_method": "merge",
+    "merge": {"auto": False, "checks_minutes": 60},
     "concurrency": 2,
     "max_rounds": 3,
     "max_tickets": 5,
@@ -171,6 +172,10 @@ def problems(cfg):
 
     want(isinstance(cfg["base_branch"], str) and cfg["base_branch"], "base_branch must be a branch name")
     want(cfg["merge_method"] in {"merge", "squash", "rebase"}, "merge_method must be merge, squash or rebase")
+    m = cfg["merge"]
+    want(isinstance(m, dict) and isinstance(m.get("auto"), bool), "merge.auto must be true or false")
+    want(isinstance(m, dict) and isinstance(m.get("checks_minutes"), (int, float)) and not isinstance(m["checks_minutes"], bool)
+         and m["checks_minutes"] > 0, "merge.checks_minutes must be a number of minutes above 0")
     for key in ("concurrency", "max_rounds", "max_tickets"):
         want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
     want(cfg["tracker"].get("type") in TRACKERS,

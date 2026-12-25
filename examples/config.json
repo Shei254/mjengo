@@ -1,6 +1,9 @@
 {
   "base_branch": "main",
   "merge_method": "merge",
+  "merge": {
+    "auto": false
+  },
   "concurrency": 2,
   "max_rounds": 3,
   "context_files": [
