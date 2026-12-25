@@ -52,6 +52,34 @@ def test_a_model_with_no_price_makes_the_cost_unknown_not_small(costs, capsys):
     assert "total $20.00" in out and "without 1 job(s) of unknown cost" in out and "no price for claude-next-9" in out
 
 
+def test_a_look_from_another_login_keeps_the_recorded_cost(costs, project, tmp_path, monkeypatch, capsys):
+    mod, job = costs(("claude-opus-5-6", {"output_tokens": 1_000_000}))
+    mod.save(mod.sync(mod.load("001-a")))
+    assert project.job("001-a")["cost_usd"] == 20.0
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "another-login"))
+    mod.cmd_summary([])
+    assert "$20.00" in capsys.readouterr().out.splitlines()[1]
+    mod.save(mod.sync(mod.load("001-a")))
+    assert project.job("001-a")["cost_usd"] == 20.0
+
+
+def test_a_look_that_finds_only_some_of_the_transcripts_keeps_the_higher_cost(costs):
+    mod, job = costs(("claude-opus-5-6", {"output_tokens": 100_000}))
+    assert mod.cost_usd({**job, "cost_usd": 20.0}) == 20.0 and mod.cost_usd({**job, "cost_usd": 1.0}) == 2.0
+
+
+def test_a_job_with_no_transcripts_and_no_recorded_cost_is_unknown_not_free(load, project, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    project.config(tracker={"type": "markdown"}, code_host={"type": "none"})
+    mod = load("factory-job", project)
+    project.make_job("001-a", stage="merged", worktree=False, ended="2026-01-01T00:30:00Z")
+    project.make_job("002-b", stage="intake", worktree=False)
+    mod.cmd_summary([])
+    out = capsys.readouterr().out
+    assert "unknown" in out.splitlines()[1] and "$0.00" in out.splitlines()[2]  # no agent has run at intake yet
+    assert "no transcripts to price from" in out and "no price for" not in out
+
+
 def test_a_projects_own_price_for_one_model_leaves_the_others_alone():
     cfg = common.merge_config({"prices_usd_per_mtok": {"claude-opus-5-6": {"input": 9.0}}})
     prices = cfg["prices_usd_per_mtok"]

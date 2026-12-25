@@ -324,7 +324,9 @@ the conversation. Never run the project's tools yourself except through `factory
    command once on the base branch through the chosen runner (a remote one needs its host reachable). Report which pass and, for each failure, its last lines:
    a command that fails on the untouched base is wrong or needs setup (`worktree.setup`), and the user should fix it
    before the first job.
-6. End by telling the user to review and commit `.factory/config.json` and `.gitignore` (don't commit for them), and that
+6. End by telling the user to review `.factory/config.json` and `.gitignore` and get them onto the base branch before the first
+   `/factory run` (through a pull request when the base takes no direct push). On any other branch the factory has its settings
+   only while that branch is checked out. Don't commit for them; if they ask you to, say this before you make a branch. Then
    `/factory run` builds the issues labeled with the label.
 
 ## /factory <anything>

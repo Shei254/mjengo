@@ -353,8 +353,11 @@ def prompt_text(transcript):
 
 
 def cost_usd(job):
-    """API-equivalent cost of every subagent whose prompt names this job's folder, or None when one of them ran on a model
-    with no price: a sum that leaves it out would look like the whole cost.
+    """API-equivalent cost of every subagent whose prompt names this job's folder, or None when it is unknown: one of them ran
+    on a model with no price, or no transcript is left to read. A sum that leaves some out would look like the whole cost.
+
+    A cost never goes down. Transcripts belong to one Claude login and are deleted after a while, so a later look, or one from
+    another login, can find fewer of them than the job was priced from.
 
     Claude Code writes each subagent's messages, with model and token usage, to
     <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. Every
@@ -363,12 +366,13 @@ def cost_usd(job):
     """
     needle = f"Job folder: {job_dir(job['id'])}/"
     prices = CONFIG["prices_usd_per_mtok"]
-    total = 0.0
+    total, seen = 0.0, False
     unpriced = set()
     for path in transcripts_dir().glob("*/subagents/agent-*.jsonl"):
         with path.open() as f:
             if needle not in prompt_text(f):
                 continue
+            seen = True
             usage_by_message = {}
             for line in f:
                 entry = json.loads(line)
@@ -395,8 +399,11 @@ def cost_usd(job):
                       + write_5m * p["cache_write_5m"]
                       + write_1h * p["cache_write_1h"]
                       + u.get("cache_read_input_tokens", 0) * p["cache_read"]) / 1e6
+    recorded = job.get("cost_usd")
+    if not seen:
+        return recorded if recorded or job["stage"] == "intake" else None  # at intake no agent may have run yet
     job["unpriced_models"] = sorted(unpriced)  # add them to prices_usd_per_mtok in .factory/config.json
-    return None if unpriced else round(total, 2)
+    return None if unpriced else max(round(total, 2), recorded or 0.0)
 
 
 # ---- Sync: fields derived from files ---------------------------------------
@@ -1409,9 +1416,12 @@ def cmd_summary(args):
     unknown = [j for j in jobs if j["cost_usd"] is None]
     print(f"total ${sum(j['cost_usd'] or 0 for j in jobs):.2f} (API-equivalent, factory agents only)"
           + (f", without {len(unknown)} job(s) of unknown cost" if unknown else ""))
-    if unknown:
-        models = sorted({m for j in unknown for m in j["unpriced_models"]})
+    models = sorted({m for j in unknown for m in j.get("unpriced_models") or []})
+    if models:
         print(f"no price for {', '.join(models)}: add it to prices_usd_per_mtok in .factory/config.json (docs/config.md)")
+    if any(not j.get("unpriced_models") for j in unknown):
+        print(f"no transcripts to price from in {transcripts_dir()}: the agents ran under another Claude login, or Claude Code "
+              "has deleted them")
 
 
 def main(argv):

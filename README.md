@@ -64,7 +64,7 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 `/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
-   `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it.
+   `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it on the base branch.
 2. Add these lines to the project's `.gitignore`:
    ```
    .factory/jobs/

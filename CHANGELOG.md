@@ -27,6 +27,7 @@ A preview for Linux, WSL included.
 - `/factory init` creates all three labels, and a missing one is made when a job first needs it.
 - Without `flock`, as on macOS, `/factory init` stops and says so instead of failing every check.
 - A model without a price makes a job's cost unknown, not $0.00. The Sonnet 5.5 price for cache reads is corrected.
+- Looking at a job from another Claude login, or after its transcripts are gone, no longer turns its cost into $0.00.
 
 **Changed**
 
