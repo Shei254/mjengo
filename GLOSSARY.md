@@ -30,6 +30,10 @@ each Look comes as a **pair**, `<screen>@<width>.reference.png` and `<screen>@<w
 **Queued**: the stage of a job whose spec names a file that a building job's spec also names. It holds no place and
 waits until that job ends.
 
+**Awaiting merge**: the stage of a job the approver approved and a person has yet to merge. It holds no place but keeps its
+files.
+_Avoid_: ready, which is a **Worker task** that can be claimed, or a PR that is not a draft
+
 **Round**: one build → gate → review pass of a job. A job has at most `max_rounds`; a catch-up with the base that needs
 new code, or feedback after an escalation, starts another.
 
@@ -42,6 +46,13 @@ Each is an agent or a script. (The software-factory skill's word; mjengo's older
 
 **Trigger**: what starts a task: the `factory` label with `/factory run`, a person's feedback on an escalated job, a
 finished job freeing a place.
+
+**Queue label**: the label (`factory`) with which a person puts an issue in the queue. It approves the issue's text as it stood
+when it was added; added again, it approves the text as it is then.
+
+**Outsider**: anyone who can't label issues in the repository, apps and workflows included. What an outsider writes in an issue
+after the **Queue label** was added is not approved.
+_Avoid_: external user, contributor
 
 **Orchestrator**: the Claude Code session that runs the `factory` skill: it takes triggers, spawns the agents and calls the
 scripts. It is not the host scheduler, which only hands out slots on hosts.
