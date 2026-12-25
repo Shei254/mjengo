@@ -1,7 +1,7 @@
 """The task queue of the worker add-ons (docs/workers.md, ADR 0018).
 
 Off unless .factory/config.json lists a worker source besides "claude". A foreman splits a job into small tasks and puts
-them here; workers (an opencode session, a second Claude account) claim them one at a time and hand the result back.
+them here; workers (in an opencode session) claim them one at a time and hand the result back.
 Nothing here starts a worker.
 
 State is plain files under ~/.local/state/mjengo/tasks ($MJENGO_STATE overrides the folder above it):
@@ -33,7 +33,7 @@ from common import Refused
 
 STATES = {"ready", "claimed", "done", "blocked", "foreman", "merged", "cancelled"}
 FAILED = {"failed", "lapsed", "rework", "blocked"}  # an attempt that did not end well
-HARNESSES = {"opencode", "claude"}
+HARNESSES = {"opencode"}
 MAX_BRIEF = 256 * 1024
 MAX_RESULT = 256 * 1024
 ID_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,95}\Z")
@@ -78,7 +78,7 @@ def enabled(cfg):
 
 def require_enabled(cfg):
     if not enabled(cfg):
-        raise Refused('the task queue is off: list a worker source ("opencode" or "claude-account") in workers.sources of '
+        raise Refused('the task queue is off: list "opencode" in workers.sources of '
                       ".factory/config.json (docs/workers.md)")
 
 
@@ -247,8 +247,7 @@ def repo_key(repo):
 def limits(cfg):
     w = cfg["workers"]
     return {"lease_minutes": w["lease_minutes"], "max_minutes": w["max_minutes"], "max_attempts": w["max_attempts"],
-            "same_failure_limit": w["same_failure_limit"], "fallback_minutes": w["fallback_minutes"],
-            "escalate": "claude-account" in w["sources"]}
+            "same_failure_limit": w["same_failure_limit"], "fallback_minutes": w["fallback_minutes"]}
 
 
 def load_ranking(repo, cfg):
@@ -270,7 +269,7 @@ def load_ranking(repo, cfg):
                   and isinstance(m.get("max_slots", slots), int) and not isinstance(m.get("max_slots", slots), bool)
                   and 0 <= m.get("max_slots", slots) <= 64 and (m.get("agent") is None or isinstance(m["agent"], str)))
             if not ok:
-                raise Refused(f"{path}: entry {i + 1} needs model (text), harness (opencode or claude), max_slots (0 to 64)")
+                raise Refused(f"{path}: entry {i + 1} needs model (text), harness (opencode), max_slots (0 to 64)")
             models.append({"model": m["model"].strip(), "harness": m.get("harness", "opencode"),
                            "agent": m.get("agent"), "max_slots": m.get("max_slots", slots),
                            "easy_only": bool(m.get("easy_only")), "disabled": bool(m.get("disabled"))})
@@ -278,7 +277,7 @@ def load_ranking(repo, cfg):
             raise Refused(f"{path}: a model is listed twice")
     for h in sorted(HARNESSES):
         if not any(m["harness"] == h for m in models):
-            models.append({"model": "default" if h == "opencode" else "claude", "harness": h, "agent": None,
+            models.append({"model": "default", "harness": h, "agent": None,
                            "max_slots": slots, "easy_only": False, "disabled": False})
     return models
 
@@ -478,7 +477,7 @@ def counted(t):
 
 
 def after_failure(t, by, why):
-    """Where a task goes after an attempt failed, lapsed or was sent back: ready again, ready for the other harness, or
+    """Where a task goes after an attempt failed, lapsed or was sent back: ready again, or
     blocked for the foreman. The same normalised failure twice in a row blocks it; so do too many attempts."""
     lim = max(1, int(t["limits"]["same_failure_limit"]))
     tries = [x for x in counted(t) if x.get("outcome") in FAILED]
@@ -489,10 +488,6 @@ def after_failure(t, by, why):
         hist(t, "blocked", by, t["block_reason"])
         return
     if len(tries) >= int(t["limits"]["max_attempts"]):
-        if t["limits"].get("escalate") and t["harness"] != "claude":
-            t["harness"], t["exhausted"], t["guard_from"] = "claude", [], len(t["tries"])
-            hist(t, "ready", by, f"{why}; {len(tries)} attempts used, handed to the claude harness")
-            return
         t["block_reason"] = f"{len(tries)} attempts used up ({why})"
         hist(t, "blocked", by, t["block_reason"])
         return
@@ -758,7 +753,7 @@ def needing_foreman(repo, job):
 
 
 def take_over(t, by, minutes):
-    """Under the lock: a ready task becomes the foreman's (or the orchestrator's builder's) to build; no worker can claim it."""
+    """Under the lock: a ready task becomes the foreman's to build; no worker can claim it."""
     t["tries"].append({"n": t["attempts"] + 1, "harness": t["harness"], "model": "foreman", "by": by,
                        "started": now(), "outcome": "fallback", "ended": now(), "failure": ""})
     ledger_add(kind="attempt", task=t["id"], repo=t["repo"], job=t["job"], harness=t["harness"],
@@ -768,10 +763,9 @@ def take_over(t, by, minutes):
     save(t)
 
 
-def fallback(repo, job, minutes, take=False, by="foreman", skip_harness=()):
+def fallback(repo, job, minutes, take=False, by="foreman"):
     """Ready tasks of a job that no worker claimed for `minutes` minutes since they could be. With take, they are
-    the foreman's to build itself: no worker can claim them any more. Tasks of a harness in skip_harness are left to
-    claude_wait (the second account's tasks, which the orchestrator waits for)."""
+    the foreman's to build itself: no worker can claim them any more."""
     with Locked():
         reap_locked()
         tasks = all_tasks()
@@ -779,38 +773,11 @@ def fallback(repo, job, minutes, take=False, by="foreman", skip_harness=()):
         for t in tasks:
             if t.get("repo") != str(Path(repo).resolve()) or t["job"] != job or t["state"] != "ready" or waiting_on(t, tasks):
                 continue
-            if t["harness"] in skip_harness:
-                continue
             if now() - claimable_since(t, tasks) >= minutes * 60:
                 out.append(t)
                 if take:
                     take_over(t, by, minutes)
         return out
-
-
-def claude_wait_step(repo, tid, minutes, started, by="orchestrator"):
-    """One look at a task marked for the second Claude account. Returns (line, started): a line to print, or None to keep
-    waiting. UNCLAIMED <id>: no worker claimed it for `minutes` minutes since it could be, so it is taken (no worker can
-    claim it any more) and the orchestrator's own builder builds it. BACK <id> <state>: it left the queue's hands (done,
-    blocked, merged, taken, cancelled). The minutes start again whenever a worker holds it and loses it."""
-    with Locked():
-        reap_locked()
-        t = load(tid)
-        if t.get("repo") != str(Path(repo).resolve()):
-            raise Refused(f"task {tid} belongs to another project")
-        if t["harness"] != "claude":
-            raise Refused(f"task {tid} is marked for {t['harness']}, not for the claude harness")
-        if t["state"] == "claimed":
-            return None, now()
-        if t["state"] != "ready":
-            return f"BACK {tid} {t['state']}", started
-        tasks = all_tasks()
-        if waiting_on(t, tasks):
-            return None, now()
-        if now() - max(started, claimable_since(t, tasks)) >= minutes * 60:
-            take_over(t, by, minutes)
-            return f"UNCLAIMED {tid}", started
-        return None, started
 
 
 def job_scope(repo, job):

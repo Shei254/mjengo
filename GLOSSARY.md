@@ -68,8 +68,8 @@ parent issue of at most `max_tickets` tickets that is labeled for the factory.
 **Code host**: where a job's branch becomes a change: a GitHub pull request, or, with none, a merge into the local base
 after approval.
 
-**Worker source**: somewhere extra coding capacity comes from, besides the builder agent (opencode sessions, a second
-Claude account). Add-ons, milestone M6; `workers.sources` lists them.
+**Worker source**: somewhere extra coding capacity comes from, besides the builder agent: today opencode sessions, an experimental
+add-on. `workers.sources` lists them.
 
 **Foreman**: the agent that stands in for the builder when workers are on: it splits a job into tasks, briefs and reviews
 them, merges what comes back and writes `build.md`. Not a worker: it never claims a task, except one no worker took in time.
@@ -83,10 +83,6 @@ task is free again.
 
 **Ledger**: the append-only list of every worker attempt (task, model, tokens if known, duration, outcome) and the foreman's
 verdicts. The ranking's slots and the guards read it.
-
-**Second account**: a second Claude Code session, under its own account and a settings file the plugin ships, that claims only
-the tasks marked for the `claude` harness. The user starts it; mjengo never does. A task nobody claims in `workers.fallback_minutes`
-is built by the orchestrator's builder instead (docs/workers.md).
 
 **Retro**: the agent that runs after a merge when `retro.enabled`: it reads the job's numbers and logs, improves the project's
 worker texts and ranking in a small PR, drafts riskier changes for the user, and undoes its own change when the numbers got worse

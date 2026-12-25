@@ -67,13 +67,3 @@ def test_hook_blocks_a_builder_whose_round_checks_fail_and_passes_a_green_one(pr
     Path(job["worktree"], "answer.txt").write_text("ok\n")
     git(job["worktree"], "commit", "-q", "-am", "fix")
     assert project.run("factory-gate", "--hook", stdin=event).returncode == 0
-
-
-def test_hook_leaves_a_single_task_of_the_foremans_to_the_foremans_own_checks(project, tmp_path):
-    project.config(checks={"round": {"targets": [{"name": "t", "match": ["*"], "command": "cat answer.txt | grep -q ok"}]}})
-    git(project.path, "add", ".factory/config.json")
-    git(project.path, "commit", "-q", "-m", "config")
-    git(project.path, "push", "-q", "origin", "main")
-    _branch_with(project, "001-a", {"answer.txt": "wrong\n"})  # red, yet the hook must not stop a single-task builder
-    event = _event(tmp_path, project, "Job: 001-a. Job folder: x. Round 1. Single task: t-1.")
-    assert project.run("factory-gate", "--hook", stdin=event).returncode == 0

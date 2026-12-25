@@ -132,8 +132,6 @@ def hook():
     prompt = content if isinstance(content, str) else " ".join(b.get("text", "") for b in content)
     if "Job: " not in prompt:
         sys.exit(0)  # a builder this factory didn't start
-    if "Single task: " in prompt:
-        sys.exit(0)  # one task of the foreman's, built after no worker took it: the foreman's round checks judge it
     job_id = prompt.split("Job: ", 1)[1].split(".", 1)[0]
     setup(event.get("cwd"))
     path = JOBS / job_id / "job.json"

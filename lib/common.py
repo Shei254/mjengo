@@ -151,7 +151,7 @@ CODE_HOSTS = {"auto", "github", "none"}
 RUNNERS = {"local", "remote"}
 CHECK_KINDS = {"unit", "typecheck", "lint", "e2e", "command"}
 ISOLATE = {"maven", "npm", "pnpm", "yarn", "gradle"}
-WORKER_SOURCES = {"claude", "opencode", "claude-account"}
+WORKER_SOURCES = {"claude", "opencode"}
 
 
 def merge_config(user):
