@@ -58,7 +58,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `repeats.transient` | `[]` | Extra regular expressions for lines that mean the run never reached the tests (a host down, a queue timeout). Such a run never counts as the same failure. |
 | `ports.base`, `ports.step` | `6100`, `10` | Agents that start a dev server get `base + step·n` (n is the job's number), one more for the UX reviewer, two for the UI reviewer. |
 | `dashboard.port` | `8010` | `factory-dashboard`'s port. |
-| `prices_usd_per_mtok` | the Claude 5.6 and 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens, and optionally `long`: the same keys for a request whose whole prompt is over `above` tokens. A job that used a model with no price has an unknown cost (`null`), and `factory-job summary` names the model. |
+| `prices_usd_per_mtok` | the Claude 5.6 and 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens, and optionally `long`: the same keys for a request whose whole prompt is over `above` tokens. A job that used a model with no price has an unknown cost (`null`), and `factory-job summary` names the model. Costs are read from Claude Code's transcripts, which belong to one login: a look from another login keeps the recorded cost. |
 
 ## Runners
 
