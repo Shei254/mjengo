@@ -270,6 +270,30 @@ def test_a_merge_github_only_queued_goes_to_a_person(make, project, monkeypatch)
     assert "merge queue" in (project.jobs / "001-a" / "decision.md").read_text()
 
 
+def test_a_lost_connection_during_the_wait_is_tried_again(make, project):
+    lost = []
+
+    def lose():
+        lost.append(1)
+        raise common.Refused("dial tcp: i/o timeout")
+
+    host = Host(project, BLOCKED, lose, lose, {}, checks=[check("pending")])
+    mod = make(auto=True, host=host)
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "merged" and len(lost) == 2
+
+
+def test_a_host_that_stays_out_of_reach_goes_to_a_person(make, project):
+    def lose():
+        raise common.Refused("dial tcp: i/o timeout")
+
+    mod = make(auto=True, host=Host(project, lose))
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "needs-human" and mod.H.merges() == []
+    assert "i/o timeout" in (project.jobs / "001-a" / "decision.md").read_text()
+    assert mod.OUTAGE_SECONDS <= mod.clock[0] <= mod.OUTAGE_SECONDS + mod.POLL_SECONDS
+
+
 def test_other_commands_can_read_the_job_during_the_wait(make, project):
     seen = []
 

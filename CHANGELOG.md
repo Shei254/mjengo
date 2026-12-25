@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-12-25)
 
-A preview for Linux, WSL included.
+A preview for Linux, WSL included. Its pilot, five jobs in a public repository set up with `/factory init`, is in
+[mjengo-pilot](https://github.com/Shei254/mjengo-pilot).
 
 **Before you update**
 
