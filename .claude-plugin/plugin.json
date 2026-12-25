@@ -1,6 +1,6 @@
 {
   "name": "mjengo",
-  "displayName": "Software Factory Multi",
+  "displayName": "mjengo",
   "version": "0.1.0",
   "description": "A software factory for Claude Code: label an issue and /factory takes it through intake, spec, build, gate, review, full run and approval to a merged pull request.",
   "author": {

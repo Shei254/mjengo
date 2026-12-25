@@ -216,9 +216,9 @@ def quote(text):
 def not_startable(tree, prs, jobs):
     """Why this issue can't be built now as one PR, or None.
 
-    docs/agents/issue-tracker.md, "Specs and umbrellas": a spec is a parent of
-    at most MAX_TICKETS tickets, startable when every open blocker of its
-    tickets is one of its own tickets.
+    A spec is a parent of at most MAX_TICKETS tickets, startable when every
+    open blocker of its tickets is one of its own tickets and, where the
+    project sets labels.ticket_ready, every ticket carries that label.
     """
     tickets = tree["tickets"]
     if tree["is_spec"] and not tickets:
@@ -228,9 +228,10 @@ def not_startable(tree, prs, jobs):
         return f"an umbrella, not a spec: label the specs under it ({', '.join(f'#{n}' for n in nested)})"
     if len(tickets) > MAX_TICKETS:
         return f"{len(tickets)} open tickets; a spec holds at most {MAX_TICKETS}, so split it first"
-    unready = [t["number"] for t in tickets if "ready-for-agent" not in {l["name"] for l in t["labels"]["nodes"]}]
+    want = LABELS.get("ticket_ready")
+    unready = [t["number"] for t in tickets if want and want not in {l["name"] for l in t["labels"]["nodes"]}]
     if unready:
-        return f"tickets not labeled ready-for-agent: {', '.join(f'#{n}' for n in unready)}"
+        return f"tickets not labeled {want}: {', '.join(f'#{n}' for n in unready)}"
     own = {tree["number"]} | {t["number"] for t in tickets}
     blockers = {b["number"] for i in [tree, *tickets] for b in i["blockedBy"]["nodes"] if b["state"] == "OPEN"} - own
     if blockers:
@@ -328,7 +329,8 @@ def prompt_text(transcript):
 
 
 def cost_usd(job):
-    """API-equivalent cost of every subagent whose prompt names this job's folder.
+    """API-equivalent cost of every subagent whose prompt names this job's folder, or None when one of them ran on a model
+    with no price: a sum that leaves it out would look like the whole cost.
 
     Claude Code writes each subagent's messages, with model and token usage, to
     <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. Every
@@ -358,6 +360,9 @@ def cost_usd(job):
                 unpriced.add(model)
                 continue
             p = prices[model]
+            prompt = tokens - u.get("output_tokens", 0)
+            if p.get("long") and prompt > p["long"]["above"]:
+                p = p["long"]
             split = u.get("cache_creation") or {}
             write_1h = split.get("ephemeral_1h_input_tokens", 0)
             write_5m = u.get("cache_creation_input_tokens", 0) - write_1h
@@ -367,7 +372,7 @@ def cost_usd(job):
                       + write_1h * p["cache_write_1h"]
                       + u.get("cache_read_input_tokens", 0) * p["cache_read"]) / 1e6
     job["unpriced_models"] = sorted(unpriced)  # add them to prices_usd_per_mtok in .factory/config.json
-    return round(total, 2)
+    return None if unpriced else round(total, 2)
 
 
 # ---- Sync: fields derived from files ---------------------------------------
@@ -1211,11 +1216,17 @@ def cmd_summary(args):
     for j in jobs:
         sync(j)  # for display only; the orchestrator owns the saved state
         rows.append((j["id"], f"#{j['issue']}", j["stage"], str(j["round"]),
-                     f"#{j['pr']}" if j["pr"] else "-", f"${j['cost_usd']:.2f}", elapsed(j)))
+                     f"#{j['pr']}" if j["pr"] else "-", "unknown" if j["cost_usd"] is None else f"${j['cost_usd']:.2f}",
+                     elapsed(j)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows:
         print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
-    print(f"total ${sum(j['cost_usd'] for j in jobs):.2f} (API-equivalent, factory agents only)")
+    unknown = [j for j in jobs if j["cost_usd"] is None]
+    print(f"total ${sum(j['cost_usd'] or 0 for j in jobs):.2f} (API-equivalent, factory agents only)"
+          + (f", without {len(unknown)} job(s) of unknown cost" if unknown else ""))
+    if unknown:
+        models = sorted({m for j in unknown for m in j["unpriced_models"]})
+        print(f"no price for {', '.join(models)}: add it to prices_usd_per_mtok in .factory/config.json (docs/config.md)")
 
 
 def main(argv):

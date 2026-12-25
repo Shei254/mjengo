@@ -8,6 +8,7 @@ import copy
 import fnmatch
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -22,10 +23,18 @@ class ConfigError(Refused):
     """.factory/config.json is missing something, or says something the plugin can't do."""
 
 
+# Dollars per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-25). `long` holds
+# the prices of a request whose whole prompt, cache included, is over `above` tokens.
+OPUS = {"input": 4.0, "output": 20.0, "cache_write_5m": 5.0, "cache_write_1h": 8.0, "cache_read": 0.20}
+SONNET = {"input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.10}
 PRICES = {
-    "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_write_5m": 5.0, "cache_write_1h": 8.0, "cache_read": 0.20},
-    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.20},
-    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01},
+    "claude-opus-5-6": OPUS,
+    "claude-opus-5-5": OPUS,
+    "claude-sonnet-5-6": SONNET,
+    "claude-sonnet-5-5": SONNET,
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01,
+                         "long": {"above": 100000, "input": 0.50, "output": 2.50, "cache_write_5m": 0.625,
+                                  "cache_write_1h": 1.0, "cache_read": 0.05}},
 }
 
 DEFAULTS = {
@@ -36,7 +45,8 @@ DEFAULTS = {
     "max_tickets": 5,
     "tracker": {"type": "github"},
     "code_host": {"type": "auto"},
-    "labels": {"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"},
+    "labels": {"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human",
+               "ticket_ready": None},
     "routing": {"low": {"code": "haiku"}, "medium": {"code": "sonnet"}, "high": {"code": "sonnet"}},
     "surface_reviewers": {
         "ui": {"ux": "sonnet", "ui": "sonnet"},
@@ -103,6 +113,14 @@ def repo_root(start=None):
         return common.parent
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=here, capture_output=True, text=True)
     return Path(top.stdout.strip()).resolve()
+
+
+def require_platform():
+    """Refuse where the checks can't run: the test queue and the remote slots are locks taken with util-linux's `flock`,
+    which macOS doesn't have. Without this every check would fail as if the project were broken."""
+    if not shutil.which("flock"):
+        raise Refused("mjengo runs on Linux (WSL included): it needs the `flock` command, and there is none on the PATH here. "
+                      "On Linux it comes with util-linux. macOS is not supported yet.")
 
 
 def state_dir(repo):
@@ -208,7 +226,10 @@ def problems(cfg):
     want(isinstance(s, dict) and isinstance(s.get("sizes"), list) and s["sizes"] and len(s["sizes"]) <= 6
          and all(isinstance(n, int) and not isinstance(n, bool) and 100 <= n <= 8000 for n in s["sizes"]),
          "screens.sizes must list one to six widths between 100 and 8000")
-    want(isinstance(cfg["labels"].get("queue"), str) and cfg["labels"]["queue"], "labels.queue must be a label name")
+    for key in ("queue", "needs_info", "needs_human"):
+        want(isinstance(cfg["labels"].get(key), str) and cfg["labels"][key], f"labels.{key} must be a label name")
+    ticket = cfg["labels"].get("ticket_ready")
+    want(ticket is None or (isinstance(ticket, str) and ticket), "labels.ticket_ready must be a label name or null")
     want(isinstance(cfg["protected_paths"], list), "protected_paths must be a list of globs")
     return bad
 

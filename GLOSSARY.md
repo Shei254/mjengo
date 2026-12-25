@@ -86,6 +86,10 @@ worker texts and ranking in a small PR, drafts riskier changes for the user, and
 **Worktree**: the job's own checkout of its branch, in `.factory/worktrees/<job-id>`, so jobs never touch each other or
 the user's checkout.
 
+**Pilot**: the real GitHub jobs that prove a release, run in a repository set up only with `/factory init`: one **Job** that
+merges itself, one that stops at `needs-info`, and one that escalates and resumes after a person's feedback.
+_Avoid_: calling a single job, or one a person merged, a passed pilot.
+
 ## Clashes
 
 Where the software-factory skill's word means something else than mjengo's, mjengo keeps its own and the skill's

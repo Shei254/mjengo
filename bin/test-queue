@@ -7,7 +7,8 @@
 #
 # The queue is an flock on $TEST_QUEUE_DIR/lock (default ~/.cache/test-queue/lock): the kernel lets it go when the
 # holder exits, however it exits, so a crashed run never leaves the queue stuck. A run waits at most
-# TEST_QUEUE_WAIT seconds (default 1800), then gives up with exit code 75 and names the holder.
+# TEST_QUEUE_WAIT seconds (default 1800), then gives up with exit code 75 and names the holder. Exit 75 always means the
+# command never ran: a machine with no flock gets it too.
 #
 # The lock file, the holder and waiting files and the exit code are the same as the long-standing script of this
 # name that some machines already have in ~/.local/bin, so either one can serve and runs still take turns.
@@ -16,6 +17,10 @@ set -u
 
 dir="${TEST_QUEUE_DIR:-$HOME/.cache/test-queue}"
 wait_seconds="${TEST_QUEUE_WAIT:-1800}"
+if ! command -v flock >/dev/null; then
+  echo "test-queue: flock is not installed, so nothing was run. It comes with util-linux on Linux; macOS is not supported." >&2
+  exit 75
+fi
 lock="$dir/lock"
 holder_file="$dir/holder"
 waiting_dir="$dir/waiting"

@@ -8,7 +8,7 @@ The factory began as zazencodes' GPL-3.0 reference, was adapted inside two diffe
 
 ## Decision
 
-One public plugin repository, `Shei254/mjengo`. It stayed private until the pilot passed. It is GPL-3.0 (LICENSE holds the full text), because it is derived from a GPL-3.0 work; NOTICE credits the reference and names what was derived and changed. The projects install it as a Claude Code plugin through a marketplace file in the same repository.
+One public plugin repository, `Shei254/mjengo`. It went public after one real job, which a person merged; the Pilot that GLOSSARY.md defines is what `0.2.0` waits for. It is GPL-3.0 (LICENSE holds the full text), because it is derived from a GPL-3.0 work; NOTICE credits the reference and names what was derived and changed. The projects install it as a Claude Code plugin through a marketplace file in the same repository.
 
 ## Consequences
 

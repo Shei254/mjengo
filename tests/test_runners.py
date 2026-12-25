@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -139,6 +140,17 @@ def test_the_shipped_queue_runs_a_command_and_reports_status():
     assert queue("status").stdout.strip() == "free"
     res = queue("echo hi; exit 4")
     assert res.returncode == 4 and "hi" in res.stdout
+
+
+def test_without_flock_the_queue_says_so_and_the_run_is_not_a_result(tmp_path, monkeypatch):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("bash", "mkdir"):
+        (tools / name).symlink_to(shutil.which(name))
+    monkeypatch.setenv("PATH", str(tools))
+    res = runners.run_local("touch ran", tmp_path, 30, kind="unit")
+    assert res.exit_code == 75 and res.infra and "flock is not installed" in res.output
+    assert not (tmp_path / "ran").exists()
 
 
 def test_the_queue_gives_up_with_75_and_names_the_holder():
