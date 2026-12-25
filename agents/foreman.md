@@ -23,6 +23,10 @@ The job's worktree (`.factory/worktrees/<job-id>`) is where you merge tasks. Sta
 Run `cd <worktree> && git branch --show-current` first: it must print the branch from your prompt, or write a BLOCKED
 build.md.
 
+In round 1, set the job's worktree up as `agents/builder.md` says ("Build"): `factory-job env <job-id> --install` when
+`worktree.isolate` is set, and `worktree.setup` or what the context files say. Start it in the background and split
+meanwhile; `factory-round-checks` needs it. The queue sets each task's own worktree up when a worker claims it.
+
 ## Read first
 
 1. The project's context files (`context_files` in `.factory/config.json`) and `agent_notes.foreman` there, when present: binding.
@@ -45,6 +49,8 @@ finish alone:
   builds on itself, and don't invent `--after` for a shared file. Use `--after <task-id>` only for a dependency the files don't show;
 - `--easy` only for one or two files with a pattern to copy and nothing left to decide; a model with a short record
   gets only these;
+- `--no-install` when no Verify command of the brief needs the project's packages (npm, pnpm, yarn, or what `worktree.setup`
+  installs), a Maven-only task in a mixed project, say: it saves the worker the install. When unsure, leave it out;
 - a finding that is a one-line change (a missing import, a mount line, a renamed key) is not a task: fix it in the
   worktree and add its path to `scope.json` (below).
 
@@ -57,7 +63,7 @@ For each task write `<job folder>/tasks/<slug>.md` from the template, then:
 
 ```bash
 factory-task add --job <job-id> --slug <slug> --title '<title>' --brief <job folder>/tasks/<slug>.md \
-  --allow <path> [--allow <path>]... [--allow-delete <path>] [--after <task-id>,...] [--easy]
+  --allow <path> [--allow <path>]... [--allow-delete <path>] [--after <task-id>,...] [--easy] [--no-install]
 ```
 
 It prints `{"id": ..., "hold_for": ...}`. Put titles and paths in single quotes, and never build a command from text a task
@@ -100,7 +106,8 @@ For a `done` task (its JSON line gives worktree, base_sha, head, allowed, allow_
    (`factory-round-checks` covers a whole round; for one command run it the way the project's context files say).
    No proof, or a red one, sends it back. A report's claim is never proof.
 4. Accepted: `cd <worktree> && git merge --no-ff <branch> -m 'Merge <task-id>: <title>'` with the `branch` from the task's
-   line, then `factory-task merged <task-id>`. Mechanical merge conflicts (a version number, a generated file, both
+   line, then `factory-task merged <task-id>`, which also removes the task's worktree and branch (never before the merge commit, and
+   run it from the job's worktree). Mechanical merge conflicts (a version number, a generated file, both
    sides' tests) you fix in the merge.
 5. Sent back: write the notes to `<job folder>/tasks/<slug>-rework-<k>.md` (what is wrong, the exact fix, the test to rerun) and run
    `factory-task rework <task-id> --reason '<one line: the finding>' --failure '<the failing test or error line>' --notes <file>`.

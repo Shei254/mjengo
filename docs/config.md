@@ -28,7 +28,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `context_files` | `["AGENTS.md", "CLAUDE.md"]` | Files every agent reads first, when they exist: the project's instructions, glossary, decision records. |
 | `agent_notes` | `{}` | Extra binding rules for one agent, by name: `intake`, `spec-writer`, `builder`, `reviewer-code`, `reviewer-security`, `reviewer-ux`, `reviewer-ui`, `approver`. A string each. This is where a project says what it is for, where its security hot spots are, what must always go to a human, how to look at a screen. |
 | `worktree.link` | `[]` | Globs from the main checkout (for example `node_modules`, `apps/*/node_modules`) linked into each new worktree so a build there doesn't install them again. `factory-job unlink <job>` removes the links, and only them. |
-| `worktree.setup` | `null` | The command the builder runs once in a fresh worktree (round 1). When null, the context files say. |
+| `worktree.setup` | `null` | The command the builder runs once in a fresh worktree (round 1). When null, the context files say. A worker's task runs it too, after the installs of `worktree.isolate` (not twice when it starts with the same install). |
 | `worktree.isolate` | `[]` | Cache isolation per ecosystem, from `maven`, `npm`, `pnpm`, `yarn`, `gradle`: a list, or an object with options per ecosystem (see "Per-job build environments"). `/factory init` proposes it from what it detects. |
 | `worktree.rules` | `[]` | Strings: the project's rules for keeping a worktree build out of shared caches (ADR 0007). Binding for the builder. |
 | `queue.ignore_files` | `[]` | Globs of files a spec's `## Files` list may name without making jobs wait for each other (a changelog, a glossary). |
@@ -151,11 +151,13 @@ an object key with options (`cache`: the folder for the job caches, default `~/.
 
 | Ecosystem | What a job gets |
 | --- | --- |
-| `maven` | A git-excluded `.mvn/maven.config` with `-Dmaven.repo.local=<cache>/maven/<project>/<job>` and `-Dmaven.repo.local.tail=~/.m2/repository` (option `shared` changes the tail). Needs Maven 3.9+; an older one is reported and not isolated, and a tracked `.mvn/maven.config` is never overwritten. |
+| `maven` | A git-excluded `.mvn/maven.config` with `-Dmaven.repo.local=<cache>/maven/<project>/<job>` and `-Dmaven.repo.local.tail=~/.m2/repository` (option `shared` changes the tail). Needs Maven 3.9+, judged by the project's wrapper (`.mvn/wrapper/maven-wrapper.properties`) when it has one, else by `mvn`; an older one is reported and not isolated, and a tracked `.mvn/maven.config` is never overwritten. |
 | `npm`, `pnpm`, `yarn` | A real install in the worktree from the package manager's shared download cache (option `dirs`: folders to install in, default the root). Any `node_modules` link in the worktree is removed first, only links, and nothing is ever linked to the main checkout's folder. `factory-job env <job> --install` runs the install. |
 | `gradle` | Its own project cache folder, `-Dorg.gradle.projectcachedir` set through `GRADLE_OPTS` for the job's checks. |
 
 The worktree is set up when it is created (`factory-job env <job>` repeats it), and the job's cache folders are removed when the job ends.
+A worker's task gets the same in its own worktree, one Maven repository per attempt ([workers.md](workers.md)); Gradle needs nothing
+there, as each worktree has its own `.gradle`.
 
 ## The spec's `## Files` section
 

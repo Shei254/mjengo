@@ -5,13 +5,15 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
 import common
+import envsetup
 import taskqueue as Q
 from common import Refused
-from conftest import BIN, spec_with
+from conftest import BIN, git, spec_with
 
 
 class Clock:
@@ -30,7 +32,7 @@ class Env:
 
     def __init__(self, project, clock):
         self.project, self.clock, self.repo = project, clock, project.path
-        project.make_job("001-a", stage="build", spec=spec_with("src/a.py"))
+        self.job_worktree = project.make_job("001-a", stage="build", spec=spec_with("src/a.py"))["worktree"]
         self.reload()
 
     def reload(self, **workers):
@@ -99,6 +101,202 @@ def test_a_claim_gives_a_worktree_a_composed_brief_and_a_token(env):
     assert str(BIN / "factory-task") in text
     assert env.claim() == {"id": None, "reason": "empty"}
 
+
+def commit(worktree, name, text="x = 1\n"):
+    f = Path(worktree) / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+    git(worktree, "add", name)
+    git(worktree, "commit", "-q", "-m", f"add {name}")
+
+
+def node_project(env, setup, **worktree):
+    """The project's job branch has a package.json; setup stands in for its install."""
+    commit(env.job_worktree, "package.json", "{}\n")
+    env.project.config(workers={"sources": ["claude", "opencode"]}, worktree={"setup": setup, **worktree})
+    env.cfg = common.load_config(env.repo)
+
+
+# ---- a task's worktree is set up like a job's -------------------------------------------------------------------
+
+def test_a_tasks_worktree_gets_its_own_maven_repository(env):
+    commit(env.job_worktree, ".mvn/wrapper/maven-wrapper.properties", "distributionUrl=https://x/apache-maven-3.9.11-bin.zip\n")
+    env.project.config(workers={"sources": ["claude", "opencode"]}, worktree={"isolate": ["maven"]})
+    env.cfg = common.load_config(env.repo)
+    env.add("a")
+    env.add("b")
+    one, two = env.claim(by="w1"), env.claim(by="w2")
+    repos = [(Path(c["worktree"]) / ".mvn" / "maven.config").read_text().splitlines()[0] for c in (one, two)]
+    assert repos[0] != repos[1] and all(r.startswith("-Dmaven.repo.local=") for r in repos)
+    assert "own repository" in one["environment"][0]
+    assert git(one["worktree"], "status", "--porcelain") == ""
+
+
+def test_a_tasks_worktree_gets_the_linked_folders_of_the_main_checkout(env):
+    (env.repo / "deps").mkdir()
+    env.project.config(workers={"sources": ["claude", "opencode"]}, worktree={"link": ["deps"]})
+    env.cfg = common.load_config(env.repo)
+    env.add("a")
+    c = env.claim()
+    assert (Path(c["worktree"]) / "deps").is_symlink() and git(c["worktree"], "status", "--porcelain") == ""
+
+
+def test_a_project_with_nothing_to_install_has_no_setup_step(env):
+    env.add("a")
+    c = env.claim()
+    assert "## Set up first" not in open(c["brief"]).read()
+    assert Q.setup(env.cfg, c["id"], c["token"]) == (0, "")
+    env.finish(c)
+
+
+def test_a_worker_installs_in_its_own_worktree_before_it_can_hand_the_task_back(env):
+    node_project(env, "mkdir node_modules && pwd >> installed.txt")
+    env.add("a")
+    c = env.claim(by="w1")
+    text = open(c["brief"]).read()
+    assert f"factory-task setup {c['id']} --by w1 --token {c['token']}" in text
+    assert text.index("## Set up first") < text.index("brief of a")
+    with pytest.raises(Refused, match="setup"):
+        env.finish(c)
+    assert Q.load(c["id"])["state"] == "claimed"
+    assert Q.setup(env.cfg, c["id"], c["token"], "w1") == (0, "")
+    assert Q.setup(env.cfg, c["id"], c["token"], "w1") == (0, "")  # again: nothing runs twice
+    assert (Path(c["worktree"]) / "installed.txt").read_text().splitlines() == [c["worktree"]]
+    assert env.finish(c)["state"] == "done"
+
+
+def test_a_failed_setup_says_why_and_can_run_again(env):
+    node_project(env, "test -e ready || { echo registry is down; exit 7; }")
+    env.add("a")
+    c = env.claim()
+    code, output = Q.setup(env.cfg, c["id"], c["token"])
+    assert code == 7 and "registry is down" in output
+    (Path(c["worktree"]) / "ready").write_text("")
+    assert Q.setup(env.cfg, c["id"], c["token"]) == (0, "")
+
+
+def test_a_blocked_task_needs_no_setup(env):
+    node_project(env, "false")
+    env.add("a")
+    assert env.finish(env.claim(), "blocked", error="setup failed")["state"] == "blocked"
+
+
+def test_setup_is_refused_to_a_worker_whose_claim_ended(env):
+    node_project(env, "touch ran")
+    env.add("a")
+    c = env.claim()
+    env.clock.minutes(21)
+    with pytest.raises(Q.Stop):
+        Q.setup(env.cfg, c["id"], c["token"])
+    assert not (Path(c["worktree"]) / "ran").exists()
+
+
+def test_setup_keeps_the_lease_while_it_installs(env, monkeypatch):
+    monkeypatch.setattr(Q, "BEAT_SECONDS", 0.05)
+    node_project(env, "sleep 1")
+    env.add("a")
+    c = env.claim()
+    before = Q.load(c["id"])["lease_until"]
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(Q.setup, env.cfg, c["id"], c["token"])
+        time.sleep(0.4)
+        env.clock.minutes(15)
+        time.sleep(0.3)
+        assert Q.load(c["id"])["lease_until"] >= before + 15 * 60
+        assert running.result() == (0, "")
+
+
+def test_two_calls_of_setup_at_once_install_once(env):
+    node_project(env, "sleep 0.3; echo x >> installed.txt")
+    env.add("a")
+    c = env.claim()
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(lambda _: Q.setup(env.cfg, c["id"], c["token"]), range(2))) == [(0, ""), (0, "")]
+    assert (Path(c["worktree"]) / "installed.txt").read_text() == "x\n"
+
+
+def test_the_foreman_can_say_a_task_needs_no_packages(env):
+    node_project(env, "false")
+    env.add("a", no_install=True)
+    c = env.claim()
+    assert "## Set up first" not in open(c["brief"]).read()
+    assert env.finish(c)["state"] == "done"
+
+
+def test_a_new_attempt_sets_its_own_worktree_up_again(env):
+    node_project(env, "touch installed")
+    env.add("a")
+    c = env.claim()
+    Q.setup(env.cfg, c["id"], c["token"])
+    env.finish(c)
+    Q.rework(c["id"], "wrong name", "notes\n")
+    again = env.claim()
+    assert again["worktree"] != c["worktree"] and Q.load(c["id"])["setup"] == "needed"
+
+
+# ---- a task's worktree goes when it is no longer needed -----------------------------------------------------------
+
+def branches(env):
+    return git(env.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/factory-task").split()
+
+
+def test_a_merged_tasks_worktrees_branches_and_caches_are_removed(env):
+    commit(env.job_worktree, ".mvn/wrapper/maven-wrapper.properties", "distributionUrl=https://x/apache-maven-3.9.11-bin.zip\n")
+    env.project.config(workers={"sources": ["claude", "opencode"]}, worktree={"isolate": ["maven"]})
+    env.cfg = common.load_config(env.repo)
+    env.add("a")
+    env.add("b")
+    first = env.claim(by="w1")
+    other = env.claim(by="w2")
+    env.finish(first)
+    Q.rework(first["id"], "wrong name", "notes\n")
+    second = env.claim(by="w1")
+    commit(second["worktree"], "src/a.py")
+    env.finish(second)
+    git(env.job_worktree, "merge", "-q", "--no-ff", second["branch"], "-m", "merge a")
+    caches = [envsetup.cache_folder(env.repo, "maven", {}, Path(c["worktree"]).name) for c in (first, second, other)]
+    assert all(c.is_dir() for c in caches)
+    assert Q.clean_merged(env.cfg, Q.merged(second["id"])) is True
+    assert not Path(first["worktree"]).exists() and not Path(second["worktree"]).exists()
+    assert Path(other["worktree"]).is_dir() and branches(env) == [other["branch"]]
+    assert [c.is_dir() for c in caches] == [False, False, True]
+    assert Path(Q.task_dir(second["id"]) / "report.md").is_file()  # the record stays
+
+
+def test_a_task_whose_commits_are_not_in_the_job_branch_keeps_its_worktree(env):
+    env.add("a")
+    c = env.claim()
+    commit(c["worktree"], "src/a.py")
+    env.finish(c)
+    assert Q.clean_merged(env.cfg, Q.merged(c["id"])) is False
+    assert Path(c["worktree"]).is_dir() and branches(env) == [c["branch"]]
+
+
+def test_the_end_of_a_job_removes_what_its_tasks_left_and_nothing_of_another_job(env):
+    env.project.make_job("002-b", stage="build", spec=spec_with("src/b.py"))
+    env.add("a")
+    env.add("b", job="002-b")
+    mine, others = env.claim(by="w1"), env.claim(by="w2")
+    (Path(mine["worktree"]) / "uncommitted.txt").write_text("x")
+    Q.cancel_job(env.repo, "001-a")
+    Q.clean_job(env.repo, env.cfg, "001-a")
+    assert not Path(mine["worktree"]).exists() and Path(others["worktree"]).is_dir()
+    assert branches(env) == [others["branch"]]
+    Q.clean_job(env.repo, env.cfg, "001-a")  # again: nothing left to do
+
+
+def test_removing_a_worktree_never_empties_a_linked_folder(env):
+    (env.repo / "deps").mkdir()
+    (env.repo / "deps" / "keep.js").write_text("main")
+    env.project.config(workers={"sources": ["claude", "opencode"]}, worktree={"link": ["deps"]})
+    env.cfg = common.load_config(env.repo)
+    env.add("a")
+    c = env.claim()
+    Q.clean_job(env.repo, env.cfg, "001-a")
+    assert not Path(c["worktree"]).exists() and (env.repo / "deps" / "keep.js").read_text() == "main"
+
+
+# ---- claiming, again ----------------------------------------------------------------------------------------------
 
 def test_two_workers_never_claim_one_task(env):
     env.add("only")

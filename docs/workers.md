@@ -1,6 +1,7 @@
 # Workers: the task queue, the foreman and opencode
 
-**Experimental:** it has not been run in a real project yet, and `/factory init` doesn't offer it.
+**Experimental:** it has built one small job, in the public pilot (see the README), and `/factory init` doesn't offer it. A small job costs more this way, not less: the foreman's splitting and reviewing cost more than the
+builder would have. It can only pay off on jobs with much to build.
 
 An add-on, off by default (ADR 0010, ADR 0018). With it on, a **foreman** agent replaces the builder for a job: it splits the
 spec into small tasks, and **workers** on cheaper models, in sessions you run yourself, build them. The core needs none
@@ -27,8 +28,9 @@ every command. Each prints JSON.
 
 | Who | Command | |
 | --- | --- | --- |
-| foreman | `add --job J --slug S --title T --brief FILE --allow PATH...` | put a task on the queue; `--allow-delete`, `--after`, `--easy` too |
+| foreman | `add --job J --slug S --title T --brief FILE --allow PATH...` | put a task on the queue; `--allow-delete`, `--after`, `--easy`, `--no-install` too |
 | worker | `next --by NAME [--harness opencode]` | claim the next ready task: its worktree, a composed brief, a token, the model and agent |
+| worker | `setup ID --token T` | install the project's packages in the claim's worktree, when the brief says so |
 | worker | `heartbeat ID --token T` | keep the lease; exit 3 and `STOP` when the claim ended |
 | worker | `done`, `fail`, `block` `ID --token T --result FILE` | hand the task back, with its report; `--tokens-in/--tokens-out` when known |
 | worker | `release ID --token T --rate-limited --reason TEXT` | the worker could not run at all; the attempt does not count |
@@ -45,6 +47,17 @@ the foreman's brief, any notes from earlier rounds, and the footer. The brief's 
 Each claim gets its own worktree, `.factory/worktrees/tasks/<task>--a<k>`, on a branch `factory-task/<task>--a<k>` that starts at the
 job's branch (or at the base, before the job has one). The foreman reviews it with `factory-task-check` and merges it into the
 job branch. Workers never push.
+
+**Set up like a job's.** The claim links `worktree.link` folders into the worktree and, with `maven` in `worktree.isolate`, gives
+it a Maven repository of its own ([config.md](config.md), "Per-job build environments"). When the project installs packages (`npm`,
+`pnpm` or `yarn` in `worktree.isolate`, or `worktree.setup`), the brief starts with a step that runs `factory-task setup`, and `done`
+is refused without it: Node would otherwise find the main checkout's packages in a folder above, and the tests would
+pass or fail on code that isn't the task's. The install waits its turn in the test queue and keeps the lease. The foreman adds a
+task with `--no-install` when its Verify commands need no packages.
+
+**Removed when done with.** `factory-task merged` removes the worktree, branch and caches of every attempt at the task, once
+the job branch holds its commits. Whatever is left (a cancelled task, an attempt nobody merged) goes when the job ends.
+The task's record, briefs and report stay.
 
 ## Ranking
 
@@ -66,7 +79,8 @@ out. Without the file there is one model, `default`, with `workers.default_slots
 
 - **Hang.** A claim is a lease of `workers.lease_minutes` (20), renewed by `heartbeat`. Without one, or after
   `workers.max_minutes` (60) in all, the next call to the queue takes the task back and the next attempt starts in a fresh
-  worktree. The old worker learns of it from `STOP` on its next call.
+  worktree. The old worker learns of it from `STOP` on its next call. A worker can't renew it while it waits for a
+  command: raise both settings where one Verify command, with its wait in the test queue, can take longer.
 - **Repeat.** A failure is compared after its numbers and hashes are replaced, so "failed at line 42 after 3.1s" and
   "failed at line 57 after 2.9s" are the same. The same failure `workers.same_failure_limit` (2) times in a row, hangs
   included, **blocks** the task for the foreman instead of retrying it, and so does a foreman sending it back twice
@@ -114,8 +128,14 @@ mjengo never starts opencode. You run a session that keeps the queue's workers b
    ```bash
    export FACTORY_REPO=/path/to/the/project
    export FACTORY_TASK=/path/to/the/plugin/bin/factory-task   # the plugin's folder is shown by /plugin in Claude Code
-   tmux new -s workers 'OPENCODE_CONFIG_CONTENT="$(cat opencode-agents.json)" opencode --standalone --auto'
+   export OPENCODE_DISABLE_CLAUDE_CODE=1                      # don't load your Claude Code instructions and skills
+   export OPENCODE_CONFIG_CONTENT="$(cat opencode-agents.json)"
+   opencode --standalone --auto
    ```
+
+   To keep it running when the terminal closes, put these lines in a script and start that in tmux, with a session name no other
+   project uses: `tmux new -s my-project-workers ./start-workers.sh`. Exporting them before `tmux new` is not enough: when a tmux
+   server is already running, a new session gets the server's environment, not your terminal's.
 
    Without `--standalone` opencode may attach to a background server that never saw the config, so the worker agents are unknown.
 3. Paste this as the session's first message. To stop, end the session: claims left behind go back to the queue when

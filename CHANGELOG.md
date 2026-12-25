@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- A job in a project with a Maven wrapper gets its own Maven repository even when the machine's own `mvn` is older than 3.9. Until
+  now the older `mvn` was the one checked, and the job used your shared `~/.m2`.
+- A worker's task builds in a worktree set up like a job's: linked folders, its own Maven repository, and its own packages,
+  installed with the new `factory-task setup`. Before, its tests could run on the main checkout's packages.
+- The worktrees, branches and caches of worker tasks are removed when the task is merged, or at the latest when its job ends.
+- The foreman sets the job's worktree up in round 1, as the builder does.
+- The instructions for starting opencode in tmux work when a tmux server is already running.
+
+**Added**
+
+- `factory-task add --no-install`, for a task whose checks need no packages.
+
 ## 0.2.0 (2026-12-25)
 
 A preview for Linux, WSL included. Its pilot, five jobs in a public repository set up with `/factory init`, is in
