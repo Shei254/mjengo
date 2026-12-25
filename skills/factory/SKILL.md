@@ -310,8 +310,8 @@ the conversation. Never run the project's tools yourself except through `factory
    `.factory/config.json`, and adds `.factory/jobs/` and `.factory/worktrees/` to `.gitignore`. If it refuses, show the
    message and ask again about that setting. For a markdown tracker tell the user that issues are files they commit, and that
    `factory-issue create` makes one (docs/config.md, "Trackers and code hosts").
-4. **Label.** When the tracker is GitHub, ask whether to create the label; if yes run `factory-init label`. A markdown
-   tracker has no labels to create.
+4. **Labels.** When the tracker is GitHub, ask whether to create the three labels the factory uses (the queue label,
+   needs-info and needs-human); if yes run `factory-init labels`. A markdown tracker has none to create.
 5. **Dry check.** Run `factory-init check` (Bash `run_in_background`: it can outlast Bash's limit). It runs each check
    command once on the base branch through the chosen runner (a remote one needs its host reachable). Report which pass and, for each failure, its last lines:
    a command that fails on the untouched base is wrong or needs setup (`worktree.setup`), and the user should fix it

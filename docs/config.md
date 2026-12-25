@@ -19,7 +19,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `max_tickets` | `5` | Open tickets a spec (a parent issue) may hold. |
 | `tracker` | `{"type": "github"}` | Where issues live: `github` (the `gh` CLI) or `markdown` (files in `.factory/issues/`, see "Trackers and code hosts"). |
 | `code_host` | `{"type": "auto"}` | Where a job's branch becomes a change: `github` (draft PR, merged through `gh`), `none` (no PR: the branch is merged into the local base after approval), or `auto`: `github` when `origin` is a GitHub URL, else `none`. |
-| `labels` | `{"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"}` | The issue labels the factory reads and sets. |
+| `labels` | `{"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human", "ticket_ready": null}` | The issue labels the factory reads and sets; `factory-init labels` creates them on GitHub. With `ticket_ready` set to a label (for example `"ready-for-agent"`), a spec starts only when each of its open tickets carries it; `null` asks for nothing beyond the spec's own label. |
 | `routing` | `{"low": {"code": "haiku"}, "medium": {"code": "sonnet"}, "high": {"code": "sonnet"}}` | Intake's risk → the reviewers that always run, each with its model. |
 | `surface_reviewers` | `{"ui": {"ux": "sonnet", "ui": "sonnet"}, "security": {"security": "opus"}}` | Intake's surfaces → the extra reviewers. Set `"ui": null` for a project with no screens (a null removes a surface). A reviewer `x` is the agent `reviewer-x`. |
 | `protected_paths` | `[".factory/config.json"]` | Globs (`*` also matches `/`; a trailing `/` means everything under it). The gate fails a branch that modifies or deletes an existing file that matches. Add your check scripts. |
@@ -56,7 +56,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `repeats.transient` | `[]` | Extra regular expressions for lines that mean the run never reached the tests (a host down, a queue timeout). Such a run never counts as the same failure. |
 | `ports.base`, `ports.step` | `6100`, `10` | Agents that start a dev server get `base + step·n` (n is the job's number), one more for the UX reviewer, two for the UI reviewer. |
 | `dashboard.port` | `8010` | `factory-dashboard`'s port. |
-| `prices_usd_per_mtok` | the Claude 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens. A model with no price counts as free and is listed in the job's `unpriced_models`. |
+| `prices_usd_per_mtok` | the Claude 5.6 and 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens, and optionally `long`: the same keys for a request whose whole prompt is over `above` tokens. A job that used a model with no price has an unknown cost (`null`), and `factory-job summary` names the model. |
 
 ## Runners
 
@@ -204,7 +204,7 @@ project's checkout. Merging a PR closes the issues its first line names.
 ```
 ---
 status: open
-labels: factory, ready-for-agent
+labels: factory
 parent: 3
 blocked_by: 4
 author: alice
@@ -219,7 +219,7 @@ A comment, appended under its own delimiter line.
 ```
 
 - `status` is `open` or `closed`; `labels` is a comma-separated list (the queue label from `labels.queue` puts an issue in
-  the queue, `ready-for-agent` marks a ticket); `parent` makes the issue a ticket of a spec (at most `max_tickets` open
+  the queue); `parent` makes the issue a ticket of a spec (at most `max_tickets` open
   ones); `blocked_by` lists issue numbers.
 - `intake` is intake's decision, written when the job leaves intake; the reasoning is also appended as a comment.
 - Numbers are four digits and never collide: creating an issue takes a lock on `.factory/issues/.lock`. `factory-issue

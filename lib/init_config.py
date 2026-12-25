@@ -14,6 +14,7 @@ from pathlib import Path
 import checks
 import common
 import runners
+import tracker
 
 GITIGNORE_LINES = [".factory/jobs/", ".factory/worktrees/"]
 
@@ -101,11 +102,16 @@ def update_gitignore(repo):
     return add
 
 
-def create_label(repo, name):
-    """Create the issue label with gh; a label that exists already counts as done."""
-    res = common.run(["gh", "label", "create", name, "--description", "Build this issue with the software factory",
-                      "--force"], cwd=repo, check=False)
-    return res.returncode == 0, (res.stderr or res.stdout).strip()
+def create_labels(repo, labels):
+    """Create every issue label the factory sets or reads, with gh; one that exists already is left as it is and counts as
+    done. Returns [{"label", "ok", "message"}]."""
+    out = []
+    for key, about in tracker.LABEL_ABOUT.items():
+        if not labels.get(key):
+            continue
+        ok, message = tracker.create_label(repo, labels[key], about)
+        out.append({"label": labels[key], "ok": ok, "message": message})
+    return out
 
 
 def dry_check(repo, cfg, timeout_minutes=15):

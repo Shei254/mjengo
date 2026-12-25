@@ -39,6 +39,7 @@ project's factory; the same content is never tested twice; each job can have its
 
 ## Requirements
 
+- Linux, WSL included. The checks run behind `flock` (util-linux); macOS has none and is not supported yet.
 - Claude Code with plugin support (`bin/` on the Bash PATH needs a recent version), run from the project's root.
 - `git` 2.34 or newer, `python3` 3.10 or newer (standard library only), and `bash`.
 - The [GitHub CLI](https://cli.github.com) `gh`, signed in with write access to the project's repository, and a
@@ -66,7 +67,7 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 
 ## Set a project up
 
-`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each, writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue label if you agree, and ends by running each check command once on the base branch. By hand, the same is:
+`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each, writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
    `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it.
@@ -75,8 +76,8 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
    .factory/jobs/
    .factory/worktrees/
    ```
-3. With GitHub Issues, create the labels: `gh label create factory`, `gh label create factory:needs-info`,
-   `gh label create factory:needs-human`. With markdown issues there is nothing to create; add issues with
+3. With GitHub Issues, create the labels: `factory-init labels` makes `factory`, `factory:needs-info` and
+   `factory:needs-human` (or the names your config gives). With markdown issues there is nothing to create; add issues with
    `factory-issue create` (docs/config.md, "Trackers and code hosts").
 
 ## Run it

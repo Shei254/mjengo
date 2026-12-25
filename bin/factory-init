@@ -6,8 +6,8 @@ Usage:
   factory-init write [--force]          read the confirmed answers as JSON on stdin, validate the config they make
                                         against docs/config.md, write .factory/config.json and add .factory/jobs/ and
                                         .factory/worktrees/ to .gitignore; print what it did as JSON
-  factory-init label                    create the issue label (labels.queue) with gh when the tracker is GitHub
-                                        (a markdown tracker has no labels to create)
+  factory-init labels                   create the issue labels of `labels` (the queue label, needs-info, needs-human) with
+                                        gh when the tracker is GitHub (a markdown tracker has none to create)
   factory-init hosts                    list the hosts of the machine-wide hosts file and which slots are busy
   factory-init host-check               stdin: one host as JSON; test it (ssh, workdir, rsync) and print what was found; writes nothing
   factory-init host-add [--force]       stdin: one host as JSON; test it, and write it into the hosts file only when it is
@@ -40,6 +40,8 @@ def main(argv):
     cmd, rest = argv[0], argv[1:]
     try:
         repo = common.repo_root()
+        if cmd in ("detect", "write", "check"):
+            common.require_platform()
         if cmd == "detect" and not rest:
             print(json.dumps(detect.detect(repo), indent=2))
         elif cmd == "write" and set(rest) <= {"--force"}:
@@ -67,13 +69,13 @@ def main(argv):
                               "tested_sha": companions.TESTED_SHA, "install": companions.INSTALL,
                               "install_from_marketplace": companions.INSTALL_FROM_MARKETPLACE,
                               "enabled": companions.enabled(cfg), "uses": companions.USES}, indent=2))
-        elif cmd == "label" and not rest:
+        elif cmd == "labels" and not rest:
             cfg = common.load_config(repo, validate=False)
             if cfg["tracker"]["type"] != "github":
                 sys.exit("factory-init: the tracker is not GitHub: no label to create")
-            ok, msg = init_config.create_label(repo, cfg["labels"]["queue"])
-            print(json.dumps({"label": cfg["labels"]["queue"], "ok": ok, "message": msg}))
-            sys.exit(0 if ok else 1)
+            made = init_config.create_labels(repo, cfg["labels"])
+            print(json.dumps(made, indent=2))
+            sys.exit(0 if all(m["ok"] for m in made) else 1)
         elif cmd == "check" and not rest:
             cfg = common.load_config(repo, validate=False)
             results = init_config.dry_check(repo, cfg)

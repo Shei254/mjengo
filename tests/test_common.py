@@ -18,7 +18,8 @@ def test_config_merges_over_defaults_by_key(project):
     project.config(base_branch="master", labels={"queue": "bot"}, protected_paths=["a/*"])
     cfg = common.load_config(project.path)
     assert cfg["base_branch"] == "master"
-    assert cfg["labels"] == {"queue": "bot", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"}
+    assert cfg["labels"] == {"queue": "bot", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human",
+                             "ticket_ready": None}
     assert cfg["protected_paths"] == ["a/*"]  # lists replace
     assert cfg["checks"]["round"]["timeout_minutes"] == 90  # nested defaults survive
 

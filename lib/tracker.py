@@ -35,6 +35,21 @@ TREE_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$ow
 }}}"""
 
 
+LABEL_ABOUT = {  # the labels of config `labels`, with the description each gets when it is created
+    "queue": "Build this issue with the software factory",
+    "needs_info": "The factory asked the author a question",
+    "needs_human": "The factory needs a person's decision",
+    "ticket_ready": "This ticket may be built as part of its spec",
+}
+
+
+def create_label(repo, name, about):
+    """Create a GitHub label; (True, message) when it is there afterwards. An existing one keeps its colour and text."""
+    res = run(["gh", "label", "create", name, "--description", about], cwd=repo, check=False)
+    message = (res.stderr or res.stdout).strip()
+    return res.returncode == 0 or "already exists" in message, message
+
+
 def closes(body):
     """Issue numbers GitHub closes when a PR with this body merges."""
     return {int(n) for n in re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", body or "", re.I)}
@@ -172,7 +187,16 @@ class GitHubTracker(_Gh, Tracker):
             args += ["--add-label", add]
         if remove:
             args += ["--remove-label", remove]
-        self.gh(*args)
+        try:
+            self.gh(*args)
+        except Refused as e:
+            # gh refuses a label the repository doesn't have. By now the job's comment is posted, so a refusal here would
+            # leave the job where it was and post it again on the next try: make the label and set it.
+            if not add or "not found" not in str(e):
+                raise
+            for name in add.split(","):
+                create_label(self.repo, name, "Set by the software factory")
+            self.gh(*args)
 
     def close_issue(self, number):
         self.gh("issue", "close", str(number))

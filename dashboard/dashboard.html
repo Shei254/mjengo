@@ -77,7 +77,7 @@ const LIVE = new Set(['intake', 'spec', 'build', 'gate', 'review', 'approve', 'm
 const STAGE_KEYS = ['intake', 'spec', 'build', 'review', 'approve', 'merge']
 const STAGE_COLOR = { intake: 'var(--s1)', spec: 'var(--s2)', build: 'var(--s3)', review: 'var(--s4)', approve: 'var(--s5)', merge: 'var(--s6)' }
 const fmtS = (s) => { if (s == null) return '–'; const m = Math.round(s / 60); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') }
-const usd = (x) => (x == null ? '–' : '$' + Number(x).toFixed(2))
+const usd = (x) => (x == null ? 'unknown' : '$' + Number(x).toFixed(2))
 const pill = (stage) => '<span class="pill ' + (LIVE.has(stage) ? 'live' : stage === 'needs-human' || stage === 'needs-info' ? 'human' : stage === 'queued' ? 'wait' : 'done') + '">' + esc(stage) + '</span>'
 const reviews = (r) => Object.entries(r || {}).map(([k, v]) => '<span class="' + (v === 'PASS' ? 'pass' : v === 'CHANGES' ? 'changes' : '') + '">' + esc(k) + ' ' + esc(v) + '</span>').join(' · ')
 const bar = (j) => {
