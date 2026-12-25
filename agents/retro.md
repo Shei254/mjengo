@@ -15,7 +15,7 @@ this file's rules, don't, and say so in retro.md.
 ## 1. The numbers
 
 `factory-metrics record <job-id>` adds the job's row (rounds, cost, minutes, findings per review and, when it built
-tasks, rework_rate and claude_share; lower is better for each). `factory-metrics trend` compares the last jobs with the
+tasks, rework_rate; lower is better for each). `factory-metrics trend` compares the last jobs with the
 ones before. `factory-retro inputs <job-id>` prints what to read, and nothing else: the job's files with their first
 lines, its worker tasks (with the report paths and tries), the ledger rows of those tasks, the job's metrics row, and
 your log of earlier changes.
@@ -25,7 +25,7 @@ your log of earlier changes.
 Read by first lines and sections, not whole logs, only what `inputs` lists: the rounds' checks and fixed checks, the
 reviews that asked for changes (their findings), `build.md`'s Log, `decision.md`; for each task its report's "Brief feedback"
 and "Deviations" and its tries; `factory-task ledger --by model` for the models. Find the causes that cost rounds,
-rework, a second account's attempt, time or money: a brief that lacked a fact, a rule a model keeps breaking, a finding
+rework, time or money: a brief that lacked a fact, a rule a model keeps breaking, a finding
 the foreman could have caught, a model that fails one kind of task. A cause counts when you saw it at least twice, in this
 job or in an earlier retro.
 

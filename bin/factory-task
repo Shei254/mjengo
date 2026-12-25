@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The task queue of the worker add-ons: the foreman puts tasks on it, workers claim them (docs/workers.md).
+"""The task queue of the worker add-on (experimental): the foreman puts tasks on it, workers claim them (docs/workers.md).
 
-Off unless .factory/config.json lists a worker source besides "claude". Every command prints JSON (one object per line).
+Off unless workers.sources in .factory/config.json lists "opencode". Every command prints JSON (one object per line).
 Run from the project, or set FACTORY_REPO. Workers and foremen use the same script.
 
 A foreman:
   add --job J --slug S --title T --brief FILE|- --allow PATH... [--allow-delete PATH...] [--after ID,...] [--easy]
-      [--harness opencode|claude] [--hold-for JOB]
+      [--hold-for JOB]
                        put a task on the queue. Tasks of one job that allow the same path run in the order they were
                        added, whatever --after says. On a queued job, a task that touches a file another job holds
                        waits for that job (factory-job holds); the others can start at once.
@@ -15,16 +15,11 @@ A foreman:
                        send a done or blocked task back; the same reason twice blocks it, a new --brief starts afresh
   merged ID            the task's work is merged into the job branch
   cancel ID
-  claude-wait ID [--minutes N]
-                       for a task marked for the second Claude account: wait, then print one line. UNCLAIMED ID: no worker
-                       claimed it for N minutes (workers.fallback_minutes), so it is taken and the orchestrator's builder
-                       builds it. BACK ID STATE: it left the queue's hands (done, blocked, ...); resume the foreman
   fallback --job J [--minutes N] [--take]
                        ready tasks no worker claimed for N minutes (workers.fallback_minutes); --take makes them the
                        foreman's to build itself
-                       (not the second account's tasks, when claude-account is a source: see claude-wait)
 A worker (every command after next takes the claim's --token):
-  next --by NAME [--harness opencode|claude] [--model M]
+  next --by NAME [--harness opencode] [--model M]
                        claim the next ready task: {"id", "brief", "worktree", "branch", "model", "agent", "token", ...},
                        or {"id": null, "reason": ...}
   heartbeat ID --token T           keep the lease (20 minutes; workers.lease_minutes). Exit 3 and STOP: the claim ended
@@ -234,25 +229,8 @@ def cmd_fallback(a):
     cfg = config_for(repo)
     Q.require_enabled(cfg)
     minutes = a.minutes if a.minutes is not None else cfg["workers"]["fallback_minutes"]
-    # the second account's tasks are the orchestrator's to wait for (claude-wait), never the foreman's
-    skip = ("claude",) if "claude-account" in cfg["workers"]["sources"] else ()
-    for t in Q.fallback(repo, a.job, minutes, a.take, skip_harness=skip):
+    for t in Q.fallback(repo, a.job, minutes, a.take):
         out({**summary(t), "taken": a.take})
-
-
-def cmd_claude_wait(a):
-    repo = common.repo_root()
-    cfg = config_for(repo)
-    if "claude-account" not in cfg["workers"]["sources"]:
-        raise Refused('the second account is off: list "claude-account" in workers.sources of .factory/config.json (docs/workers.md)')
-    minutes = a.minutes if a.minutes is not None else cfg["workers"]["fallback_minutes"]
-    started = Q.now()
-    while True:
-        line, started = Q.claude_wait_step(repo, a.id, minutes, started)
-        if line:
-            print(line)
-            return
-        time.sleep(POLL)
 
 
 def parser():
@@ -290,7 +268,6 @@ def parser():
     cmd("rework", cmd_rework, "id", reason={"required": True}, notes={"required": True}, brief={}, failure={})
     cmd("merged", cmd_merged, "id")
     cmd("cancel", cmd_cancel, "id")
-    cmd("claude-wait", cmd_claude_wait, "id", minutes={"type": int})
     cmd("fallback", cmd_fallback, job={"required": True}, minutes={"type": int}, take={"action": "store_true"})
     return p
 

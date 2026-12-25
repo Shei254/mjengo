@@ -14,12 +14,14 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | --- | --- | --- |
 | `base_branch` | `"main"` | The branch every job starts from, catches up with and merges into. |
 | `merge_method` | `"merge"` | `merge`, `squash` or `rebase`: how the PR is merged. |
-| `concurrency` | `2` | Jobs in a working stage at once. A `queued`, `needs-info`, `needs-human` or finished job holds no place. |
+| `merge.auto` | `false` | Who merges an approved job. `false`: it waits at `awaiting-merge` for a person's `/factory merge <n>` (ADR 0021). `true`: the factory merges it with nobody looking. |
+| `merge.checks_minutes` | `60` | How long a merge waits for the PR's required GitHub checks. A red one sends the job back to the builder; a review the repository requires, or the time running out, sends it to a human. Checks nobody requires never hold a merge. |
+| `concurrency` | `2` | Jobs in a working stage at once. A `queued`, `needs-info`, `needs-human`, `awaiting-merge` or finished job holds no place. |
 | `max_rounds` | `3` | Build rounds per job; feedback after an escalation gives a new budget. |
 | `max_tickets` | `5` | Open tickets a spec (a parent issue) may hold. |
 | `tracker` | `{"type": "github"}` | Where issues live: `github` (the `gh` CLI) or `markdown` (files in `.factory/issues/`, see "Trackers and code hosts"). |
 | `code_host` | `{"type": "auto"}` | Where a job's branch becomes a change: `github` (draft PR, merged through `gh`), `none` (no PR: the branch is merged into the local base after approval), or `auto`: `github` when `origin` is a GitHub URL, else `none`. |
-| `labels` | `{"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human"}` | The issue labels the factory reads and sets. |
+| `labels` | `{"queue": "factory", "needs_info": "factory:needs-info", "needs_human": "factory:needs-human", "ticket_ready": null}` | The issue labels the factory reads and sets; `factory-init labels` creates them on GitHub. With `ticket_ready` set to a label (for example `"ready-for-agent"`), a spec starts only when each of its open tickets carries it; `null` asks for nothing beyond the spec's own label. |
 | `routing` | `{"low": {"code": "haiku"}, "medium": {"code": "sonnet"}, "high": {"code": "sonnet"}}` | Intake's risk → the reviewers that always run, each with its model. |
 | `surface_reviewers` | `{"ui": {"ux": "sonnet", "ui": "sonnet"}, "security": {"security": "opus"}}` | Intake's surfaces → the extra reviewers. Set `"ui": null` for a project with no screens (a null removes a surface). A reviewer `x` is the agent `reviewer-x`. |
 | `protected_paths` | `[".factory/config.json"]` | Globs (`*` also matches `/`; a trailing `/` means everything under it). The gate fails a branch that modifies or deletes an existing file that matches. Add your check scripts. |
@@ -41,13 +43,13 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
 | `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, `{"folder": ...}`, or `{"command": ...}` that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |
-| `workers.sources` | `["claude"]` | Who builds. `"opencode"` turns on the worker add-on: the task queue and the foreman agent ([workers.md](workers.md), ADR 0010 and 0018); `"claude-account"` turns on the second Claude account's tasks and their fallback timer ([workers.md](workers.md)). With Claude alone, a queued job writes its `plan.md` while it waits. |
+| `workers.sources` | `["claude"]` | Who builds. `"opencode"` turns on the worker add-on (experimental): the task queue and the foreman agent ([workers.md](workers.md), ADR 0010 and 0018). With Claude alone, a queued job writes its `plan.md` while it waits. |
 | `workers.lease_minutes` | `20` | A worker's claim runs out this long after its last heartbeat; the task is then free again. |
 | `workers.max_minutes` | `60` | One claim lasts at most this long, heartbeats or not. |
-| `workers.max_attempts` | `3` | Failed attempts a task gets before it is blocked for the foreman (or handed to the `claude` harness when `claude-account` is a source). |
+| `workers.max_attempts` | `3` | Failed attempts a task gets before it is blocked for the foreman. |
 | `workers.same_failure_limit` | `2` | The same normalised failure this many times in a row blocks the task for the foreman. |
-| `workers.fallback_minutes` | `30` | A ready task no worker claimed for this long is built by the foreman itself; a task for the second account, by the orchestrator's builder (`factory-task claude-wait`). |
-| `retro.enabled` | `false` | After each merge, a retro agent improves the factory's worker texts and ranking ([retro.md](retro.md)). |
+| `workers.fallback_minutes` | `30` | A ready task no worker claimed for this long is built by the foreman itself. |
+| `retro.enabled` | `false` | Experimental. After each merge, a retro agent improves the factory's worker texts and ranking ([retro.md](retro.md)). |
 | `retro.window` | `3` | Jobs compared before and after one of its changes, to keep or undo it. |
 | `workers.default_slots` | `4` | Open claims per model when `.factory/workers/ranking.json` doesn't say. |
 | `workers.pause_minutes` | `5` | How long a model that hit a rate limit rests. |
@@ -56,7 +58,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `repeats.transient` | `[]` | Extra regular expressions for lines that mean the run never reached the tests (a host down, a queue timeout). Such a run never counts as the same failure. |
 | `ports.base`, `ports.step` | `6100`, `10` | Agents that start a dev server get `base + step·n` (n is the job's number), one more for the UX reviewer, two for the UI reviewer. |
 | `dashboard.port` | `8010` | `factory-dashboard`'s port. |
-| `prices_usd_per_mtok` | the Claude 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens. A model with no price counts as free and is listed in the job's `unpriced_models`. |
+| `prices_usd_per_mtok` | the Claude 5.6 and 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens, and optionally `long`: the same keys for a request whose whole prompt is over `above` tokens. A job that used a model with no price has an unknown cost (`null`), and `factory-job summary` names the model. Costs are read from Claude Code's transcripts, which belong to one login: a look from another login keeps the recorded cost. |
 
 ## Runners
 
@@ -158,7 +160,7 @@ The worktree is set up when it is created (`factory-job env <job>` repeats it), 
 ## The spec's `## Files` section
 
 `spec.md` ends with a `## Files` section: one backtick-quoted path per bullet, for every file the job changes, adds or
-deletes. `factory-job advance <job> build` compares it with the spec of every job at build, gate, review, approve or
+deletes. `factory-job advance <job> build` compares it with the spec of every job at build, gate, review, approve, awaiting-merge or
 merging, and refuses when they share a path (not one of `queue.ignore_files`); the job goes to `queued` until that
 job ends. A spec without the section names no files and never waits. A job also holds the files it has really changed: the
 check uses the union of its spec's list and `git diff` of its branch against the merge base with the base branch, run
@@ -199,12 +201,18 @@ land. They combine freely: markdown issues with GitHub PRs, GitHub issues with n
 **`tracker.type: "github"`** (the default). Issues, comments, labels, sub-issues and PRs go through `gh` run in the
 project's checkout. Merging a PR closes the issues its first line names.
 
+The queue label approves an issue's text as it stood when the label was added (ADR 0022), and counts only when a person who can
+label issues (triage access or more) added it: not an issue template, an app or a workflow. When someone without that access
+edits the issue or one of its tickets, renames it, or comments on it as its author after that, `factory-job` takes nothing
+from the issue until a person has read it and added the label again, on GitHub or with `/factory ok <n>`. An author's answer
+to a `needs-info` question is such a comment.
+
 **`tracker.type: "markdown"`.** Each issue is a file `.factory/issues/NNNN-short-title.md`, committed with the project:
 
 ```
 ---
 status: open
-labels: factory, ready-for-agent
+labels: factory
 parent: 3
 blocked_by: 4
 author: alice
@@ -219,7 +227,7 @@ A comment, appended under its own delimiter line.
 ```
 
 - `status` is `open` or `closed`; `labels` is a comma-separated list (the queue label from `labels.queue` puts an issue in
-  the queue, `ready-for-agent` marks a ticket); `parent` makes the issue a ticket of a spec (at most `max_tickets` open
+  the queue); `parent` makes the issue a ticket of a spec (at most `max_tickets` open
   ones); `blocked_by` lists issue numbers.
 - `intake` is intake's decision, written when the job leaves intake; the reasoning is also appended as a comment.
 - Numbers are four digits and never collide: creating an issue takes a lock on `.factory/issues/.lock`. `factory-issue
@@ -235,7 +243,7 @@ A comment, appended under its own delimiter line.
 
 - Jobs start from, catch up with and are compared against the local `base_branch`, not `origin/<base>`; nothing is
   pushed or fetched for a job, and there are no PR steps (no draft, no ready, no closing line).
-- After approval `factory-job merge` runs the same sync and the same merge gate, then merges the job's branch into the
+- `factory-job merge` runs the same sync and the same merge gate, then merges the job's branch into the
   base here: `merge_method` `merge` makes a merge commit, `squash` one squashed commit, `rebase` fast-forwards. It
   merges only if the branch is still the commit the suites passed on, and the approver's `Head:` must still match, as
   with a PR. If the base is checked out it must have no uncommitted changes; if `origin` exists the base is pushed to it

@@ -1,7 +1,9 @@
 """/factory init: detection on small fixture repositories, the config it writes, the label, the dry check."""
 
 import json
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -10,6 +12,7 @@ import pytest
 import common
 import detect
 import init_config
+import tracker
 from conftest import BIN, git
 
 
@@ -142,7 +145,7 @@ ANSWERS = {
     "checks": {"unit": "pytest -q", "typecheck": None, "lint": "ruff check .", "e2e": None},
     "targets": [{"name": "py", "match": ["*.py"], "command": "pytest -q"}],
     "screens": {"has_screens": False, "command": None, "reference": None},
-    "runner": "local", "hosts": [], "workers": ["claude"], "concurrency": 2, "max_rounds": 3,
+    "runner": "local", "hosts": [], "concurrency": 2, "max_rounds": 3,
     "context_files": ["AGENTS.md", "CLAUDE.md"], "worktree_link": [],
 }
 
@@ -160,8 +163,7 @@ def test_config_from_answers_is_valid_and_short():
 
 def test_a_markdown_tracker_is_recorded_and_the_scripts_accept_it():
     cfg = init_config.config_from_answers({**ANSWERS, "tracker": "markdown", "runner": "remote", "hosts": ["dev1"],
-                                           "screens": {"has_screens": True, "command": "pnpm shots", "reference": "design"},
-                                           "workers": ["claude", "opencode"]})
+                                           "screens": {"has_screens": True, "command": "pnpm shots", "reference": "design"}})
     assert init_config.validate(cfg) == []
     assert cfg["tracker"] == {"type": "markdown"} and cfg["hosts"] == ["dev1"]
     assert cfg["screens"] == {"command": "pnpm shots", "reference": "design"}
@@ -226,15 +228,44 @@ def test_the_dry_check_runs_on_the_base_branch_not_on_the_current_one(tmp_path):
     assert git(repo, "worktree", "list").count("\n") == 0  # the throwaway worktree is gone
 
 
-def test_the_label_is_created_with_gh(tmp_path, monkeypatch):
+def test_every_label_the_factory_sets_is_created_and_one_that_exists_counts_as_done(tmp_path, monkeypatch):
     calls = []
 
     class R:
-        returncode, stdout, stderr = 0, "", ""
+        def __init__(self, code, err):
+            self.returncode, self.stdout, self.stderr = code, "", err
 
-    monkeypatch.setattr(common, "run", lambda cmd, **k: calls.append(cmd) or R())
-    ok, _ = init_config.create_label(tmp_path, "factory")
-    assert ok and calls[0][:4] == ["gh", "label", "create", "factory"]
+    def run(cmd, **k):
+        calls.append(cmd)
+        return {"factory": R(1, 'label with name "factory" already exists; use `--force` to update its color and description'),
+                "ask": R(1, "HTTP 403")}.get(cmd[3], R(0, ""))
+
+    monkeypatch.setattr(tracker, "run", run)
+    made = init_config.create_labels(tmp_path, common.DEFAULTS["labels"])
+    assert [(m["label"], m["ok"]) for m in made] == [("factory", True), ("factory:needs-info", True), ("factory:needs-human", True)]
+    assert all(c[:3] == ["gh", "label", "create"] and "--force" not in c for c in calls)  # an existing label keeps its look
+    made = init_config.create_labels(tmp_path, {"queue": "q", "needs_info": "ask", "needs_human": "h", "ticket_ready": "go"})
+    assert [(m["label"], m["ok"]) for m in made] == [("q", True), ("ask", False), ("h", True), ("go", True)]
+
+
+@pytest.mark.parametrize("labels, message", [
+    ({"needs_info": ""}, "labels.needs_info"), ({"needs_human": None}, "labels.needs_human"), ({"ticket_ready": 3}, "ticket_ready"),
+])
+def test_label_names_that_cannot_work_are_refused(labels, message):
+    (problem,) = common.problems(common.merge_config({"labels": labels}))
+    assert message in problem
+
+
+@pytest.mark.parametrize("command", ["detect", "write", "check"])
+def test_init_stops_with_a_clear_message_where_there_is_no_flock(tmp_path, command):
+    repo = make_repo(tmp_path, PYTHON)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "git").symlink_to(shutil.which("git"))
+    res = subprocess.run([sys.executable, str(BIN / "factory-init"), command], cwd=repo, input="{}", capture_output=True,
+                         text=True, env={**os.environ, "PATH": str(tools)})
+    assert res.returncode == 1 and "runs on Linux" in res.stderr and "macOS is not supported" in res.stderr
+    assert not (repo / ".factory").exists()
 
 
 # ---- names from the repository are data, never shell syntax ---------------------------------------------

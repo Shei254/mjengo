@@ -14,6 +14,7 @@ from pathlib import Path
 import checks
 import common
 import runners
+import tracker
 
 GITIGNORE_LINES = [".factory/jobs/", ".factory/worktrees/"]
 
@@ -27,6 +28,8 @@ def config_from_answers(a):
     for key in ("concurrency", "max_rounds"):
         if key in a and a[key] != d[key]:
             cfg[key] = a[key]
+    if isinstance(a.get("merge_auto"), bool):
+        cfg["merge"] = {"auto": a["merge_auto"]}  # recorded either way: the question was asked
     if a.get("tracker") and a["tracker"] != "github":
         cfg["tracker"] = {"type": a["tracker"]}
     if a.get("code_host") in ("github", "none"):
@@ -52,10 +55,6 @@ def config_from_answers(a):
         cfg.setdefault("screens", {})["sizes"] = list(sc["sizes"])
     if not sc.get("has_screens") and not sc.get("command"):  # no screens at all: no UX or UI review either
         cfg["surface_reviewers"] = {"ui": None}
-    if a.get("workers") and a["workers"] != ["claude"]:
-        cfg["workers"] = {"sources": list(a["workers"])}
-    if a.get("retro") is True:
-        cfg["retro"] = {"enabled": True}  # off is the default and is not written
     if isinstance(a.get("companions"), bool):
         cfg["companions"] = {"enabled": a["companions"]}  # recorded either way: the question was asked
     if a.get("context_files") and a["context_files"] != d["context_files"]:
@@ -101,11 +100,16 @@ def update_gitignore(repo):
     return add
 
 
-def create_label(repo, name):
-    """Create the issue label with gh; a label that exists already counts as done."""
-    res = common.run(["gh", "label", "create", name, "--description", "Build this issue with the software factory",
-                      "--force"], cwd=repo, check=False)
-    return res.returncode == 0, (res.stderr or res.stdout).strip()
+def create_labels(repo, labels):
+    """Create every issue label the factory sets or reads, with gh; one that exists already is left as it is and counts as
+    done. Returns [{"label", "ok", "message"}]."""
+    out = []
+    for key, about in tracker.LABEL_ABOUT.items():
+        if not labels.get(key):
+            continue
+        ok, message = tracker.create_label(repo, labels[key], about)
+        out.append({"label": labels[key], "ok": ok, "message": message})
+    return out
 
 
 def dry_check(repo, cfg, timeout_minutes=15):

@@ -30,6 +30,10 @@ each Look comes as a **pair**, `<screen>@<width>.reference.png` and `<screen>@<w
 **Queued**: the stage of a job whose spec names a file that a building job's spec also names. It holds no place and
 waits until that job ends.
 
+**Awaiting merge**: the stage of a job the approver approved and a person has yet to merge. It holds no place but keeps its
+files.
+_Avoid_: ready, which is a **Worker task** that can be claimed, or a PR that is not a draft
+
 **Round**: one build → gate → review pass of a job. A job has at most `max_rounds`; a catch-up with the base that needs
 new code, or feedback after an escalation, starts another.
 
@@ -42,6 +46,13 @@ Each is an agent or a script. (The software-factory skill's word; mjengo's older
 
 **Trigger**: what starts a task: the `factory` label with `/factory run`, a person's feedback on an escalated job, a
 finished job freeing a place.
+
+**Queue label**: the label (`factory`) with which a person puts an issue in the queue. It approves the issue's text as it stood
+when it was added; added again, it approves the text as it is then.
+
+**Outsider**: anyone who can't label issues in the repository, apps and workflows included. What an outsider writes in an issue
+after the **Queue label** was added is not approved.
+_Avoid_: external user, contributor
 
 **Orchestrator**: the Claude Code session that runs the `factory` skill: it takes triggers, spawns the agents and calls the
 scripts. It is not the host scheduler, which only hands out slots on hosts.
@@ -57,8 +68,8 @@ parent issue of at most `max_tickets` tickets that is labeled for the factory.
 **Code host**: where a job's branch becomes a change: a GitHub pull request, or, with none, a merge into the local base
 after approval.
 
-**Worker source**: somewhere extra coding capacity comes from, besides the builder agent (opencode sessions, a second
-Claude account). Add-ons, milestone M6; `workers.sources` lists them.
+**Worker source**: somewhere extra coding capacity comes from, besides the builder agent: today opencode sessions, an experimental
+add-on. `workers.sources` lists them.
 
 **Foreman**: the agent that stands in for the builder when workers are on: it splits a job into tasks, briefs and reviews
 them, merges what comes back and writes `build.md`. Not a worker: it never claims a task, except one no worker took in time.
@@ -73,10 +84,6 @@ task is free again.
 **Ledger**: the append-only list of every worker attempt (task, model, tokens if known, duration, outcome) and the foreman's
 verdicts. The ranking's slots and the guards read it.
 
-**Second account**: a second Claude Code session, under its own account and a settings file the plugin ships, that claims only
-the tasks marked for the `claude` harness. The user starts it; mjengo never does. A task nobody claims in `workers.fallback_minutes`
-is built by the orchestrator's builder instead (docs/workers.md).
-
 **Retro**: the agent that runs after a merge when `retro.enabled`: it reads the job's numbers and logs, improves the project's
 worker texts and ranking in a small PR, drafts riskier changes for the user, and undoes its own change when the numbers got worse
 (docs/retro.md). Never edits code, tests or the guardrails.
@@ -85,6 +92,10 @@ worker texts and ranking in a small PR, drafts riskier changes for the user, and
 
 **Worktree**: the job's own checkout of its branch, in `.factory/worktrees/<job-id>`, so jobs never touch each other or
 the user's checkout.
+
+**Pilot**: the real GitHub jobs that prove a release, run in a repository set up only with `/factory init`: one **Job** that
+merges itself, one that stops at `needs-info`, and one that escalates and resumes after a person's feedback.
+_Avoid_: calling a single job, or one a person merged, a passed pilot.
 
 ## Clashes
 

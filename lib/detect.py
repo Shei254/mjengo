@@ -10,7 +10,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -425,23 +424,22 @@ def detect(repo):
              and (repo / s["dir"] / "node_modules").is_dir()]
     known_hosts = known_host_names()
     cpus = os.cpu_count() or 2
-    which = [w for w in ("opencode",) if shutil.which(w)]
     proposal = {
         "base_branch": base, "label": "factory", "tracker": tracker, "code_host": code_host,
         "checks": commands, "targets": [{k: t[k] for k in ("name", "match", "command")} for t in targets],
         "screens": {"has_screens": has_screens, "command": shot, "reference": reference},
-        "runner": "local", "hosts": known_hosts, "workers": ["claude"], "isolate": isolate,
-        "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3,
+        "runner": "local", "hosts": known_hosts, "isolate": isolate,
+        "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3, "merge_auto": False,
         "context_files": context or ["AGENTS.md", "CLAUDE.md"], "worktree_link": links, "companions": False,
     }
     evidence["runner"] = ["local is the default: bash in the worktree behind the machine-wide test queue",
                           (f"hosts file lists {', '.join(known_hosts)}: choose remote to use them" if known_hosts
                            else "no hosts file yet: choose remote to add a host (factory-init host-add)")]
     evidence["isolate"] = [f"{e}: each job gets its own cache" for e in isolate] or ["no maven, gradle or node project found"]
-    evidence["workers"] = ["Claude only" + (f"; {', '.join(which)} is installed here (add-on, later)" if which else "")]
     evidence["concurrency"] = [f"{cpus} CPUs here"]
     evidence["companions"] = ["off until you say yes: the companion plugin is optional (docs/companions.md)"]
     evidence["max_rounds"] = ["the plugin's default"]
+    evidence["merge_auto"] = ["off until you say yes: an approved job waits for you to merge it"]
     evidence["worktree_link"] = [f"{l} exists" for l in links] or ["no dependency folders to link"]
     return {"proposal": proposal, "evidence": evidence,
             "stacks": [{"kind": s["kind"], "dir": s["dir"] or ".", "evidence": s["evidence"]} for s in stacks],

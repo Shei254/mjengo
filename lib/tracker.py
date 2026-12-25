@@ -31,8 +31,36 @@ TREE_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$ow
   blockedBy(first:100){nodes{number state}}
   subIssues(first:100){nodes{number title body url state labels(first:20){nodes{name}}
     blockedBy(first:100){nodes{number state}} subIssues(first:1){totalCount}
-    comments(first:100){nodes{author{login} body createdAt}}}}
+    comments(last:100){nodes{author{login} body createdAt}}}}
 }}}"""
+
+
+# Who wrote what, and when: enough to tell whether the text is still what the queue label approved. Edits come newest first.
+APPROVAL_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
+  ...written parent{...written} subIssues(first:100){nodes{state ...written}}
+}}}
+fragment written on Issue{number createdAt author{login}
+  userContentEdits(first:100){nodes{editedAt editor{login}}}
+  comments(last:100){nodes{author{login} createdAt lastEditedAt}}
+  timelineItems(last:100,itemTypes:[LABELED_EVENT,RENAMED_TITLE_EVENT]){nodes{__typename
+    ... on LabeledEvent{createdAt actor{login} label{name}} ... on RenamedTitleEvent{createdAt actor{login}}}}
+}"""
+LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\Z")
+
+
+LABEL_ABOUT = {  # the labels of config `labels`, with the description each gets when it is created
+    "queue": "Build this issue with the software factory",
+    "needs_info": "The factory asked the author a question",
+    "needs_human": "The factory needs a person's decision",
+    "ticket_ready": "This ticket may be built as part of its spec",
+}
+
+
+def create_label(repo, name, about):
+    """Create a GitHub label; (True, message) when it is there afterwards. An existing one keeps its colour and text."""
+    res = run(["gh", "label", "create", name, "--description", about], cwd=repo, check=False)
+    message = (res.stderr or res.stdout).strip()
+    return res.returncode == 0 or "already exists" in message, message
 
 
 def closes(body):
@@ -62,6 +90,15 @@ class Tracker:
     def fetch_tree(self, number):
         """The issue's parent and blockers, and its open sub-issues: a spec's tickets."""
         raise NotImplementedError
+
+    def may_label(self, login):
+        """Whether this account may put issues in the queue. True for a tracker whose issues only such people can write."""
+        return True
+
+    def unapproved(self, number, label):
+        """Why the issue's text isn't what a person approved by adding `label`, or None when it is. None for a tracker
+        whose issues only people with write access can change."""
+        return None
 
     def comment_issue(self, number, body, factory=True):
         """Add a comment; the factory's own carry MARKER so they can be told from a person's."""
@@ -120,6 +157,14 @@ class CodeHost:
     def comment_pr(self, number, body):
         raise NotImplementedError
 
+    def pr_gate(self, number):
+        """What the host itself says about merging the PR: {state, headRefOid, mergeStateStatus, reviewDecision}."""
+        raise NotImplementedError
+
+    def required_checks(self, number):
+        """The PR's required checks that have reported, as [{name, bucket: pass|fail|pending|skipping|cancel, link}]."""
+        raise NotImplementedError
+
     def pr_merge(self, number, method, head):
         """Merge only if the PR's head is still `head`: whatever was pushed since was never tested."""
         raise NotImplementedError
@@ -132,6 +177,7 @@ class _Gh:
     def __init__(self, repo):
         self.repo = repo
         self._operator = None
+        self._may_label = {}
 
     def gh(self, *args, input=None):
         return run(["gh", *args], cwd=self.repo, input=input).stdout
@@ -159,6 +205,70 @@ class GitHubTracker(_Gh, Tracker):
         tree["tickets"] = [t for t in subs if t["state"] == "OPEN"]
         return tree
 
+    def may_label(self, login):
+        """Whether this account is a person who can label issues here (triage access or more). An app, a deleted account
+        and everyone else on a public repository can't: they are outsiders (GLOSSARY.md)."""
+        if not login or not LOGIN_RE.match(login):
+            return False
+        if login not in self._may_label:
+            res = run(["gh", "api", f"repos/{{owner}}/{{repo}}/collaborators/{login}/permission"], cwd=self.repo, check=False)
+            if res.returncode == 0:
+                role = json.loads(res.stdout)
+                self._may_label[login] = (role.get("permission") in {"admin", "write"}
+                                          or role.get("role_name") in {"admin", "maintain", "write", "triage"})
+            elif "404" in res.stderr + res.stdout:
+                self._may_label[login] = False  # "is not a user": an app, such as github-actions
+            else:
+                raise Refused(f"can't tell whether @{login} may label issues here: {(res.stderr or res.stdout).strip()}")
+        return self._may_label[login]
+
+    def unapproved(self, number, label):
+        """The label approves the text as it was when a person who can label issues added it. Whatever an outsider wrote
+        after that is theirs, not approved: an edit, a new title, a comment of the issue's author."""
+        issue = self.gh_json("api", "graphql", "-f", f"query={APPROVAL_QUERY}", "-F", "owner={owner}",
+                             "-F", "name={repo}", "-F", f"n={number}")["data"]["repository"]["issue"]
+        login = lambda who: (who or {}).get("login")
+        events = lambda i, kind: [e for e in i["timelineItems"]["nodes"] if e["__typename"] == kind]
+        labeled = [e for e in events(issue, "LabeledEvent") if e["label"]["name"] == label]
+        by_a_person = [e["createdAt"] for e in labeled if self.may_label(login(e["actor"]))]
+        if not by_a_person:
+            who = login(labeled[-1]["actor"]) if labeled else None
+            return (f"the {label} label was added by {who or 'an unknown account'}, not by a person who can label issues here: "
+                    f"read the issue, then /factory ok {number}")
+        approved = max(by_a_person)  # GitHub's times are all UTC in one format, so they compare as text
+
+        def late(when, who):
+            # The same second counts as after: nobody has read what was written in the second they approved.
+            return bool(when) and when >= approved and not self.may_label(who)
+
+        def change(i):
+            """(who, what they did) for the first unapproved change of this issue's text, or None."""
+            for e in (i["userContentEdits"] or {"nodes": []})["nodes"]:
+                if late(e["editedAt"], login(e["editor"])):
+                    return login(e["editor"]), "edited the text of"
+            for e in events(i, "RenamedTitleEvent"):
+                if late(e["createdAt"], login(e["actor"])):
+                    return login(e["actor"]), "changed the title of"
+            return None
+
+        def found(who, what, where):
+            return (f"{who or 'a deleted account'} can't label issues here and {what} #{where} after the {label} label was "
+                    f"added: read it, then /factory ok {number}")
+
+        tickets = [t for t in issue["subIssues"]["nodes"] if t["state"] == "OPEN"]
+        for i in [issue, *tickets, *([issue["parent"]] if issue["parent"] else [])]:
+            if hit := change(i):
+                return found(*hit, i["number"])
+        for t in tickets:
+            if late(t["createdAt"], login(t["author"])):
+                return found(login(t["author"]), "opened ticket", t["number"])
+        author = login(issue["author"])  # besides the operator's, only the author's comments reach the agents
+        for i in [issue, *tickets]:
+            for c in i["comments"]["nodes"]:
+                if login(c["author"]) == author and late(max(c["createdAt"], c["lastEditedAt"] or ""), author):
+                    return found(author, "wrote or edited a comment on", i["number"])
+        return None
+
     def list_queue(self, label):
         return self.gh_json("issue", "list", "--label", label, "--state", "open", "--limit", "200",
                             "--json", "number,title")
@@ -172,7 +282,16 @@ class GitHubTracker(_Gh, Tracker):
             args += ["--add-label", add]
         if remove:
             args += ["--remove-label", remove]
-        self.gh(*args)
+        try:
+            self.gh(*args)
+        except Refused as e:
+            # gh refuses a label the repository doesn't have. By now the job's comment is posted, so a refusal here would
+            # leave the job where it was and post it again on the next try: make the label and set it.
+            if not add or "not found" not in str(e):
+                raise
+            for name in add.split(","):
+                create_label(self.repo, name, "Set by the software factory")
+            self.gh(*args)
 
     def close_issue(self, number):
         self.gh("issue", "close", str(number))
@@ -231,6 +350,18 @@ class GitHubHost(_Gh, CodeHost):
     def comment_pr(self, number, body):
         self.gh("pr", "comment", str(number), "--body", f"{MARKER}\n{body}")
 
+    def pr_gate(self, number):
+        return self.gh_json("pr", "view", str(number), "--json", "state,headRefOid,mergeStateStatus,reviewDecision")
+
+    def required_checks(self, number):
+        res = run(["gh", "pr", "checks", str(number), "--required", "--json", "name,bucket,link"], cwd=self.repo, check=False)
+        if res.returncode != 0 and re.search(r"no (required )?checks reported", res.stderr + res.stdout):
+            return []
+        try:
+            return json.loads(res.stdout)
+        except ValueError:
+            raise Refused(f"can't read the checks of PR #{number}: {(res.stderr or res.stdout).strip()}")
+
     def pr_merge(self, number, method, head):
         self.gh("pr", "merge", str(number), f"--{method}", "--match-head-commit", head)
 
@@ -257,7 +388,8 @@ class LocalHost(CodeHost):
     def _no_prs(self, *a, **k):
         raise Refused("this project has no code host, so there are no pull requests")
 
-    open_prs_for_branch = pr_open = pr_state = pr_body = pr_is_draft = pr_ready = pr_close = comment_pr = pr_merge = _no_prs
+    open_prs_for_branch = pr_open = pr_state = pr_body = pr_is_draft = pr_ready = pr_close = comment_pr = _no_prs
+    pr_gate = required_checks = pr_merge = _no_prs
 
     def git(self, *args, cwd=None, check=True):
         return run(["git", *args], cwd=cwd or self.repo, check=check)

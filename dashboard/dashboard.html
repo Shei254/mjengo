@@ -77,8 +77,9 @@ const LIVE = new Set(['intake', 'spec', 'build', 'gate', 'review', 'approve', 'm
 const STAGE_KEYS = ['intake', 'spec', 'build', 'review', 'approve', 'merge']
 const STAGE_COLOR = { intake: 'var(--s1)', spec: 'var(--s2)', build: 'var(--s3)', review: 'var(--s4)', approve: 'var(--s5)', merge: 'var(--s6)' }
 const fmtS = (s) => { if (s == null) return '–'; const m = Math.round(s / 60); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') }
-const usd = (x) => (x == null ? '–' : '$' + Number(x).toFixed(2))
-const pill = (stage) => '<span class="pill ' + (LIVE.has(stage) ? 'live' : stage === 'needs-human' || stage === 'needs-info' ? 'human' : stage === 'queued' ? 'wait' : 'done') + '">' + esc(stage) + '</span>'
+const usd = (x) => (x == null ? 'unknown' : '$' + Number(x).toFixed(2))
+const HUMAN = new Set(['needs-human', 'needs-info', 'awaiting-merge'])
+const pill = (stage) => '<span class="pill ' + (LIVE.has(stage) ? 'live' : HUMAN.has(stage) ? 'human' : stage === 'queued' ? 'wait' : 'done') + '">' + esc(stage) + '</span>'
 const reviews = (r) => Object.entries(r || {}).map(([k, v]) => '<span class="' + (v === 'PASS' ? 'pass' : v === 'CHANGES' ? 'changes' : '') + '">' + esc(k) + ' ' + esc(v) + '</span>').join(' · ')
 const bar = (j) => {
   const total = Object.values(j.stage_seconds || {}).reduce((a, b) => a + b, 0) || 1
@@ -93,7 +94,7 @@ function render(state) {
   const jobs = state.jobs
   if (!Array.isArray(jobs)) { $('status').textContent = 'jobs: ' + (jobs && jobs.error || 'none'); return }
   $('status').textContent = jobs.filter((j) => LIVE.has(j.stage)).length + ' running · ' + new Date(state.at).toLocaleTimeString()
-  const needs = jobs.filter((j) => j.stage === 'needs-human' || j.stage === 'needs-info')
+  const needs = jobs.filter((j) => HUMAN.has(j.stage))
   $('ov-needs').innerHTML = table([['Job'], ['Stage'], ['PR']], needs.map((j) => row(j, [[ident(j)], [pill(j.stage)], [j.pr ? '#' + esc(j.pr) : '–']])), 'Nothing waits on you.')
   const live = jobs.filter((j) => LIVE.has(j.stage))
   $('ov-run').innerHTML = table([['Job'], ['Stage'], ['Round'], ['Reviews'], ['Time'], ['Stages']],

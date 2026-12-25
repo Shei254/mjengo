@@ -16,13 +16,18 @@ Usage:
                                  needs-human
   job full <job>                 every review PASS → sync with the base branch, run every suite, and go to
                                  approve; back to build when the sync or a suite fails and rounds are left
-  job merge <job>                APPROVE → sync with the base branch, gate, merge the PR (with no code host: merge the
-                                 branch into the local base); back to build when the sync or its gate fails and
-                                 rounds are left. That round is reviewed again: the builder wrote code to fit the base
+  job merge <job> [--asked]      after APPROVE. With merge.auto: sync with the base branch, gate, wait for the PR's required
+                                 checks, merge the PR (with no code host: merge the branch into the local base); back to
+                                 build when the sync, its gate or a required check fails and rounds are left. That round is
+                                 reviewed again: the builder wrote code to fit. Without merge.auto the job goes to
+                                 awaiting-merge instead. A person's own "merge it" is --asked: it does the same from
+                                 awaiting-merge, or from needs-human when decision.md names the commit that was read
+  job ok <job>                   a person read what someone who can't label issues wrote after the queue label was added:
+                                 add the label again, which approves the text as it is now
   job host                       the code host in use: github or none
   job pr <job> --title T         open the job's draft PR (the body on stdin); refused with no code host
-  job feedback <job>             needs-human → build, with your feedback (stdin) as feedback-<k>.md
-  job reject <job>               needs-info or needs-human → rejected, with your reason (stdin) as rejection.md
+  job feedback <job>             needs-human or awaiting-merge → build, with your feedback (stdin) as feedback-<k>.md
+  job reject <job>               needs-info, needs-human or awaiting-merge → rejected, with your reason (stdin) as rejection.md
   job tickets <job>              re-read a spec's tickets from GitHub after it was split or re-cut, before its gate
   job agents <job> <json>        record the routed agent set (called by factory-route)
   job files <job>                the building job whose spec names a file this job's spec names, if any
@@ -51,6 +56,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -89,18 +96,21 @@ TRANSITIONS = {
     "build": {"gate", "needs-human"},
     "gate": {"review", "build", "needs-human"},
     "review": {"approve", "build", "needs-human"},
-    "approve": {"merging", "needs-human"},
+    "approve": {"merging", "awaiting-merge", "needs-human"},
+    "awaiting-merge": {"merging", "build", "rejected"},
     "merging": {"build", "needs-human"},
-    "needs-human": {"build", "rejected"},
+    "needs-human": {"build", "merging", "rejected"},
 }
 TERMINAL = {"merged", "rejected"}
 # Any unfinished job can move to merged once its PR is merged on GitHub,
 # whether the factory merged it or a person did mid-round.
-WAITING = {"needs-info", "needs-human"}
+WAITING = {"needs-info", "needs-human", "awaiting-merge"}
 # A queued job waits for a building job's files, not for a person: it holds no place, and is not ended.
 PARKED = {"queued"}
-# Stages whose spec's files other jobs must not share.
-BUILDING = {"build", "gate", "review", "approve", "merging"}
+# Stages whose spec's files other jobs must not share. A job waiting for its merge holds no place but keeps its files:
+# what is built on them meanwhile would conflict with it.
+BUILDING = {"build", "gate", "review", "approve", "awaiting-merge", "merging"}
+AUTO_MERGE = CONFIG["merge"]["auto"]
 CONCURRENCY = CONFIG["concurrency"]
 MAX_TICKETS = CONFIG["max_tickets"]
 
@@ -170,9 +180,13 @@ def require_slot(job_id):
 
 def resolve(arg):
     if arg.isdigit():
-        matches = [j for j in all_jobs() if j["issue"] == int(arg)]
+        jobs = all_jobs()
+        matches = [j for j in jobs if j["issue"] == int(arg)]
         if not matches:
             die(f"no job for issue #{arg}")
+        for j in jobs:
+            if j["id"] != matches[0]["id"]:
+                unlock(j["id"])  # a merge can wait for hours: it must not hold every other job meanwhile
         return matches[0]
     return load(arg)
 
@@ -216,9 +230,9 @@ def quote(text):
 def not_startable(tree, prs, jobs):
     """Why this issue can't be built now as one PR, or None.
 
-    docs/agents/issue-tracker.md, "Specs and umbrellas": a spec is a parent of
-    at most MAX_TICKETS tickets, startable when every open blocker of its
-    tickets is one of its own tickets.
+    A spec is a parent of at most MAX_TICKETS tickets, startable when every
+    open blocker of its tickets is one of its own tickets and, where the
+    project sets labels.ticket_ready, every ticket carries that label.
     """
     tickets = tree["tickets"]
     if tree["is_spec"] and not tickets:
@@ -228,9 +242,10 @@ def not_startable(tree, prs, jobs):
         return f"an umbrella, not a spec: label the specs under it ({', '.join(f'#{n}' for n in nested)})"
     if len(tickets) > MAX_TICKETS:
         return f"{len(tickets)} open tickets; a spec holds at most {MAX_TICKETS}, so split it first"
-    unready = [t["number"] for t in tickets if "ready-for-agent" not in {l["name"] for l in t["labels"]["nodes"]}]
+    want = LABELS.get("ticket_ready")
+    unready = [t["number"] for t in tickets if want and want not in {l["name"] for l in t["labels"]["nodes"]}]
     if unready:
-        return f"tickets not labeled ready-for-agent: {', '.join(f'#{n}' for n in unready)}"
+        return f"tickets not labeled {want}: {', '.join(f'#{n}' for n in unready)}"
     own = {tree["number"]} | {t["number"] for t in tickets}
     blockers = {b["number"] for i in [tree, *tickets] for b in i["blockedBy"]["nodes"] if b["state"] == "OPEN"} - own
     if blockers:
@@ -250,8 +265,12 @@ def closing_line(job):
 
 
 def write_issue_md(job):
+    """The one place issue text enters a job. Refused while it holds something nobody approved: the check comes after the
+    read, so a change made in between is caught rather than let in."""
     issue = T.fetch_issue(job["issue"])
     tree = T.fetch_tree(job["issue"])
+    why = T.unapproved(job["issue"], LABELS["queue"])
+    require(not why, f"issue #{job['issue']}: {why}")
     job["tickets"] = [t["number"] for t in tree["tickets"]]
     author = issue["author"]["login"]
     trusted = {author, T.operator()}
@@ -277,11 +296,12 @@ def write_issue_md(job):
         "",
         quote(issue["body"] or ""),
     ]
-    comments = [c for c in issue["comments"] if c["author"]["login"] in trusted]
+    # The tracker checks the last 100 comments for unapproved changes, so no older one is shown.
+    comments = [c for c in issue["comments"][-100:] if c["author"]["login"] in trusted]
     if comments:
         lines += ["", "## Comments"]
         for c in comments:
-            who = "factory" if c["body"].startswith(MARKER) else f"@{c['author']['login']}"
+            who = "factory" if from_factory(c) else f"@{c['author']['login']}"
             body = c["body"].removeprefix(MARKER)
             lines += ["", f"### {who}, {c['createdAt']}", "", quote(body)]
     if tree["tickets"]:
@@ -295,12 +315,17 @@ def write_issue_md(job):
     return issue
 
 
+def from_factory(comment):
+    """The marker alone proves nothing: anyone can type it. The factory comments as the person who runs it, who can label."""
+    return comment["body"].startswith(MARKER) and T.may_label(comment["author"]["login"])
+
+
 def replied_since_question(issue):
     """True when the author or operator commented after the factory's last comment."""
     last_factory = None
     replied = False
     for c in issue["comments"]:
-        if c["body"].startswith(MARKER):
+        if from_factory(c):
             last_factory, replied = c["createdAt"], False
         elif last_factory and c["author"]["login"] in {issue["author"]["login"], T.operator()}:
             replied = True
@@ -328,7 +353,11 @@ def prompt_text(transcript):
 
 
 def cost_usd(job):
-    """API-equivalent cost of every subagent whose prompt names this job's folder.
+    """API-equivalent cost of every subagent whose prompt names this job's folder, or None when it is unknown: one of them ran
+    on a model with no price, or no transcript is left to read. A sum that leaves some out would look like the whole cost.
+
+    A cost never goes down. Transcripts belong to one Claude login and are deleted after a while, so a later look, or one from
+    another login, can find fewer of them than the job was priced from.
 
     Claude Code writes each subagent's messages, with model and token usage, to
     <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. Every
@@ -337,12 +366,13 @@ def cost_usd(job):
     """
     needle = f"Job folder: {job_dir(job['id'])}/"
     prices = CONFIG["prices_usd_per_mtok"]
-    total = 0.0
+    total, seen = 0.0, False
     unpriced = set()
     for path in transcripts_dir().glob("*/subagents/agent-*.jsonl"):
         with path.open() as f:
             if needle not in prompt_text(f):
                 continue
+            seen = True
             usage_by_message = {}
             for line in f:
                 entry = json.loads(line)
@@ -358,6 +388,9 @@ def cost_usd(job):
                 unpriced.add(model)
                 continue
             p = prices[model]
+            prompt = tokens - u.get("output_tokens", 0)
+            if p.get("long") and prompt > p["long"]["above"]:
+                p = p["long"]
             split = u.get("cache_creation") or {}
             write_1h = split.get("ephemeral_1h_input_tokens", 0)
             write_5m = u.get("cache_creation_input_tokens", 0) - write_1h
@@ -366,8 +399,11 @@ def cost_usd(job):
                       + write_5m * p["cache_write_5m"]
                       + write_1h * p["cache_write_1h"]
                       + u.get("cache_read_input_tokens", 0) * p["cache_read"]) / 1e6
+    recorded = job.get("cost_usd")
+    if not seen:
+        return recorded if recorded or job["stage"] == "intake" else None  # at intake no agent may have run yet
     job["unpriced_models"] = sorted(unpriced)  # add them to prices_usd_per_mtok in .factory/config.json
-    return round(total, 2)
+    return None if unpriced else max(round(total, 2), recorded or 0.0)
 
 
 # ---- Sync: fields derived from files ---------------------------------------
@@ -389,7 +425,7 @@ def sync(job):
         rd = round_dir(job)
         gate = header(rd / "checks.md").get("GATE") if (rd / "checks.md").exists() else None
         job["gate"] = gate
-        if job["agents"] and job["stage"] in {"review", "approve", "merging", "merged", "needs-human"}:
+        if job["agents"] and job["stage"] in {"review", "approve", "awaiting-merge", "merging", "merged", "needs-human"}:
             job["reviews"] = {}
             for r in reviewers(job):
                 line = first_line(rd / f"review-{r}.md")
@@ -407,9 +443,11 @@ def require(cond, msg):
         raise Refused(msg)
 
 
-def escalate(job, why):
-    """Write decision.md for an escalation the approver didn't make."""
-    (job_dir(job["id"]) / "decision.md").write_text(f"ESCALATE\n\n## Why\n{why}\n")
+def escalate(job, why, head=None):
+    """Write decision.md for an escalation the approver didn't make. `head` is the commit the approver approved, when the
+    branch still holds nothing else: with it a person can still say "merge it"."""
+    line = f"Head: {head}\n" if head else ""
+    (job_dir(job["id"]) / "decision.md").write_text(f"ESCALATE\n{line}\n## Why\n{why}\n")
 
 
 def git(job, *args, check=True):
@@ -551,7 +589,7 @@ def claimed_files(job):
 def file_conflict(job):
     """(other job id, first shared file) for a job building beside this one that holds a file this job's spec names,
     by its spec or by what it has changed on its branch, else None. Jobs at spec or queued are never compared, so
-    two jobs never wait on each other; a job at needs-human frees its files."""
+    two jobs never wait on each other; a job at needs-human frees its files, one at awaiting-merge keeps them."""
     mine = spec_files(job_dir(job["id"]) / "spec.md")
     for other in all_jobs():
         if other["id"] == job["id"] or other["stage"] not in BUILDING:
@@ -645,8 +683,8 @@ def advance(job, stage):
         require((d / "rejection.md").exists(), "use `job reject` to reject a waiting job")
         reason = (d / "rejection.md").read_text().split("\n", 1)[1].strip()
         T.comment_issue(job["issue"], f"### Factory: rejected\n\n{reason}")
-        waiting = LABELS["needs_info"] if old == "needs-info" else LABELS["needs_human"]
-        T.label_issue(job["issue"], remove=f"{LABELS['queue']},{waiting}")
+        waiting = {"needs-info": [LABELS["needs_info"]], "needs-human": [LABELS["needs_human"]]}.get(old, [])
+        T.label_issue(job["issue"], remove=",".join([LABELS["queue"], *waiting]))
         if job["pr"]:
             H.pr_close(job["pr"])
             sh(["git", "push", "origin", "--delete", job["branch"]], check=False)
@@ -795,19 +833,39 @@ def advance(job, stage):
         next_round(job)
 
     elif old == "approve":
-        want = "APPROVE" if stage == "merging" else "ESCALATE"
+        want = "ESCALATE" if stage == "needs-human" else "APPROVE"
         line = first_line(d / "decision.md")
         require(line == want, f"decision.md starts with {line!r}, not {want}")
-        if stage == "merging":
+        if stage != "needs-human":
             require(approved_head(job), "decision.md has no `Head: <sha>` line: the approver must name the commit it read")
+        if stage == "merging":
+            require(AUTO_MERGE, "merge.auto is off, so a person merges: `factory-job merge` takes the job to awaiting-merge")
+        elif stage == "awaiting-merge":
+            body = (f"### Factory: approved, waiting for a person to merge\n\n"
+                    f"{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}\n\n"
+                    f"To merge it, run `/factory merge {job['issue']}`: it catches the branch up with {BASE}, runs every suite "
+                    f"and merges exactly that commit.")
+            if job["pr"]:
+                if H.pr_is_draft(job["pr"]):
+                    H.pr_ready(job["pr"])
+                H.comment_pr(job["pr"], body + " Merging it here works too, without that last run.")
+            else:
+                T.comment_issue(job["issue"], body)
 
-    elif old == "needs-human":
+    elif stage == "merging":  # from awaiting-merge or needs-human: a person said so
+        require(approved_head(job), "decision.md names no commit the approver read, so nothing says what would be merged: "
+                                    "give feedback, or merge the PR yourself")
+        if old == "needs-human":
+            T.label_issue(job["issue"], remove=LABELS["needs_human"])
+
+    elif old in {"needs-human", "awaiting-merge"}:
         feedback = sorted(d.glob("feedback-*.md"))
         require(feedback and feedback[-1].stat().st_mtime > (d / "decision.md").stat().st_mtime,
                 "use `job feedback` to send a job back to the builder")
         job["round_limit"] = job["round"] + CONFIG["max_rounds"]
         next_round(job)
-        T.label_issue(job["issue"], remove=LABELS["needs_human"])
+        if old == "needs-human":
+            T.label_issue(job["issue"], remove=LABELS["needs_human"])
 
     if stage == "needs-human":
         body = f"### Factory: needs a human\n\n{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}"
@@ -869,7 +927,11 @@ def cmd_create(number):
         "intake": None, "agents": None, "gate": None, "reviews": {}, "waiting_for": None,
         "cost_usd": 0.0, "started": now(), "ended": None,
     }
-    write_issue_md(job)
+    try:
+        write_issue_md(job)
+    except Refused:
+        job_dir(job_id).rmdir()  # no job: nothing was taken from the issue
+        raise
     save(job)
     print(job_id)
 
@@ -891,12 +953,19 @@ def cmd_queue():
         j = jobs.get(n)
         if not j:
             why = not_startable(T.fetch_tree(n), prs, jobs.values())
+            held = None if why else T.unapproved(n, LABELS["queue"])
             if why:
                 other_rows.append(("blocked", n, "-", "-", why))
+            elif held:
+                other_rows.append(("wait", n, "-", "-", held))
             else:
                 new_rows.append(("new", n, "-", "-", issue["title"]))
         elif j["stage"] == "needs-info":
-            if replied_since_question(T.fetch_issue(n)):
+            replied = replied_since_question(T.fetch_issue(n))
+            held = T.unapproved(n, LABELS["queue"]) if replied else None
+            if held:
+                other_rows.append(("wait", n, j["id"], j["stage"], held))
+            elif replied:
                 replied_rows.append(("resume", n, j["id"], j["stage"], "author replied"))
             else:
                 other_rows.append(("wait", n, j["id"], j["stage"], "waiting for the author"))
@@ -913,6 +982,9 @@ def cmd_queue():
                 other_rows.append(("wait", n, j["id"], j["stage"], f"waiting for {hold[0]}: {hold[1]}"))
             else:
                 queued_rows.append(("resume", n, j["id"], j["stage"], "its files are free"))
+        elif j["stage"] == "awaiting-merge":
+            other_rows.append(("wait", n, j["id"], j["stage"], f"approved: /factory merge {n}"
+                               + (f", or merge PR #{j['pr']}" if j["pr"] else "")))
         elif j["stage"] == "needs-human":
             other_rows.append(("wait", n, j["id"], j["stage"], f"merge PR #{j['pr']}, or give feedback"
                                if j["pr"] else "give feedback"))
@@ -938,34 +1010,117 @@ def cmd_queue():
         print("\t".join(str(c) for c in row))
 
 
+_turn = None
+
+
+@contextmanager
+def merge_turn():
+    """Full runs before a merge take turns, and so do merges: held from the catch-up to the merge, so what merges is
+    exactly what was tested. Taken again inside itself it is a no-op."""
+    global _turn
+    if _turn:
+        yield
+        return
+    JOBS.mkdir(parents=True, exist_ok=True)
+    with open(JOBS / ".merge.lock", "w") as _turn:
+        fcntl.flock(_turn, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            _turn = None
+
+
 def synced_gate(job, mode):
     """Merge the base into the branch and run every suite, again while the base moves under it.
 
     Returns (the gate's result, None, False), or (None, git's output, False) when the branch conflicts with the
     base, or (None, a sentence, True) when the base moved under it `sync.max_attempts` times in a row: a person
-    should look. Full runs can take long. They take turns, so what merges is exactly what was tested, and the
-    job stays readable meanwhile.
+    should look. Full runs can take long, and the job stays readable meanwhile.
     """
     unlock(job["id"])
-    JOBS.mkdir(parents=True, exist_ok=True)
-    turn = open(JOBS / ".merge.lock", "w")
-    fcntl.flock(turn, fcntl.LOCK_EX)
-    attempts = 0
+    with merge_turn():
+        attempts = 0
+        while True:
+            attempts += 1
+            fetch_base(job)
+            merged = git(job, "merge", "--no-edit", BASEREF, check=False)
+            if merged.returncode != 0:
+                git(job, "merge", "--abort", check=False)
+                return None, merged.stdout.strip(), False
+            gate = subprocess.run([sys.executable, str(BIN / "factory-gate"), job["id"], f"--{mode}"],
+                                  capture_output=True, text=True)
+            if gate.returncode != 0 or holds_base(job):
+                return gate, None, False
+            if attempts >= CONFIG["sync"]["max_attempts"]:
+                return None, f"{BASE} moved {attempts} times while the checks ran: it keeps moving under this job", True
+
+
+def holds_base(job):
+    """True when the branch still holds the newest base."""
+    fetch_base(job)
+    return git(job, "merge-base", "--is-ancestor", BASEREF, "HEAD", check=False).returncode == 0
+
+
+POLL_SECONDS = 15
+MERGED_POLLS = 4
+SETTLE_SECONDS = 120  # how long GitHub gets to start or restart a check before "blocked" is taken as its last word
+OUTAGE_SECONDS = 300  # how long GitHub may be out of reach during a wait before a person hears of it
+
+
+def read_host(read):
+    """What `read` returns, tried again through a short outage: one lost connection in an hour of waiting is no answer."""
+    since = time.monotonic()
     while True:
-        attempts += 1
-        fetch_base(job)
-        merged = git(job, "merge", "--no-edit", BASEREF, check=False)
-        if merged.returncode != 0:
-            git(job, "merge", "--abort", check=False)
-            return None, merged.stdout.strip(), False
-        gate = subprocess.run([sys.executable, str(BIN / "factory-gate"), job["id"], f"--{mode}"],
-                              capture_output=True, text=True)
-        fetch_base(job)
-        if gate.returncode != 0 or git(job, "merge-base", "--is-ancestor", BASEREF, "HEAD",
-                                       check=False).returncode == 0:
-            return gate, None, False
-        if attempts >= CONFIG["sync"]["max_attempts"]:
-            return None, f"{BASE} moved {attempts} times while the checks ran: it keeps moving under this job", True
+        try:
+            return read()
+        except Refused:
+            if time.monotonic() - since >= OUTAGE_SECONDS:
+                raise
+        time.sleep(POLL_SECONDS)
+
+
+def wait_for_host(job, head):
+    """Wait until GitHub would merge the PR at `head`, the commit the suites passed on: its required checks are its own
+    to run. Returns (answer, why):
+
+    go       it may merge (nothing is required, or everything required passed)
+    merged   a person merged it meanwhile
+    moved    the base moved: catch up again
+    red      a required check failed: the builder's to fix
+    person   a review is required, a check was cancelled, the PR was closed, or `merge.checks_minutes` ran out
+    """
+    minutes = CONFIG["merge"]["checks_minutes"]
+    deadline = time.monotonic() + minutes * 60
+    stuck_since, seen = None, "GitHub has not shown the pushed commit on the PR yet"
+    while True:
+        s = read_host(lambda: H.pr_gate(job["pr"]))
+        if s["state"] != "OPEN":
+            return ("merged", "") if s["state"] == "MERGED" else ("person", f"PR #{job['pr']} was closed without merging.")
+        stuck = None
+        if s["headRefOid"] == head:  # just after the push GitHub may still answer for the commit before it
+            status = s["mergeStateStatus"]
+            if status in {"CLEAN", "UNSTABLE", "HAS_HOOKS"}:  # UNSTABLE: only checks nobody requires are red or running
+                return "go", ""
+            if status in {"BEHIND", "DIRTY"}:
+                return "moved", ""
+            seen = f"GitHub says the PR is {status.lower()}"
+            if status == "BLOCKED":
+                checks = read_host(lambda: H.required_checks(job["pr"]))
+                named = lambda bucket: [c for c in checks if c["bucket"] == bucket]
+                if named("fail"):
+                    return "red", "\n".join(f"- {c['name']}: {c['link']}" for c in named("fail"))
+                running = [c["name"] for c in named("pending")]
+                seen = f"still running: {', '.join(running)}" if running else "a required check has not reported yet"
+                if not running and named("cancel"):
+                    stuck = f"A required check was cancelled: {', '.join(c['name'] for c in named('cancel'))}."
+                elif not running and s["reviewDecision"] in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}:
+                    stuck = "The repository requires a person's review of the PR before it merges."
+        stuck_since = (stuck_since or time.monotonic()) if stuck else None
+        if stuck and time.monotonic() - stuck_since >= SETTLE_SECONDS:
+            return "person", stuck
+        if time.monotonic() >= deadline:
+            return "person", f"The PR could not merge within {minutes:g} minutes (merge.checks_minutes): {seen}."
+        time.sleep(POLL_SECONDS)
 
 
 def cmd_full(job):
@@ -1018,19 +1173,20 @@ def branch_matches_approval(job):
     return not extra
 
 
-def cmd_merge(job):
+def cmd_merge(job, asked=False):
     sync(job)
-    if job["stage"] == "approve":
-        save(advance(job, "merging"))
-    if job["stage"] != "merging":
-        die(f"{job['id']} is in {job['stage']}, not approve or merging")
-    if job["pr"] and pr_state(job) == "MERGED":
+    if job["stage"] not in {"approve", "merging", "awaiting-merge", "needs-human"}:
+        die(f"{job['id']} is in {job['stage']}: nothing to merge yet")
+
+    def landed():
         save(advance(sync(job), "merged"))
         print(f"{job['id']}: merged PR #{job['pr']}")
-        return
+
+    if job["pr"] and pr_state(job) == "MERGED":
+        return landed()
 
     def fail(why):
-        escalate(job, why)
+        escalate(job, why, approved_head(job) if branch_matches_approval(job) else None)
         save(advance(sync(job), "needs-human"))
         print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
 
@@ -1043,39 +1199,79 @@ def cmd_merge(job):
         print(f"{job['id']}: build (round {job['round']}): {why.splitlines()[0]}")
 
     job_id = job["id"]
+    if job["stage"] in {"awaiting-merge", "needs-human"}:
+        require(asked, f"{job_id} waits for a person at {job['stage']}: merge it only when they ask for it, with --asked")
+        save(advance(job, "merging"))
+    elif job["stage"] == "approve" and (AUTO_MERGE or first_line(job_dir(job_id) / "decision.md") != "APPROVE"):
+        save(advance(job, "merging"))
     if not branch_matches_approval(job):
         return fail(f"{job['branch']} doesn't match what the approver read (decision.md says Head: "
                     f"{approved_head(job)}). Commits after it were never reviewed, or the Head line is missing.")
+    if job["stage"] == "approve":
+        save(sync(advance(job, "awaiting-merge")))
+        print(f"{job_id}: awaiting-merge: a person merges it (merge.auto is off)")
+        return
     save(job)
-    gate, conflict, moving = synced_gate(job, "merge")
-    job = load(job_id)
-    if job["stage"] != "merging":
-        die(f"{job_id} moved to {job['stage']} while its merge gate ran")
-    if moving:
-        return fail(conflict)
-    if gate is None:
-        return rebuild(f"The branch conflicts with {BASE}:\n\n```\n{conflict}\n```")
-    if gate.returncode != 0:
-        return rebuild(f"The gate failed after syncing with {BASE}. "
-                       f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
-    try:
-        tested = git(job, "rev-parse", "HEAD").stdout.strip()
-        if HOSTED:
-            git(job, "push", "origin", job["branch"])
-            if H.pr_is_draft(job["pr"]):
-                H.pr_ready(job["pr"])
-            # The host merges only if the PR's head is still the commit the suites passed on.
-            H.pr_merge(job["pr"], CONFIG["merge_method"], tested)
+    with merge_turn():
+        for attempt in range(1, CONFIG["sync"]["max_attempts"] + 1):
+            gate, conflict, moving = synced_gate(job, "merge")
+            job = load(job_id)
+            if job["stage"] != "merging":
+                die(f"{job_id} moved to {job['stage']} while its merge gate ran")
+            if moving:
+                return fail(conflict)
+            if gate is None:
+                return rebuild(f"The branch conflicts with {BASE}:\n\n```\n{conflict}\n```")
+            if gate.returncode != 0:
+                return rebuild(f"The gate failed after syncing with {BASE}. "
+                               f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
+            tested = git(job, "rev-parse", "HEAD").stdout.strip()
+            if not HOSTED:
+                break
+            try:
+                git(job, "push", "origin", job["branch"])
+                if H.pr_is_draft(job["pr"]):
+                    H.pr_ready(job["pr"])
+                unlock(job_id)  # the wait can be long, and `queue` reads every job
+                answer, why = wait_for_host(job, tested)
+            except Refused as e:
+                if job_id not in _locks:
+                    job = load(job_id)
+                return fail(f"The merge failed:\n\n```\n{e}\n```")
+            job = load(job_id)
+            if job["stage"] != "merging":
+                die(f"{job_id} moved to {job['stage']} while GitHub's checks ran")
+            if answer == "merged":
+                return landed()
+            if answer == "red":
+                return rebuild(f"Required checks of PR #{job['pr']} failed on GitHub, on {tested[:7]}:\n\n{why}")
+            if answer == "person":
+                return fail(why)
+            if answer == "go" and holds_base(job):
+                break
         else:
-            # No code host: the same binding, with the same checks behind it. Only the commit the suites passed on merges.
-            job["merged_sha"] = H.merge_branch(job["branch"], BASE, CONFIG["merge_method"], tested,
-                                               f"Merge {job['branch']}: {job['title']}")
-            if sh(["git", "remote", "get-url", "origin"], check=False).returncode == 0:
-                if sh(["git", "push", "origin", BASE], check=False).returncode != 0:
-                    print(f"{job['id']}: merged into {BASE}, but pushing {BASE} to origin failed: push it yourself",
-                          file=sys.stderr)
-    except Refused as e:
-        return fail(f"The merge failed:\n\n```\n{e}\n```")
+            return fail(f"{BASE} moved {attempt} times while GitHub's checks ran: it keeps moving under this job")
+        try:
+            if HOSTED:
+                # The host merges only if the PR's head is still the commit the suites passed on.
+                H.pr_merge(job["pr"], CONFIG["merge_method"], tested)
+                for _ in range(MERGED_POLLS):  # GitHub can take a moment to show it
+                    if read_host(lambda: pr_state(job)) == "MERGED":
+                        break
+                    time.sleep(POLL_SECONDS)
+                else:
+                    raise Refused("GitHub took the merge but the PR isn't merged yet (a merge queue?). "
+                                  "Once it is, `factory-job queue` finishes the job.")
+            else:
+                # No code host: the same binding, with the same checks behind it. Only the commit the suites passed on merges.
+                job["merged_sha"] = H.merge_branch(job["branch"], BASE, CONFIG["merge_method"], tested,
+                                                   f"Merge {job['branch']}: {job['title']}")
+                if sh(["git", "remote", "get-url", "origin"], check=False).returncode == 0:
+                    if sh(["git", "push", "origin", BASE], check=False).returncode != 0:
+                        print(f"{job['id']}: merged into {BASE}, but pushing {BASE} to origin failed: push it yourself",
+                              file=sys.stderr)
+        except Refused as e:
+            return fail(f"The merge failed:\n\n```\n{e}\n```")
     if HOSTED:
         # GitHub may already have deleted the branch on merge.
         sh(["git", "push", "origin", "--delete", job["branch"]], check=False)
@@ -1092,21 +1288,35 @@ def cmd_pr(job, title, body):
     print(H.pr_open(BASE, job["branch"], title, body))
 
 
+def cmd_ok(arg):
+    """A person read the issue as it is now: the queue label, added again, says so where everyone can see it."""
+    number = int(arg) if arg.isdigit() else resolve(arg)["issue"]
+    if LABELS["queue"] not in {l["name"] for l in T.fetch_issue(number)["labels"]}:
+        die(f"issue #{number} isn't labeled {LABELS['queue']}: label it to start it")
+    T.label_issue(number, remove=LABELS["queue"])
+    try:
+        T.label_issue(number, add=LABELS["queue"])
+    except Refused as e:
+        die(f"the {LABELS['queue']} label came off #{number} and could not be put back: add it yourself. {e}")
+    why = T.unapproved(number, LABELS["queue"])
+    print(f"#{number}: {why or 'approved as it is now'}")
+
+
 def cmd_feedback(job, text):
-    if job["stage"] != "needs-human":
-        die(f"{job['id']} is in {job['stage']}, not needs-human")
+    if job["stage"] not in {"needs-human", "awaiting-merge"}:
+        die(f"{job['id']} is in {job['stage']}, not needs-human or awaiting-merge")
     if not text.strip():
         die("no feedback on stdin")
     d = job_dir(job["id"])
     k = len(list(d.glob("feedback-*.md"))) + 1
-    (d / f"feedback-{k}.md").write_text(f"# Feedback {k}\n\nFrom @{T.operator()} after the job escalated.\n\n{text.strip()}\n")
+    (d / f"feedback-{k}.md").write_text(f"# Feedback {k}\n\nFrom @{T.operator()} while the job was {job['stage']}.\n\n{text.strip()}\n")
     save(advance(sync(job), "build"))
     print(f"{job['id']}: feedback-{k}.md, round {job['round']}")
 
 
 def cmd_reject(job, text):
     if job["stage"] not in WAITING:
-        die(f"{job['id']} is in {job['stage']}, not needs-info or needs-human")
+        die(f"{job['id']} is in {job['stage']}, not needs-info, needs-human or awaiting-merge")
     if not text.strip():
         die("no reason on stdin")
     (job_dir(job["id"]) / "rejection.md").write_text(f"REJECTED\n\nBy @{T.operator()} while the job was {job['stage']}.\n\n{text.strip()}\n")
@@ -1211,11 +1421,20 @@ def cmd_summary(args):
     for j in jobs:
         sync(j)  # for display only; the orchestrator owns the saved state
         rows.append((j["id"], f"#{j['issue']}", j["stage"], str(j["round"]),
-                     f"#{j['pr']}" if j["pr"] else "-", f"${j['cost_usd']:.2f}", elapsed(j)))
+                     f"#{j['pr']}" if j["pr"] else "-", "unknown" if j["cost_usd"] is None else f"${j['cost_usd']:.2f}",
+                     elapsed(j)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows:
         print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
-    print(f"total ${sum(j['cost_usd'] for j in jobs):.2f} (API-equivalent, factory agents only)")
+    unknown = [j for j in jobs if j["cost_usd"] is None]
+    print(f"total ${sum(j['cost_usd'] or 0 for j in jobs):.2f} (API-equivalent, factory agents only)"
+          + (f", without {len(unknown)} job(s) of unknown cost" if unknown else ""))
+    models = sorted({m for j in unknown for m in j.get("unpriced_models") or []})
+    if models:
+        print(f"no price for {', '.join(models)}: add it to prices_usd_per_mtok in .factory/config.json (docs/config.md)")
+    if any(not j.get("unpriced_models") for j in unknown):
+        print(f"no transcripts to price from in {transcripts_dir()}: the agents ran under another Claude login, or Claude Code "
+              "has deleted them")
 
 
 def main(argv):
@@ -1234,8 +1453,10 @@ def main(argv):
             print(f"{job['id']}: {job['stage']} (round {job['round']})")
         elif cmd == "full" and len(args) == 1:
             cmd_full(resolve(args[0]))
-        elif cmd == "merge" and len(args) == 1:
-            cmd_merge(resolve(args[0]))
+        elif cmd == "merge" and len(args) in (1, 2) and args[1:] in ([], ["--asked"]):
+            cmd_merge(resolve(args[0]), asked=len(args) == 2)
+        elif cmd == "ok" and len(args) == 1:
+            cmd_ok(args[0])
         elif cmd == "host" and not args:
             print(common.code_host_type(CONFIG, REPO))
         elif cmd == "pr" and len(args) == 3 and args[1] == "--title":

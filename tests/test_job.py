@@ -20,7 +20,7 @@ def test_spec_files_reads_the_files_section_and_skips_ignored_files(job_mod, pro
 
 
 @pytest.mark.parametrize("other_stage, conflicts", [
-    ("build", True), ("gate", True), ("review", True), ("approve", True), ("merging", True),
+    ("build", True), ("gate", True), ("review", True), ("approve", True), ("awaiting-merge", True), ("merging", True),
     ("spec", False), ("queued", False), ("needs-human", False), ("merged", False),
 ])
 def test_a_job_conflicts_only_with_jobs_that_are_building(job_mod, project, other_stage, conflicts):
@@ -42,7 +42,7 @@ def test_spec_to_build_refuses_while_a_building_job_shares_a_file_and_queued_is_
     with pytest.raises(job_mod.common.Refused) as e:
         job_mod.advance(mine, "build")
     assert "001-a" in str(e.value) and "src/a.py" in str(e.value)
-    assert job_mod.BUILDING == {"build", "gate", "review", "approve", "merging"}
+    assert job_mod.BUILDING == {"build", "gate", "review", "approve", "awaiting-merge", "merging"}
     assert "queued" in job_mod.PARKED
 
 

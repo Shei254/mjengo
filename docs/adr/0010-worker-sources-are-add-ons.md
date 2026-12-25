@@ -13,3 +13,9 @@ The core has one builder agent and no worker queue. Worker sources (opencode, a 
 ## Consequences
 
 The core runs on a machine with nothing but Claude Code, git, gh and python.
+
+## Update, 0.2.0
+
+The second Claude account's worker is gone, with its settings file, its prompt and its timer (ADR 0020 described the timer).
+No project had run it, and Claude Code's documentation says plan limits assume ordinary, individual usage, so a published plugin
+shouldn't carry instructions for a second account without asking Anthropic first. Git keeps the code. The opencode workers and the retro stay, marked experimental, and `/factory init` doesn't offer them.

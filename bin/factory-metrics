@@ -8,8 +8,8 @@ Usage:
   factory-metrics show                     every row
 
 A row: rounds, cost_usd, minutes, findings (CHANGES findings per review). Lower is better for all of them.
-With the worker add-ons, a job that built tasks also has tasks, rework_rate (the share of the foreman's verdicts that sent
-a task back) and claude_share (the share of tasks that went to the second account); a job without tasks has neither.
+With the worker add-ons, a job that built tasks also has tasks and rework_rate (the share of the foreman's verdicts that sent
+a task back); a job without tasks has neither.
 """
 
 import json

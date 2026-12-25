@@ -1,9 +1,9 @@
 # mjengo
 
 A software factory for [Claude Code](https://code.claude.com). Label an issue `factory`, run `/factory run`, and a
-team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request that
-merges itself when every check and reviewer agrees, or comes to you with one question when they don't. One PR per
-issue; up to `concurrency` jobs at once, each in its own git worktree.
+team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request
+that every check and reviewer agrees on, ready for you to merge, or comes to you with one question when they don't. It can
+merge by itself too, once you turn that on. One PR per issue; up to `concurrency` jobs at once, each in its own git worktree.
 
 - **Intake** (Opus) decides whether the issue is worth building and at what scope.
 - **Spec-writer** (Opus) writes testable acceptance criteria and the list of files the job will change.
@@ -11,7 +11,7 @@ issue; up to `concurrency` jobs at once, each in its own git worktree.
 - **Gate** (a script) runs the tests the change touches. A red build never reaches a reviewer.
 - **Reviewers** (code, security, UX, UI; chosen by the issue's risk) run in parallel.
 - **Full run** (a script) runs every suite once the reviews pass, on the branch merged with the latest base.
-- **Approver** (Opus) merges, or escalates to you.
+- **Approver** (Opus) approves, or escalates to you. An approved job waits for your `/factory merge`, unless `merge.auto` is on.
 
 Everything that differs between projects (the base branch, labels, check commands, which files a test covers,
 what the agents should read first) is read from the project's `.factory/config.json`. Nothing in the plugin names a
@@ -22,23 +22,18 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-> **Preview, for Linux (WSL included).** `0.1.0` has known problems, fixed in the coming `0.2.0`:
-> - An approved pull request is merged with no person looking, and no setting turns that off.
-> - It does not wait for the repository's required GitHub checks before it merges.
-> - `/factory init` creates only the `factory` label. Create `factory:needs-info` and `factory:needs-human` yourself
->   ([below](#set-a-project-up)), or the first job that needs them fails.
-> - The issue's text is read when the job starts, so on a public repository its author can change it after you label it.
-> - Checks fail on macOS, which has no `flock`.
-> - Costs show as $0.00 for the Claude 5.6 models.
+**0.2.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the five jobs that tested it.
 
-Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes), M2 (`/factory init`) and M3
-(runners) and M4 (trackers: GitHub Issues or markdown files, and a local merge when there is no GitHub remote) and M4b (companion skills) are done. and M5 (looking at screens: the builder saves the screens a spec names, paired with a reference design, and the UI review runs only when the project has a screenshot command) are done. M6 (add-ons, all off unless the settings turn them on) is done: the opencode worker add-on (a task queue with a ledger, model ranking and hang and repeat guards, the foreman agent, the worker prompt; `workers.sources` lists `opencode`, [docs/workers.md](docs/workers.md)), the second Claude account's worker with its settings file and a fallback to the main session's builder when nobody claims a task, and the retro that improves the worker texts after each merge and undoes itself when the numbers get worse (`retro.enabled`, [docs/retro.md](docs/retro.md)). The opencode and second-account workers are an add-on that has not yet been run in a real project. Today:
-GitHub Issues or markdown files as the ticket tracker; checks run on this machine behind a machine-wide queue, or on ssh hosts shared by every
-project's factory; the same content is never tested twice; each job can have its own build caches
-([docs/config.md](docs/config.md), "Runners").
+| | |
+| --- | --- |
+| In it | GitHub Issues or markdown files as the ticket tracker; pull requests on GitHub, or a merge into the local base; checks on this machine or on ssh hosts; reviews that look at screenshots |
+| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). Neither has been run in a real project yet, and `/factory init` doesn't offer them |
+| Not in it | macOS, GitHub merge queues, code hosts other than GitHub |
 
 ## Requirements
 
+- Linux, WSL included. The checks run behind `flock` (util-linux); macOS has none and is not supported yet.
 - Claude Code with plugin support (`bin/` on the Bash PATH needs a recent version), run from the project's root.
 - `git` 2.34 or newer, `python3` 3.10 or newer (standard library only), and `bash`.
 - The [GitHub CLI](https://cli.github.com) `gh`, signed in with write access to the project's repository, and a
@@ -66,17 +61,17 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 
 ## Set a project up
 
-`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each, writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue label if you agree, and ends by running each check command once on the base branch. By hand, the same is:
+`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
-   `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it.
+   `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it on the base branch.
 2. Add these lines to the project's `.gitignore`:
    ```
    .factory/jobs/
    .factory/worktrees/
    ```
-3. With GitHub Issues, create the labels: `gh label create factory`, `gh label create factory:needs-info`,
-   `gh label create factory:needs-human`. With markdown issues there is nothing to create; add issues with
+3. With GitHub Issues, create the labels: `factory-init labels` makes `factory`, `factory:needs-info` and
+   `factory:needs-human` (or the names your config gives). With markdown issues there is nothing to create; add issues with
    `factory-issue create` (docs/config.md, "Trackers and code hosts").
 
 ## Run it
@@ -84,11 +79,16 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 ```
 /factory run          every open issue labeled "factory", concurrency at a time
 /factory run 42       one issue
+/factory merge 42     merge an approved job: catch up with the base, run every suite, merge exactly that commit
+/factory ok 42        approve issue 42's text again, after someone who can't label issues changed it
 /factory <anything>   ask about a job, give feedback on an escalated one, or describe a new feature
 ```
 
 The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factory`. Watch it with
 `factory-dashboard` (read-only, on port 8010 unless `dashboard.port` says otherwise).
+
+On a public repository anyone can open an issue, so the `factory` label approves its text only as it stood when you added the
+label. If someone who can't label issues edits it or comments on their own issue later, the factory waits until you have read it.
 
 A job's state is plain files under `.factory/jobs/<job-id>/` (the issue, intake's decision, the spec, the build notes,
 each round's gate and reviews, the approver's decision), so you can read, resume or restart anything by hand.
@@ -105,8 +105,8 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | `GLOSSARY.md` | the words this project uses, and where they differ from the companion's software-factory vocabulary |
 | `docs/adr/` | why it is built this way |
 | `docs/companions.md` | the optional companion plugin |
-| `docs/workers.md` | the worker add-ons: queue, ranking, guards, the opencode prompt, the second Claude account |
-| `docs/retro.md` | the retro add-on |
+| `docs/workers.md` | the worker add-on (experimental): queue, ranking, guards, the opencode prompt |
+| `docs/retro.md` | the retro add-on (experimental) |
 | `workers/`, `examples/opencode-agents.json`, `examples/ranking.json` | the worker playbook and brief template, the prompt, an opencode config and a ranking to copy |
 
 ## Develop it

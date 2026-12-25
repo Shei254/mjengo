@@ -77,11 +77,11 @@ def test_the_queue_is_off_for_a_project_with_claude_alone(project, tmp_path, mon
 
 
 def test_the_worker_settings_are_checked(project):
-    for bad in ({"sources": ["claude", "gpt"]}, {"lease_minutes": 0}, {"max_attempts": "3"}, {"default_slots": -1}):
+    for bad in ({"sources": ["claude", "gpt"]}, {"sources": ["claude", "claude-account"]}, {"lease_minutes": 0}, {"max_attempts": "3"}, {"default_slots": -1}):
         project.config(workers=bad)
         with pytest.raises(common.ConfigError):
             common.load_config(project.path)
-    project.config(workers={"sources": ["claude", "opencode", "claude-account"], "default_slots": 0})
+    project.config(workers={"sources": ["claude", "opencode"], "default_slots": 0})
     common.load_config(project.path)
 
 
@@ -124,13 +124,13 @@ def test_a_claim_race_between_two_processes(env):
     assert sorted(o["id"] is None for o in outs) == [False, True]
 
 
-def test_a_worker_only_gets_tasks_of_its_harness(env):
+def test_a_harness_the_queue_does_not_serve_is_refused(env):
+    with pytest.raises(Refused, match="harness must be one of opencode"):
+        env.add("a", harness="claude")
     env.add("a")
-    assert env.claim(harness="claude")["id"] is None
+    with pytest.raises(Refused, match="harness must be one of opencode"):
+        env.claim(harness="claude")
     assert env.claim(harness="opencode")["id"]
-    env.add("b", harness="claude")
-    assert env.claim(harness="opencode")["id"] is None
-    assert env.claim(harness="claude")["id"]
 
 
 # ---- leases and the hang guard ----------------------------------------------------------------------------------
@@ -209,16 +209,6 @@ def test_different_failures_are_retried_until_the_attempts_run_out(env):
     env.finish(env.claim(), "failed", error="wrong status code")
     t = Q.all_tasks()[0]
     assert t["state"] == "blocked" and "3 attempts used up" in t["block_reason"]
-
-
-def test_used_up_attempts_go_to_the_claude_harness_when_that_source_is_on(env):
-    env.reload(sources=["claude", "opencode", "claude-account"])
-    env.add("a")
-    for n, msg in enumerate(("one", "two", "three")):
-        env.finish(env.claim(by=f"w{n}"), "failed", error=msg)
-    t = Q.all_tasks()[0]
-    assert t["state"] == "ready" and t["harness"] == "claude"
-    assert env.claim(by="w9")["id"] is None and env.claim(by="w9", harness="claude")["id"]
 
 
 def test_failures_with_no_text_never_count_as_the_same(env):
@@ -430,10 +420,8 @@ def test_a_worker_can_ask_for_one_model(env):
 
 
 def test_the_default_ranking_has_one_model_per_harness(env):
-    assert [(m["model"], m["harness"], m["max_slots"]) for m in Q.models_view(env.repo, env.cfg)] == [
-        ("claude", "claude", 4), ("default", "opencode", 4)] or True
-    rows = {m["harness"]: m for m in Q.models_view(env.repo, env.cfg)}
-    assert rows["opencode"]["slots_now"] == 4 and rows["claude"]["model"] == "claude"
+    assert [(m["model"], m["harness"], m["max_slots"], m["slots_now"]) for m in Q.models_view(env.repo, env.cfg)] == [
+        ("default", "opencode", 4, 4)]
 
 
 @pytest.mark.parametrize("text", ["not json", "[]", '{"models": "x"}', '{"models": [{"max_slots": 1}]}',
