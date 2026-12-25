@@ -22,6 +22,15 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
+> **Preview, for Linux (WSL included).** `0.1.0` has known problems, fixed in the coming `0.2.0`:
+> - An approved pull request is merged with no person looking, and no setting turns that off.
+> - It does not wait for the repository's required GitHub checks before it merges.
+> - `/factory init` creates only the `factory` label. Create `factory:needs-info` and `factory:needs-human` yourself
+>   ([below](#set-a-project-up)), or the first job that needs them fails.
+> - The issue's text is read when the job starts, so on a public repository its author can change it after you label it.
+> - Checks fail on macOS, which has no `flock`.
+> - Costs show as $0.00 for the Claude 5.6 models.
+
 Milestones M0 (this skeleton), M1 (the core), M1b (waiting jobs judged by real changes), M2 (`/factory init`) and M3
 (runners) and M4 (trackers: GitHub Issues or markdown files, and a local merge when there is no GitHub remote) and M4b (companion skills) are done. and M5 (looking at screens: the builder saves the screens a spec names, paired with a reference design, and the UI review runs only when the project has a screenshot command) are done. M6 (add-ons, all off unless the settings turn them on) is done: the opencode worker add-on (a task queue with a ledger, model ranking and hang and repeat guards, the foreman agent, the worker prompt; `workers.sources` lists `opencode`, [docs/workers.md](docs/workers.md)), the second Claude account's worker with its settings file and a fallback to the main session's builder when nobody claims a task, and the retro that improves the worker texts after each merge and undoes itself when the numbers get worse (`retro.enabled`, [docs/retro.md](docs/retro.md)). The opencode and second-account workers are an add-on that has not yet been run in a real project. Today:
 GitHub Issues or markdown files as the ticket tracker; checks run on this machine behind a machine-wide queue, or on ssh hosts shared by every
