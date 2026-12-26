@@ -6,138 +6,507 @@
 <title>Software factory</title>
 <style>
   :root {
+    color-scheme: light;
+    --page: #eef1f4; --panel: #ffffff; --raised: #f3f6f8; --line: #dce2e8; --rail: #b4bfca;
+    --ink: #15202b; --ink-2: #4b5a68; --ink-3: #647280;
+    --go: #1b66c9; --ok: #0a7a1b; --you: #9a5200; --you-soft: #fff3dc; --you-line: #eec678; --bad: #c22b2c;
+    --agent: #257de0; --worker: #f47230; --test: #00b894;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #131b26; --panel: #18212d; --raised: #1f2a38; --line: #2a3749;
-    --ink: #e8edf4; --ink-2: #9aa8bb; --ink-3: #66768c;
-    --live: #5cc8e6; --pass: #53c556; --changes: #fbb315; --human: #ff6b6b; --merged: #9887ef;
-    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --page: #0f151c; --panel: #171e27; --raised: #1f2833; --line: #2a3541; --rail: #46545f;
+    --ink: #e8edf2; --ink-2: #a9b6c3; --ink-3: #8b99a7;
+    --go: #62abf8; --ok: #54c765; --you: #f7b84b; --you-soft: #2b2417; --you-line: #6b5423; --bad: #ff8483;
+    --agent: #338ced; --worker: #e76624; --test: #00a888;
+  } }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0f151c; --panel: #171e27; --raised: #1f2833; --line: #2a3541; --rail: #46545f;
+    --ink: #e8edf2; --ink-2: #a9b6c3; --ink-3: #8b99a7;
+    --go: #62abf8; --ok: #54c765; --you: #f7b84b; --you-soft: #2b2417; --you-line: #6b5423; --bad: #ff8483;
+    --agent: #338ced; --worker: #e76624; --test: #00a888;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink); font: 13px/1.45 var(--sans); }
-  a { color: var(--live); }
-  header.top { display: flex; align-items: center; gap: 28px; padding: 0 24px; height: 56px;
-    border-bottom: 1px solid var(--line); background: var(--panel); }
-  header h1 { margin: 0; font-size: 15px; font-weight: 650; }
-  nav { display: flex; gap: 2px; height: 100%; flex: 1; }
-  .tab { background: none; border: 0; padding: 0 14px; color: var(--ink-2); font: inherit; font-weight: 500; cursor: pointer;
-    border-bottom: 2px solid transparent; }
-  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--live); }
-  .tab:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; }
-  #status { color: var(--ink-2); font-size: 12px; }
-  main { padding: 20px 24px; display: grid; gap: 16px; max-width: 1200px; }
-  .view { display: none; gap: 16px; } .view.on { display: grid; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .panel > header { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  .panel h2 { margin: 0; font-size: 13px; font-weight: 650; } .sub { color: var(--ink-3); font-size: 12px; }
-  .body { padding: 6px 0; } .empty { padding: 10px 14px; color: var(--ink-3); }
+  body { overflow-wrap: anywhere; margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--sans); }
+  a { color: var(--go); text-decoration: none; } a:hover { text-decoration: underline; }
+  h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; } ul, ol { list-style: none; }
+  code { font: .92em var(--mono); background: var(--raised); padding: 0 .3em; border-radius: 3px; overflow-wrap: anywhere; }
+  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; border-radius: 3px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .you { color: var(--you); } .run { color: var(--go); } .dim { color: var(--ink-3); }
+  .mono { font-family: var(--mono); font-size: .92em; } .nowrap { white-space: nowrap; }
+
+  .top { display: flex; align-items: center; gap: 8px 28px; flex-wrap: wrap; padding: 12px 28px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 16px; font-weight: 650; } .top h1 a { color: inherit; }
+  .top nav { display: flex; gap: 20px; flex: 1 0 auto; white-space: nowrap; }
+  .top nav a { color: var(--ink-2); font-weight: 550; padding: 3px 0; border-bottom: 2px solid transparent; }
+  .top nav a[aria-current] { color: var(--ink); border-color: var(--go); } .top nav a:hover { text-decoration: none; color: var(--ink); }
+  #status { color: var(--ink-3); font-size: 13px; }
+  #theme { background: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; color: var(--ink-2); font-size: 13px; }
+  main { max-width: 1440px; margin: 0 auto; padding: 24px 28px 64px; display: grid; gap: 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .panel > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 14px 20px 0; }
+  .panel h2 { font-size: 15px; font-weight: 650; } .panel > header p { color: var(--ink-3); font-size: 13px; }
+  .in { padding: 12px 20px 18px; }
+  .trouble { color: var(--bad); }
+
+  /* what needs a person */
+  .calm { color: var(--ink-2); }
+  .needs { background: var(--you-soft); border-color: var(--you-line); }
+  .needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 1px; overflow: hidden; }
+  .need { padding: 14px 20px 16px; box-shadow: 0 0 0 1px var(--you-line); }
+  .need h3 { font-size: 14px; font-weight: 650; } .need h3 a { color: inherit; }
+  .need .what { font-size: 16px; font-weight: 650; color: var(--you); margin-bottom: 2px; }
+  .need .ago { font-size: 13px; font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+  .need ul.why { margin-top: 6px; max-width: 95ch; color: var(--ink-2); } .need ul.why li { padding-left: 14px; text-indent: -14px; } .need ul.why li::before { content: "–"; display: inline-block; width: 14px; text-indent: 0; }
+  .need .check { margin-top: 8px; max-width: 95ch; } .need .check b { font-weight: 650; }
+  .do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+  .say { display: inline-flex; align-items: stretch; border: 1px solid var(--rail); border-radius: 6px; overflow: hidden; background: var(--panel); }
+  .say span { font: 13px var(--mono); padding: 5px 10px; } .say button { border: 0; border-left: 1px solid var(--rail); background: var(--raised); padding: 0 10px; font-size: 13px; min-width: 66px; }
+  .say button:hover { color: var(--go); }
+
+  /* the line of steps */
+  .line, .heads { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .heads { padding: 14px 20px 10px; border-bottom: 1px solid var(--line); }
+  .heads b { display: block; font-weight: 650; font-size: 13px; } .heads span { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.35; padding-right: 10px; }
+  .about { padding: 0 20px 10px; font-size: 13px; color: var(--ink-2); border-bottom: 1px solid var(--line); } .about summary { cursor: pointer; padding: 8px 0 0; color: var(--ink-3); }
+  .about dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; padding: 8px 0 4px; max-width: 100ch; } .about dt { font-weight: 600; color: var(--ink); }
+  .job { padding: 18px 20px 18px; } .job + .job { border-top: 1px solid var(--line); }
+  .job > header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0 24px; }
+  .job h3 { font-size: 15px; font-weight: 650; min-width: 0; } .job h3 a { color: inherit; } .no { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
+  .meta { color: var(--ink-3); font-size: 13px; display: flex; flex-wrap: wrap; gap: 0 14px; }
+  .says { margin-top: 3px; max-width: 110ch; } .says b { font-weight: 600; white-space: nowrap; }
+  .held { color: var(--ink-2); max-width: 110ch; }
+  .line { margin-top: 14px; }
+  .back { grid-row: 1; position: relative; margin: 0 -10px 0 10px; height: 34px; pointer-events: none; }
+  .back::before { content: ""; position: absolute; inset: 22px 0 3px 0; border: 1.5px solid var(--ink-3); border-bottom: 0; border-radius: 7px 7px 0 0; }
+  .back::after { content: ""; position: absolute; left: -3.75px; bottom: 0; border: 4.5px solid transparent; border-top: 6px solid var(--ink-3); border-bottom: 0; }
+  .back span { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12.5px; color: var(--ink-2); } .back b { font-weight: 650; color: var(--ink); }
+  .cell { grid-row: 2; position: relative; padding: 26px 10px 0 0; min-width: 0; font-size: 13px; line-height: 1.4; }
+  .cell::before { content: ""; position: absolute; top: 9px; left: 22px; right: 2px; height: 2px; background: var(--rail); border-radius: 1px; }
+  .cell:last-child::before { display: none; }
+  .cell.now::before, .cell.todo::before, .cell.you::before, .cell.wait::before, .cell.quiet::before, .cell.stopped::before { background: none; border-top: 2px dotted var(--line); height: 0; }
+  .dot { position: absolute; left: 0; top: 0; width: 20px; height: 20px; } .dot svg { display: block; width: 20px; height: 20px; overflow: visible; }
+  .cell .time { font-weight: 600; } .cell.todo .time { color: var(--ink-3); font-weight: 400; }
+  .cell .notes { color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 0 9px; } .cell .notes .bad { font-weight: 600; } .cell .notes span { overflow-wrap: anywhere; }
+  .cell.now .time { color: var(--go); } .cell.you .time, .cell.quiet .time { color: var(--you); }
+  .spin { transform-origin: 10px 10px; animation: spin 1.6s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  .here { display: none; }
+
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; } .grid > div { display: grid; gap: 24px; min-width: 0; }
+  .rows > li { padding: 9px 0; border-top: 1px solid var(--line); } .rows > li:first-child { border-top: 0; padding-top: 0; } .rows > li:last-child { padding-bottom: 0; }
+  .rows .two { display: flex; justify-content: space-between; gap: 16px; } .rows .two > :first-child { min-width: 0; } .rows small { display: block; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 6px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  th { color: var(--ink-3); font-weight: 500; font-size: 12px; } tr:last-child td { border-bottom: 0; }
-  td.num, th.num { text-align: right; }
-  tr.row { cursor: pointer; } tr.row:hover td { background: var(--raised); }
-  .id { font-family: var(--mono); font-size: 11.5px; }
-  .pill { display: inline-block; padding: 1px 8px; border-radius: 9px; font-size: 11.5px; background: var(--raised); color: var(--ink-2); }
-  .pill.live { color: var(--live); } .pill.human { color: var(--human); } .pill.done { color: var(--merged); }
-  .pill.wait { color: var(--changes); }
-  .pass { color: var(--pass); } .changes { color: var(--changes); } .err { color: var(--human); padding: 10px 14px; }
-  .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--raised); min-width: 120px; }
-  .bar span { display: block; height: 100%; }
-  pre.doc { margin: 0; padding: 12px 14px; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 var(--mono); }
-  .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  .files button { background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px;
-    font: 12px var(--mono); cursor: pointer; }
+  th, td { text-align: left; padding: 8px 16px 8px 0; border-top: 1px solid var(--line); vertical-align: top; } thead th { border-top: 0; padding-top: 0; }
+  td { overflow-wrap: normal; } th { color: var(--ink-3); font-weight: 500; font-size: 13px; white-space: nowrap; } td.r, th.r { text-align: right; white-space: nowrap; } td:last-child, th:last-child { padding-right: 0; }
+  .figures { display: flex; flex-wrap: wrap; gap: 12px 48px; padding: 16px 20px 18px; } .figures b { display: block; font-size: 26px; line-height: 1.2; font-weight: 600; } .figures span { color: var(--ink-3); font-size: 13px; }
+
+  /* one job */
+  .crumb { font-size: 13px; } .big h1 { font-size: 21px; line-height: 1.3; font-weight: 650; } .big .meta { margin-top: 4px; }
+  .big .says { font-size: 16px; margin-top: 10px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 24px; align-items: start; } .side { display: grid; gap: 24px; }
+  .story > li { display: grid; grid-template-columns: 52px 20px minmax(0, 1fr); gap: 0 12px; padding-bottom: 20px; position: relative; }
+  .story > li.round { display: block; padding: 2px 0 14px 84px; font-weight: 650; } .story > li.round span { font-weight: 400; color: var(--ink-2); }
+  .story > li:not(.round):not(:last-child)::before { content: ""; position: absolute; left: 73px; top: 22px; bottom: 0; width: 2px; background: var(--line); }
+  .story time { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; } .story .dot { position: relative; }
+  .story h3 { font-size: 14px; font-weight: 650; display: inline; } .story .meta { display: inline-flex; margin-left: 10px; }
+  .points { margin-top: 3px; color: var(--ink-2); max-width: 88ch; } .points > li { margin-top: 3px; padding-left: 14px; position: relative; } .points > li::before { content: "–"; position: absolute; left: 0; color: var(--ink-3); }
+  .points > li.t-ok::before { content: "✓"; color: var(--ok); } .points > li.t-bad::before { content: "✕"; color: var(--bad); } .points > li.t-run::before { content: "…"; color: var(--go); }
+  .asked { margin: 4px 0 6px; } .asked li + li { margin-top: 8px; } .asked li { background: var(--raised); border-radius: 6px; padding: 8px 12px; color: var(--ink); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 13px; }
+  .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; } .facts dt { color: var(--ink-3); } .facts dd { overflow-wrap: anywhere; }
+  .costs td { border: 0; padding: 4px 12px 4px 0; } .costs .barcell { width: 34%; vertical-align: middle; } .costs i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--agent); min-width: 2px; }
+  .files { columns: 2; column-gap: 20px; font-size: 13px; } .files li { break-inside: avoid; overflow-wrap: anywhere; padding: 1px 0; }
+
+  /* who worked when */
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--ink-2); } .legend i { display: inline-block; width: 12px; height: 10px; border-radius: 3px; margin-right: 6px; }
+  .gantt { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 16px; font-size: 13px; } .gantt .name { line-height: 26px; color: var(--ink-2); white-space: nowrap; }
+  .lane { position: relative; height: 26px; border-top: 1px solid var(--line); } .bar { position: absolute; top: 3px; height: 19px; padding: 0; border: 0; background: none; min-width: 4px; }
+  .bar::before { content: ""; position: absolute; inset: 4px 1px 4px 0; border-radius: 3px; background: var(--c); } .bar:hover::before, .bar:focus-visible::before { filter: brightness(1.15); inset: 2px 1px 2px 0; } .bar.bad::before { outline: 2px solid var(--bad); outline-offset: 1px; }
+  .k-agent { --c: var(--agent); } .k-worker { --c: var(--worker); } .k-test { --c: var(--test); } .legend .k-agent, .legend .k-worker, .legend .k-test { background: var(--c); }
+  .ticks { position: relative; height: 24px; border-top: 1px solid var(--rail); } .ticks span { position: absolute; top: 4px; transform: translateX(-50%); color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; } .ticks span.first { transform: none; } .ticks span.last { transform: translateX(-100%); }
+  .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--line) 0 1.5px, transparent 1.5px 6px); }
+  #tip { position: fixed; z-index: 9; pointer-events: none; max-width: 340px; background: var(--ink); color: var(--panel); border-radius: 6px; padding: 7px 11px; font-size: 13px; line-height: 1.4; } #tip b { display: block; font-weight: 650; }
+
+  dialog { width: min(980px, 94vw); height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); } dialog::backdrop { background: rgb(8 14 20 / .55); }
+  dialog > header { position: sticky; top: 0; display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); } dialog h2 { flex: 1; font: 600 14px var(--mono); overflow-wrap: anywhere; }
+  dialog button { background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 3px 12px; }
+  .doc { padding: 18px 24px 40px; max-width: 86ch; } .doc > * + * { margin-top: 10px; } .doc h3 { font-size: 18px; } .doc h4 { font-size: 15px; margin-top: 22px; } .doc h5, .doc h6 { font-size: 14px; margin: 16px 0 0; }
+  .doc ul, .doc ol { padding-left: 22px; } .doc ul { list-style: disc; } .doc ol { list-style: decimal; } .doc li + li { margin-top: 4px; } .doc blockquote { margin: 0; padding-left: 14px; border-left: 2px solid var(--rail); color: var(--ink-2); }
+  .doc .keys { display: flex; flex-wrap: wrap; gap: 6px 20px; } .doc .keys b { font-weight: 650; }
+  pre { margin: 0; padding: 12px 14px; background: var(--raised); border-radius: 6px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } pre.log { background: none; padding: 16px 20px; }
+
+  @media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 900px) {
+    main { padding: 16px 12px 48px; gap: 16px; } .top { padding: 10px 14px; } .in, .need, .job { padding-left: 14px; padding-right: 14px; } .panel > header { padding: 12px 14px 0; }
+    .heads, .back, .cell .info { display: none; } .cell { padding: 20px 0 0; } .here { display: block; margin-top: 8px; font-size: 13px; color: var(--ink-2); } .grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } .about { padding: 0 14px 10px; } .files { columns: 1; } th, td { padding-right: 10px; }
+    .story > li { grid-template-columns: 42px 20px minmax(0, 1fr); gap: 0 8px; } .story > li.round { padding-left: 70px; } .story > li:not(.round):not(:last-child)::before { left: 59px; }
+  }
 </style>
 </head>
 <body>
 <header class="top">
-  <h1>Software factory</h1>
-  <nav class="tabs" role="tablist" aria-label="Dashboard views">
-    <button class="tab" role="tab" data-tab="overview" aria-controls="v-overview">Overview</button>
-    <button class="tab" role="tab" data-tab="jobs" aria-controls="v-jobs">Jobs</button>
-  </nav>
-  <div id="status" role="status">Connecting…</div>
+  <h1><a href="#/" id="project">Software factory</a></h1>
+  <nav aria-label="Views"><a href="#/" data-view="now">Now</a><a href="#/finished" data-view="finished">Finished</a></nav>
+  <p id="status" role="status">Connecting…</p>
+  <button id="theme" type="button">Theme</button>
 </header>
-<main>
-  <section class="view" id="v-overview" role="tabpanel">
-    <div class="panel"><header><h2>Needs you</h2><span class="sub">escalated jobs and questions</span></header><div class="body" id="ov-needs"></div></div>
-    <div class="panel"><header><h2>Running now</h2><span class="sub">jobs in a working stage</span></header><div class="body" id="ov-run"></div></div>
-    <div class="panel"><header><h2>Waiting for files</h2><span class="sub">queued behind a building job</span></header><div class="body" id="ov-queued"></div></div>
-  </section>
-  <section class="view" id="v-jobs" role="tabpanel">
-    <div class="panel"><header><h2>Jobs</h2><span class="sub">click a job for its files</span></header><div class="body" id="jobs-board"></div></div>
-    <div class="panel" id="job-files" hidden><header><h2 id="job-title"></h2></header><div class="files" id="job-file-list"></div><pre class="doc" id="job-doc"></pre></div>
-  </section>
-</main>
+<main id="view"></main>
+<dialog id="file" aria-labelledby="file-name"><header><h2 id="file-name"></h2><a id="file-raw" target="_blank">As it is</a><button type="button" id="file-close">Close</button></header><div id="file-body"></div></dialog>
 <script>
 const $ = (id) => document.getElementById(id)
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-const LIVE = new Set(['intake', 'spec', 'build', 'gate', 'review', 'approve', 'merging'])
-const STAGE_KEYS = ['intake', 'spec', 'build', 'review', 'approve', 'merge']
-const STAGE_COLOR = { intake: 'var(--s1)', spec: 'var(--s2)', build: 'var(--s3)', review: 'var(--s4)', approve: 'var(--s5)', merge: 'var(--s6)' }
-const fmtS = (s) => { if (s == null) return '–'; const m = Math.round(s / 60); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') }
-const usd = (x) => (x == null ? 'unknown' : '$' + Number(x).toFixed(2))
-const HUMAN = new Set(['needs-human', 'needs-info', 'awaiting-merge'])
-const pill = (stage) => '<span class="pill ' + (LIVE.has(stage) ? 'live' : HUMAN.has(stage) ? 'human' : stage === 'queued' ? 'wait' : 'done') + '">' + esc(stage) + '</span>'
-const reviews = (r) => Object.entries(r || {}).map(([k, v]) => '<span class="' + (v === 'PASS' ? 'pass' : v === 'CHANGES' ? 'changes' : '') + '">' + esc(k) + ' ' + esc(v) + '</span>').join(' · ')
-const bar = (j) => {
-  const total = Object.values(j.stage_seconds || {}).reduce((a, b) => a + b, 0) || 1
-  return '<div class="bar" title="time in each stage">' + STAGE_KEYS.map((k) => '<span style="width:' + (100 * (j.stage_seconds[k] || 0) / total) + '%;background:' + STAGE_COLOR[k] + '"></span>').join('') + '</div>'
-}
-const table = (heads, rows, none) => '<table><thead><tr>' + heads.map((h) => '<th' + (h[1] ? ' class="num"' : '') + '>' + esc(h[0]) + '</th>').join('') + '</tr></thead><tbody>' +
-  (rows.join('') || '<tr><td colspan="' + heads.length + '" class="empty">' + esc(none) + '</td></tr>') + '</tbody></table>'
-const row = (j, cells) => '<tr class="row" data-job="' + esc(j.id) + '">' + cells.map((c) => '<td' + (c[1] ? ' class="' + c[1] + '"' : '') + '>' + c[0] + '</td>').join('') + '</tr>'
-const ident = (j) => '<span class="id">' + esc(j.id) + '</span> ' + esc(j.title)
 
-function render(state) {
-  const jobs = state.jobs
-  if (!Array.isArray(jobs)) { $('status').textContent = 'jobs: ' + (jobs && jobs.error || 'none'); return }
-  $('status').textContent = jobs.filter((j) => LIVE.has(j.stage)).length + ' running · ' + new Date(state.at).toLocaleTimeString()
-  const needs = jobs.filter((j) => HUMAN.has(j.stage))
-  $('ov-needs').innerHTML = table([['Job'], ['Stage'], ['PR']], needs.map((j) => row(j, [[ident(j)], [pill(j.stage)], [j.pr ? '#' + esc(j.pr) : '–']])), 'Nothing waits on you.')
-  const live = jobs.filter((j) => LIVE.has(j.stage))
-  $('ov-run').innerHTML = table([['Job'], ['Stage'], ['Round'], ['Reviews'], ['Time'], ['Stages']],
-    live.map((j) => row(j, [[ident(j)], [pill(j.stage)], [esc(j.round)], [reviews(j.reviews)], [fmtS(j.total_seconds)], [bar(j)]])), 'No job is running.')
-  const queued = jobs.filter((j) => j.stage === 'queued')
-  $('ov-queued').innerHTML = table([['Job'], ['Waiting for']], queued.map((j) => row(j, [[ident(j)], [esc(j.waiting_for)]])), 'No job waits for another.')
-  $('jobs-board').innerHTML = table([['Job'], ['Issue', 1], ['Stage'], ['Round', 1], ['Gate'], ['Reviews'], ['PR', 1], ['Cost', 1], ['Time', 1]],
-    jobs.map((j) => row(j, [[ident(j)], ['#' + esc(j.issue), 'num'], [pill(j.stage)], [esc(j.round), 'num'], [esc(j.gate || '–')], [reviews(j.reviews)],
-      [j.pr ? '#' + esc(j.pr) : '–', 'num'], [usd(j.cost_usd), 'num'], [fmtS(j.total_seconds), 'num']])), 'No jobs yet. Label an issue and run /factory run.')
+// ---- building the page. Everything shown is set as text, never as HTML: titles and files hold other people's words.
+function h(tag, props, ...kids) {
+  const svg = ['svg', 'circle', 'path', 'rect'].includes(tag)
+  const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag)
+  for (const [k, v] of Object.entries(props || {})) if (v != null && v !== false) el.setAttribute(k, v === true ? '' : v)
+  el.append(...kids.flat(9).filter((k) => k != null && k !== false && k !== ''))
+  return el
+}
+// Make the page's nodes like the new ones without replacing them, so focus, open details, a selection and the spinners stay.
+function morph(old, now) {
+  if (old.nodeName !== now.nodeName || (old.dataset && old.dataset.key !== now.dataset.key)) { old.replaceWith(now); return }
+  if (old.nodeType === 3) { if (old.data !== now.data) old.data = now.data; return }
+  for (const a of [...old.attributes]) if (!now.hasAttribute(a.name) && a.name !== 'open') old.removeAttribute(a.name)
+  for (const a of now.attributes) if (old.getAttribute(a.name) !== a.value && !(a.name === 'open' && old.nodeName === 'DETAILS')) old.setAttribute(a.name, a.value)
+  const was = [...old.childNodes], next = [...now.childNodes]
+  next.forEach((n, i) => (was[i] ? morph(was[i], n) : old.append(n)))
+  was.slice(next.length).forEach((n) => n.remove())
+}
+const show = (kids) => { const main = document.createElement('main'); main.id = 'view'; main.append(...kids.flat(9).filter(Boolean)); morph($('view'), main) }
+
+const web = (url) => (/^https?:\/\//.test(url || '') ? url : null)
+const link = (url, text) => (web(url) ? h('a', { href: url, target: '_blank', rel: 'noreferrer' }, text) : text)
+const span = (s) => { // seconds, as said aloud
+  if (s == null) return ''
+  s = Math.max(0, Math.round(s))
+  if (s < 60) return s + ' s'
+  const m = Math.round(s / 60)
+  if (m < 60) return m + ' min'
+  if (m < 1440) return Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '')
+  return Math.floor(m / 1440) + ' d ' + Math.floor((m % 1440) / 60) + ' h'
+}
+const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+const when = (t) => { const d = new Date(t * 1000), today = new Date(); return (d.toDateString() === today.toDateString() ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ') + clock(t) }
+const usd = (x) => (x == null ? 'cost unknown' : '$' + Number(x).toFixed(2))
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's')
+const cap = (s) => s && s[0].toUpperCase() + s.slice(1)
+
+// **bold**, *stress*, code and links within a line
+function inline(text) {
+  const out = []
+  let rest = String(text ?? ''), m
+  const any = /`([^`]+)`|\*\*([^*]+)\*\*|(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>)"']+[^\s<>)"'.,;:])/
+  while ((m = any.exec(rest))) {
+    out.push(rest.slice(0, m.index))
+    out.push(m[1] != null ? h('code', null, m[1]) : m[2] != null ? h('b', null, inline(m[2])) : m[3] != null ? h('em', null, m[3]) : link(m[5] || m[6], m[4] || m[6]))
+    rest = rest.slice(m.index + m[0].length)
+  }
+  return [...out, rest].filter((x) => x !== '')
 }
 
+// The agents' files are Markdown: headings, lists, tables, quotes and code are enough to read them.
+function markdown(text) {
+  const lines = text.replace(/\r/g, '').split('\n'), out = []
+  let i = 0
+  const keys = []
+  while (i < lines.length && /^[A-Z][A-Z -]*:\s*\S/.test(lines[i])) { const [k, ...v] = lines[i++].split(':'); keys.push(h('span', null, cap(k.toLowerCase()) + ': ', h('b', null, v.join(':').trim()))) }
+  if (keys.length) out.push(h('p', { class: 'keys' }, keys))
+  const starts = /^(#{1,6} |\s*([-*]|\d+\.)\s+|>|\||```)/
+  while (i < lines.length) {
+    const l = lines[i]
+    if (!l.trim()) { i++; continue }
+    if (l.startsWith('```')) { const code = []; while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i]); i++; out.push(h('pre', null, code.join('\n'))); continue }
+    const head = /^(#{1,6}) (.*)/.exec(l)
+    if (head) { out.push(h('h' + Math.min(6, head[1].length + 2), null, inline(head[2]))); i++; continue }
+    if (l.startsWith('>')) { const q = []; while (i < lines.length && lines[i].startsWith('>')) q.push(lines[i++].replace(/^> ?/, '')); out.push(h('blockquote', { class: 'quote' }, markdown(q.join('\n')))); continue }
+    if (l.startsWith('|') && /^\|[\s:|-]+\|?\s*$/.test(lines[i + 1] || '')) {
+      const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()), heads = cells(l), rows = []
+      i += 2
+      while (i < lines.length && lines[i].startsWith('|')) rows.push(cells(lines[i++]))
+      out.push(h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, heads.map((c) => h('th', null, inline(c))))), h('tbody', null, rows.map((r) => h('tr', null, r.map((c) => h('td', null, inline(c)))))))))
+      continue
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const items = [], ordered = /^\s*\d+\./.test(l), first = /\d+/.exec(l)
+      while (i < lines.length) {
+        const m = /^(\s*)([-*]|\d+\.)\s+(.*)/.exec(lines[i])
+        if (m) items.push({ depth: m[1].length, text: m[3] })
+        else if (/^\s+\S/.test(lines[i]) && items.length) items[items.length - 1].text += ' ' + lines[i].trim()
+        else break
+        i++
+      }
+      const build = (list, depth) => { const li = []; for (let k = 0; k < list.length;) { let e = k + 1; while (e < list.length && list[e].depth > list[k].depth) e++; li.push(h('li', null, inline(list[k].text), e > k + 1 && build(list.slice(k + 1, e), depth + 1))); k = e } return depth || !ordered ? h('ul', null, li) : h('ol', { start: first[0] }, li) }
+      out.push(build(items, 0)); continue
+    }
+    const para = []
+    while (i < lines.length && lines[i].trim() && (!para.length || !starts.test(lines[i]))) para.push(lines[i++])
+    out.push(h('p', null, inline(para.join(' '))))
+  }
+  return out
+}
+
+// ---- pieces ------------------------------------------------------------------------------------------------------
+const MARK = {
+  done: () => [h('circle', { cx: 10, cy: 10, r: 8.5, fill: 'none', stroke: 'var(--ok)', 'stroke-width': 1.8 }), h('path', { d: 'M6 10.3l2.8 2.8L14.2 7.4', fill: 'none', stroke: 'var(--ok)', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })],
+  now: () => [h('circle', { cx: 10, cy: 10, r: 8, fill: 'none', stroke: 'var(--line)', 'stroke-width': 3 }), h('path', { class: 'spin', d: 'M10 2a8 8 0 0 1 8 8', fill: 'none', stroke: 'var(--go)', 'stroke-width': 3, 'stroke-linecap': 'round' }), h('circle', { cx: 10, cy: 10, r: 3, fill: 'var(--go)' })],
+  you: () => [h('rect', { x: 2.5, y: 2.5, width: 15, height: 15, rx: 2.5, transform: 'rotate(45 10 10)', fill: 'var(--you)' }), h('path', { d: 'M10 5.6v5.2M10 13.9v.1', stroke: 'var(--panel)', 'stroke-width': 2.2, 'stroke-linecap': 'round' })],
+  wait: () => [h('circle', { cx: 10, cy: 10, r: 8.5, fill: 'none', stroke: 'var(--ink-3)', 'stroke-width': 1.8 }), h('path', { d: 'M7.8 7v6M12.2 7v6', stroke: 'var(--ink-3)', 'stroke-width': 2, 'stroke-linecap': 'round' })],
+  stopped: () => [h('circle', { cx: 10, cy: 10, r: 8.5, fill: 'none', stroke: 'var(--bad)', 'stroke-width': 1.8 }), h('path', { d: 'M7 7l6 6M13 7l-6 6', stroke: 'var(--bad)', 'stroke-width': 2, 'stroke-linecap': 'round' })],
+  todo: () => [h('circle', { cx: 10, cy: 10, r: 4.5, fill: 'var(--panel)', stroke: 'var(--rail)', 'stroke-width': 1.6 })],
+}
+MARK.quiet = MARK.you
+const dot = (state) => h('span', { class: 'dot' }, h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' }, MARK[state]()))
+const STATE = { done: 'done', now: 'under way', you: 'waits for you', wait: 'waiting', quiet: 'no sign of work', stopped: 'stopped here', todo: 'not yet' }
+const SIGN = { ok: ' ✓', bad: ' ✕', run: ' …', you: '', '': '' }
+const jobUrl = (id) => '#/job/' + encodeURIComponent(id)
+const say = (d) => h('span', { class: 'nowrap' }, d.label && h('span', { class: 'dim' }, d.label + ': '), h('span', { class: 'say' }, h('span', null, d.say), h('button', { type: 'button', 'data-copy': d.say, 'aria-label': 'Copy ' + d.say }, 'Copy')))
+
+const heads = (steps) => h('div', { class: 'heads' }, steps.map((s) => h('div', { title: s.what }, h('b', null, s.name), h('span', null, s.who))))
+const about = (steps) => h('details', { class: 'about' }, h('summary', null, 'What each step does'), h('dl', null, steps.map((s) => [h('dt', null, s.name), h('dd', null, s.what)])))
+
+function line(j, steps) {
+  const at = steps.findIndex((s) => s.key === j.column), from = j.back ? steps.findIndex((s) => s.key === j.back.from) : -1
+  return [
+    h('p', { class: 'here' }, 'Step ' + (at + 1) + ' of ' + steps.length + ': ' + steps[at].name + (j.back ? '. Round ' + j.round + ' of ' + j.round_limit + ': ' + j.back.text : '')),
+    h('div', { class: 'line' },
+      j.back && h('div', { class: 'back', style: 'grid-column: 3 / ' + (from + 1) }, h('span', null, h('b', null, 'Round ' + j.round + ' of ' + j.round_limit), ': ' + j.back.text)),
+      j.cells.map((c, i) => h('div', { class: 'cell ' + c.state, style: 'grid-column: ' + (i + 1) }, dot(c.state),
+        h('div', { class: 'info', 'aria-label': steps[i].name + ': ' + STATE[c.state] },
+          c.seconds != null && h('div', { class: 'time' }, span(c.seconds)),
+          h('div', { class: 'notes' }, c.notes.map(([t, tone]) => h('span', { class: tone === 'risk' ? 'bad' : tone || null }, t + (SIGN[tone] || '')))))))),
+  ]
+}
+const facts = (j) => [j.risk && h('span', { class: j.risk === 'high' ? 'bad' : null }, cap(j.risk) + ' risk'), j.pr && h('span', null, link(j.pr_url, 'Pull request #' + j.pr)), h('span', { title: 'What its Claude agents would cost at API prices. Workers are billed by opencode.' }, usd(j.cost)), h('span', { title: 'Time agents, workers and tests were at it' }, span(j.worked) + ' of work')]
+const live = (j) => !['merged', 'rejected'].includes(j.stage)
+const working = (j) => live(j) && !j.needs && j.stage !== 'queued'
+const nowText = (j, at) => h('p', { class: 'says' }, inline(j.text), ' ', working(j) && j.since && h('b', null, span(at - j.since) + ' so far'), working(j) && j.usual && h('span', { class: 'dim' }, ' (a full run usually takes ' + span(j.usual) + ')'))
+
+function jobBlock(j, steps, at) {
+  if (j.error) return h('article', { class: 'job', 'data-key': j.id }, h('h3', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'trouble' }, 'This job could not be read (' + j.error + '). Its stage is ' + j.stage + '.'))
+  return h('article', { class: 'job', 'data-key': j.id },
+    h('header', null, h('h3', null, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title)), h('p', { class: 'meta' }, facts(j))),
+    nowText(j, at), j.queue && h('p', { class: 'held' }, j.queue), line(j, steps))
+}
+
+function need(j, at) {
+  const n = j.needs, waits = ['awaiting-merge', 'needs-human', 'needs-info'].includes(j.stage) && j.since
+  return h('article', { class: 'need', 'data-key': j.id },
+    h('p', { class: 'what' }, n.what, waits && h('span', { class: 'ago' }, ' Waiting ' + span(at - j.since) + '.')), h('h3', null, h('a', { href: j.id ? jobUrl(j.id) : null }, h('span', { class: 'no' }, '#' + j.issue), j.title)),
+    n.why.length > 0 && h('ul', { class: 'why' }, n.why.map((w) => h('li', null, inline(w)))),
+    n.check.length > 0 && h('div', { class: 'check' }, h('b', null, 'The factory could not check this. Look at it yourself first:'), h('ul', { class: 'why' }, n.check.map((w) => h('li', null, inline(w))))),
+    h('div', { class: 'do' }, n.do.map((d) => (d.say ? say(d) : link(d.open, d.label))), n.file && h('a', { href: fileUrl(j.id, n.file) }, 'Read ' + n.file)))
+}
+
+const panel = (title, sub, ...body) => h('section', { class: 'panel' }, h('header', null, h('h2', null, title), sub && h('p', null, sub)), h('div', { class: 'in' }, body))
+const trouble = (part, what) => part && part.error && h('p', { class: 'trouble' }, what + ' could not be read: ' + part.error)
+
+// ---- the overview ------------------------------------------------------------------------------------------------
+function overview(s) {
+  const jobs = Array.isArray(s.jobs) ? s.jobs : [], going = jobs.filter(live), next = Array.isArray(s.next) ? s.next : []
+  const held = next.filter((i) => i.state === 'you').map((i) => ({ issue: i.issue, title: i.title, needs: { what: 'Someone changed this issue after it was labelled.', why: [i.why], check: [], do: [{ say: '/factory ok ' + i.issue, label: 'Once you have read it' }] } }))
+  const needs = [...jobs.filter((j) => j.needs), ...held]
+  const done = jobs.filter((j) => !live(j)).sort((a, b) => (b.ended || 0) - (a.ended || 0)).slice(0, 4)
+  return [
+    trouble(s.jobs, 'The jobs'),
+    needs.length ? h('section', { class: 'panel needs', 'aria-label': 'Needs you' }, needs.map((j) => need(j, s.at))) : jobs.length > 0 && h('p', { class: 'calm' }, 'Nothing needs you right now.'),
+    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Workflow'), h('p', null, s.busy + ' of ' + plural(s.places, 'place') + ' busy')), heads(s.steps), about(s.steps),
+      going.length ? going.map((j) => jobBlock(j, s.steps, s.at)) : h('p', { class: 'job dim' }, jobs.length ? 'No job is under way. Type /factory run in Claude to start what is up next.' : 'No jobs yet. Put the ' + s.label + ' label on an issue, then type /factory run in Claude.')),
+    h('div', { class: 'grid' }, h('div', null, tests(s), workers(s)), h('div', null, upNext(s),
+      done.length > 0 && panel('Finished lately', h('a', { href: '#/finished' }, 'See all'), h('ul', { class: 'rows' }, done.map((j) => h('li', null, h('div', { class: 'two' }, h('a', { href: jobUrl(j.id) }, '#' + j.issue + ' ' + j.title), outcome(j)), h('small', null, j.stage === 'rejected' ? inline(j.text.replace(/^Rejected: /, '')) : (j.ended ? when(j.ended) + ' · ' : '') + usd(j.cost)))))))),
+  ]
+}
+const outcome = (j) => (j.stage === 'merged' ? h('span', { class: 'ok nowrap' }, 'Merged ✓') : h('span', { class: 'bad nowrap' }, 'Rejected ✕'))
+function upNext(s) {
+  const n = s.next, rows = Array.isArray(n) ? n.filter((i) => i.state !== 'you') : []
+  return panel('Up next', 'Labelled ' + s.label + ', not started', trouble(n, 'The issues'), n.loading ? h('p', { class: 'dim' }, 'Asking the issue tracker…') : !n.error && !rows.length ? h('p', { class: 'dim' }, 'No labelled issue is waiting.') :
+    h('ul', { class: 'rows' }, rows.map((i) => h('li', null, h('div', null, h('span', { class: 'no' }, '#' + i.issue), i.title), h('small', null, i.state === 'blocked' ? cap(i.why) : s.busy < s.places ? 'Ready: the next /factory run starts it' : 'Ready: starts when a place is free')))))
+}
+function tests(s) {
+  const q = Array.isArray(s.tests) ? s.tests : [], name = (id) => { const j = (Array.isArray(s.jobs) ? s.jobs : []).find((x) => x.id === id); return j ? '#' + j.issue : id }
+  const who = (e) => (e.job ? h('a', { href: jobUrl(e.job) }, 'Job ' + name(e.job)) : e.kind === 'ci' ? 'CI run of ' + e.project : 'Another run in ' + e.project)
+  return panel('Test queue', 'One heavy test run at a time on this machine', trouble(s.tests, 'The test queue'), !q.length ? h('p', { class: 'dim' }, 'Free: no tests are running.') :
+    h('ul', { class: 'rows' }, q.map((e, i) => h('li', null, h('div', { class: 'two' }, h('span', null, who(e)), h('span', { class: i ? 'dim nowrap' : 'run nowrap' }, (i ? 'waiting ' : 'running ') + span(s.at - e.since))), h('small', null, e.what)))))
+}
+function workers(s) {
+  const w = s.workers
+  if (!w) return null
+  if (w.error) return panel('Workers', null, trouble(w, 'The workers'))
+  const issue = (id) => (Array.isArray(s.jobs) ? s.jobs : []).find((j) => j.id === id)
+  return panel('Workers', 'Models in opencode that build small tasks',
+    w.tasks.length ? h('ul', { class: 'rows' }, w.tasks.map((t) => h('li', null, h('div', { class: 'two' }, h('span', null, t.title), h('span', { class: 'run nowrap' }, span(t.started ? s.at - t.started : 0))), h('small', null, [t.worker, t.model, issue(t.job) && 'for #' + issue(t.job).issue].filter(Boolean).join(' · '))))) : h('p', { class: 'dim' }, 'No task is being built right now.'),
+    models(w))
+}
+const models = (w) => w.models.length > 0 && h('div', { class: 'scroll', style: 'margin-top: 14px' }, h('table', null,
+  h('thead', null, h('tr', null, h('th', null, 'Model'), ['Accepted', 'Sent back', 'Failed', 'Per task'].map((t) => h('th', { class: 'r' }, t)))),
+  h('tbody', null, w.models.map((m) => h('tr', null, h('td', null, m.model), h('td', { class: 'r' }, m.accepted), h('td', { class: 'r' }, m.sent_back), h('td', { class: 'r' }, m.failed), h('td', { class: 'r' }, m.tries ? span(m.seconds / m.tries) : ''))))))
+
+// ---- finished ------------------------------------------------------------------------------------------------------
+function finished(s) {
+  const all = (Array.isArray(s.jobs) ? s.jobs : []).filter((j) => !live(j) && !j.error).sort((a, b) => (b.ended || 0) - (a.ended || 0)), merged = all.filter((j) => j.stage === 'merged')
+  if (!all.length) return [h('p', { class: 'calm' }, 'No job has finished yet.')]
+  const priced = merged.filter((j) => j.cost != null), mean = (l, f) => l.reduce((a, j) => a + f(j), 0) / l.length
+  const figure = (n, t) => h('div', null, h('b', null, n), h('span', null, t))
+  return [
+    h('section', { class: 'panel figures', 'aria-label': 'Totals' }, figure(merged.length, 'merged'), figure(all.length - merged.length, 'rejected'),
+      priced.length > 0 && figure(usd(mean(priced, (j) => j.cost)), 'Claude cost per merged job'), merged.length > 0 && figure(span(mean(merged, (j) => j.worked)), 'of work per merged job'),
+      merged.length > 0 && figure(merged.filter((j) => j.round === 1).length + ' of ' + merged.length, 'merged after one round')),
+    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Finished jobs')), h('div', { class: 'in scroll' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, 'Job'), h('th', null, 'Outcome'), ['Rounds', 'Work', 'Waited for you', 'Cost', 'Ended'].map((t) => h('th', { class: 'r' }, t)))),
+      h('tbody', null, all.map((j) => h('tr', null, h('td', null, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title), j.stage === 'rejected' && h('small', { class: 'dim', style: 'display: block' }, inline(j.text.replace(/^Rejected: /, '')))),
+        h('td', null, outcome(j)), h('td', { class: 'r' }, j.round || ''), h('td', { class: 'r' }, span(j.worked)), h('td', { class: 'r' }, j.waited ? span(j.waited) : ''), h('td', { class: 'r' }, usd(j.cost)), h('td', { class: 'r' }, j.ended ? when(j.ended) : ''))))))),
+    s.workers && !s.workers.error && s.workers.models.length > 0 && h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Workers'), h('p', null, 'How each model did in this project')), h('div', { class: 'in' }, models(s.workers))),
+  ]
+}
+
+// ---- one job -------------------------------------------------------------------------------------------------------
+const fileUrl = (id, f) => jobUrl(id) + '/file/' + f.split('/').map(encodeURIComponent).join('/')
+const TASK = { ready: ['Waiting for a worker', ''], claimed: ['Being built', 'run'], done: ['With the foreman', ''], foreman: ['Built by the foreman', ''], merged: ['Accepted ✓', 'ok'], blocked: ['Blocked', 'bad'], cancelled: ['Cancelled', ''] }
+function story(j) {
+  const out = []
+  let round = 0
+  for (const e of j.events) {
+    if (e.round > 1 && e.round !== round) out.push(h('li', { class: 'round' }, 'Round ' + e.round))
+    round = Math.max(round, e.round)
+    const state = !e.to && live(j) ? (j.needs ? 'you' : e.step === 'queued' ? 'wait' : 'now') : e.tone === 'bad' ? 'stopped' : 'done'
+    out.push(h('li', null, h('time', null, clock(e.from)), dot(state), h('div', null,
+      h('h3', null, inline(e.title)), h('span', { class: 'meta' }, e.by.length > 0 && h('span', null, e.by.join(', ')), (e.worked > 0 || !e.to) && !['merged', 'rejected'].includes(e.step) && h('span', null, span(e.worked)), e.cost != null && h('span', null, usd(e.cost))),
+      e.points.length > 0 && h('ul', { class: 'points' }, e.points.map((p) => h('li', { class: p.tone ? 't-' + p.tone : null }, inline(p.text), p.seconds != null && h('span', { class: 'dim' }, ' in ' + span(p.seconds)), p.kept && h('span', { class: 'dim' }, ' earlier, on the same content'),
+        p.file && [' ', h('a', { href: fileUrl(j.id, p.file) }, 'Read it')], (p.more || []).length > 0 && h('ul', { class: 'asked' }, p.more.map((t) => h('li', null, inline(t))))))),
+      e.files.length > 0 && h('p', { class: 'chips' }, e.files.map((f) => h('a', { href: fileUrl(j.id, f) }, f))))))
+  }
+  return h('ol', { class: 'story' }, out)
+}
+
+// Who worked when, on one time line. Stretches in which nothing ran are folded, or a night would flatten the work.
+function gantt(j) {
+  const bars = j.lanes.flatMap((l) => l.bars)
+  if (!bars.length) return null
+  const busy = []
+  for (const b of [...bars].sort((a, c) => a.from - c.from)) { const last = busy[busy.length - 1]; if (last && b.from - last[1] < 600) last[1] = Math.max(last[1], b.to); else busy.push([b.from, b.to]) }
+  const narrow = innerWidth < 900, GAP = 3, total = busy.reduce((a, [x, y]) => a + y - x, 0) || 1, room = 100 - GAP * (busy.length - 1)
+  let left = 0
+  const parts = busy.map(([a, b]) => { const p = { a, b, left, width: room * (b - a) / total }; left += p.width + GAP; return p })
+  const x = (t) => { const p = parts.find((q) => t <= q.b) || parts[parts.length - 1]; return p.left + (Math.min(Math.max(t, p.a), p.b) - p.a) / ((p.b - p.a) || 1) * p.width }
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 240, 480].map((m) => m * 60).find((m) => total / m <= (narrow ? 4 : 9)) || 86400
+  const ticks = []
+  for (const p of parts) for (let t = Math.ceil(p.a / step) * step; t <= p.b; t += step) if (!ticks.length || x(t) - x(ticks[ticks.length - 1]) > (narrow ? 16 : 5)) ticks.push(t)
+  const folds = parts.slice(1).map((p, i) => ({ left: p.left - GAP, text: 'Nothing ran for ' + span(p.a - parts[i].b) }))
+  const fold = () => folds.map((f) => h('span', { class: 'gap', style: 'left: ' + f.left + '%; width: ' + GAP + '%', 'data-tip': f.text }))
+  const kinds = [['agent', 'Claude agent'], ['worker', 'Worker in opencode'], ['test', 'Tests and scripts']].filter(([k]) => j.lanes.some((l) => l.kind === k))
+  return h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Who worked when'), h('p', { class: 'legend' }, kinds.map(([k, t]) => h('span', null, h('i', { class: 'k-' + k }), t)))),
+    h('div', { class: 'in' }, h('div', { class: 'gantt' }, j.lanes.map((l) => [h('div', { class: 'name' }, l.name), h('div', { class: 'lane' }, fold(), l.bars.map((b) => {
+      const text = l.name + (b.text ? ': ' + b.text : ''), time = clock(b.from) + ' to ' + (b.tone === 'now' ? 'now' : clock(b.to)) + ', ' + span(b.to - b.from) + (b.tone === 'bad' ? ', did not work out' : '')
+      return h('button', { type: 'button', class: 'bar k-' + l.kind + (b.tone === 'bad' ? ' bad' : ''), style: 'left: ' + x(b.from) + '%; width: ' + (x(b.to) - x(b.from)) + '%', 'data-tip': time, 'data-tip-b': text, 'aria-label': text + '. ' + time })
+    }))]), h('div'), h('div', { class: 'ticks' }, ticks.map((t) => h('span', { class: x(t) < 2 ? 'first' : x(t) > 97 ? 'last' : null, style: 'left: ' + x(t) + '%' }, clock(t)))))))
+}
+
+function jobPage(j, s) {
+  if (!j) return [h('p', { class: 'calm' }, 'Reading the job…')]
+  const cost = Math.max(...j.agents.map((a) => a.cost), 0.01)
+  return [
+    h('p', { class: 'crumb' }, h('a', { href: live(j) ? '#/' : '#/finished' }, live(j) ? 'Now' : 'Finished'), ' / ', j.id),
+    j.needs && h('section', { class: 'panel needs' }, need(j, j.at)),
+    h('section', { class: 'panel' }, h('div', { class: 'job big' }, h('h1', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'meta' }, facts(j)), nowText(j, j.at), j.queue && h('p', { class: 'held' }, j.queue)), h('div', { style: 'border-top: 1px solid var(--line)' }), heads(s.steps), h('div', { class: 'job' }, line(j, s.steps))),
+    h('div', { class: 'cols' },
+      panel('What happened', null, story(j)),
+      h('div', { class: 'side' },
+        panel('Links', null, h('dl', { class: 'facts' },
+          h('dt', null, 'Issue'), h('dd', null, link(j.issue_url, '#' + j.issue), j.tickets.length > 0 && ', with ' + j.tickets.map((t) => '#' + t).join(', ')), j.pr && [h('dt', null, 'Change'), h('dd', null, link(j.pr_url, 'Pull request #' + j.pr))],
+          h('dt', null, 'Branch'), h('dd', { class: 'mono' }, j.branch), j.worktree && [h('dt', null, 'Folder'), h('dd', { class: 'mono' }, j.worktree)], h('dt', null, 'Started'), h('dd', null, when(j.started)), j.waited > 0 && [h('dt', null, 'Waited for you'), h('dd', null, span(j.waited))])),
+        j.agents.length > 0 && panel('Cost by agent', 'At API prices', h('table', { class: 'costs' }, h('tbody', null, j.agents.map((a) => h('tr', null, h('td', null, a.name, h('div', { class: 'dim' }, a.model)), h('td', { class: 'barcell' }, h('i', { style: 'width: ' + 100 * a.cost / cost + '%' })), h('td', { class: 'r' }, a.unpriced ? 'no price' : usd(a.cost)))))), j.tasks.length > 0 && h('p', { class: 'dim', style: 'margin-top: 8px' }, 'Workers are not in this: opencode bills them.')),
+        panel('All files', null, h('ul', { class: 'files' }, j.files.map((f) => h('li', null, h('a', { href: fileUrl(j.id, f) }, f))))))),
+    gantt(j),
+    j.tasks.length > 0 && h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Worker tasks'), h('p', null, 'The small pieces the foreman split the build into')), h('div', { class: 'in scroll' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, 'Task'), h('th', null, 'State'), h('th', null, 'Model'), ['Tries', 'Sent back', 'Time'].map((t) => h('th', { class: 'r' }, t)))),
+      h('tbody', null, j.tasks.map((t) => h('tr', null, h('td', null, t.title, t.after.length > 0 && t.state === 'ready' && h('div', { class: 'dim' }, 'After: ' + t.after.join('; ')), t.failure && h('div', { class: 'bad' }, t.failure)), h('td', { class: 'nowrap ' + (TASK[t.state] || ['', ''])[1] }, (TASK[t.state] || [t.state])[0]), h('td', null, t.model || ''), h('td', { class: 'r' }, t.tries || ''), h('td', { class: 'r' }, t.sent_back || ''), h('td', { class: 'r' }, t.tries ? span(t.seconds) : ''))))))),
+  ]
+}
+
+// ---- what is open, and keeping it fresh -------------------------------------------------------------------------------
+let state = null, job = null, failed = null, opened = null
+function route() {
+  const p = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
+  if (p[0] === 'finished') return { view: 'finished' }
+  if (p[0] === 'job' && p[1]) return { view: 'job', id: p[1], file: p[2] === 'file' ? p.slice(3).join('/') : null }
+  return { view: 'now' }
+}
+function draw() {
+  const r = route()
+  document.querySelectorAll('nav a').forEach((a) => (a.dataset.view === r.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')))
+  if (failed) $('status').textContent = failed
+  if (!state) return
+  const needs = Array.isArray(state.jobs) ? state.jobs.filter((j) => j.needs).length + (Array.isArray(state.next) ? state.next.filter((i) => i.state === 'you').length : 0) : 0
+  $('project').textContent = state.project + ' factory'
+  document.title = (needs ? '(' + needs + ') ' : '') + state.project + ' factory'
+  if (!failed) $('status').textContent = 'Updated ' + new Date(state.at * 1000).toLocaleTimeString([], { hour12: false })
+  if (!getSelection().isCollapsed && $('view').contains(getSelection().anchorNode)) return // someone is copying text
+  show(r.view === 'finished' ? finished(state) : r.view === 'job' ? (job && job.missing ? [h('p', { class: 'calm' }, 'There is no job ' + r.id + '.')] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
+}
 async function load() {
+  const r = route()
   try {
-    const res = await fetch('/api/state', { cache: 'no-store' })
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    render(await res.json())
-  } catch (e) { $('status').textContent = 'api/state: ' + e.message + ' (is factory-dashboard running?)' }
+    const get = async (u) => { const res = await fetch(u, { cache: 'no-store' }); if (res.status === 404) return { missing: true }; if (!res.ok) throw new Error('HTTP ' + res.status); return res.json() }
+    const [s, j] = await Promise.all([get('/api/state'), r.view === 'job' ? get('/api/job/' + encodeURIComponent(r.id)) : null])
+    state = s; job = j; failed = null
+  } catch (e) { failed = 'No answer from the dashboard server. Is factory-dashboard still running?' }
+  draw()
 }
+async function openFile() {
+  const r = route(), box = $('file')
+  if (!r.file) { opened = null; if (box.open) box.close(); return }
+  const key = r.id + '/' + r.file
+  if (opened === key) return
+  opened = key
+  const url = '/jobs/' + encodeURIComponent(r.id) + '/' + r.file.split('/').map(encodeURIComponent).join('/')
+  const res = await fetch(url, { cache: 'no-store' }), text = res.ok ? await res.text() : 'This file could not be read (HTTP ' + res.status + ').'
+  if (opened !== key) return
+  $('file-name').textContent = r.file
+  $('file-raw').href = url
+  $('file-body').replaceChildren(r.file.endsWith('.md') && res.ok ? h('div', { class: 'doc' }, markdown(text)) : h('pre', { class: 'log' }, text))
+  if (!box.open) box.showModal()
+  box.scrollTop = 0
+}
+const back = () => { const r = route(); if (r.file) location.replace(jobUrl(r.id)) } // replaced, so Back does not open the file again
+$('file').addEventListener('close', back)
+$('file').addEventListener('click', (e) => { if (e.target === $('file')) $('file').close() })
+$('file-close').addEventListener('click', () => $('file').close())
+let last = location.hash
+addEventListener('hashchange', () => { const was = last.split('/file/')[0], is = location.hash.split('/file/')[0]; last = location.hash; openFile(); if (was !== is) { scrollTo(0, 0); draw(); load() } })
 
-async function openFile(job, name) {
-  const res = await fetch('/jobs/' + encodeURIComponent(job) + '/' + name.split('/').map(encodeURIComponent).join('/'), { cache: 'no-store' })
-  $('job-doc').textContent = res.ok ? await res.text() : name + ': HTTP ' + res.status
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-copy]')
+  if (!b) return
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied' } catch { b.textContent = 'Select it' }
+  setTimeout(() => { b.textContent = 'Copy' }, 1500)
+})
+const tip = h('div', { id: 'tip', hidden: true })
+document.body.append(tip)
+function hint(el, x, y) {
+  if (!el) { tip.hidden = true; return }
+  tip.replaceChildren(...[el.dataset.tipB && h('b', null, el.dataset.tipB), el.dataset.tip].filter(Boolean))
+  tip.hidden = false
+  tip.style.left = Math.min(x + 12, innerWidth - tip.offsetWidth - 8) + 'px'
+  tip.style.top = (y + 18 + tip.offsetHeight > innerHeight ? y - tip.offsetHeight - 10 : y + 18) + 'px'
 }
-async function openJob(id) {
-  $('job-files').hidden = false
-  $('job-title').textContent = id
-  const names = ['issue.md', 'intake.md', 'spec.md', 'build.md', 'decision.md', 'job.json']
-  const rounds = await (await fetch('/jobs/' + encodeURIComponent(id) + '/', { cache: 'no-store' })).text()
-  for (const m of rounds.matchAll(/href="(round-\d+)\/"/g)) for (const f of ['checks.md', 'fixed-check.md', 'review-code.md', 'review-ux.md', 'review-ui.md', 'review-security.md', 'full-checks.md', 'merge-failed.md']) names.push(m[1] + '/' + f)
-  const have = []
-  for (const n of names) { const r = await fetch('/jobs/' + encodeURIComponent(id) + '/' + n, { method: 'HEAD' }); if (r.ok) have.push(n) }
-  $('job-file-list').innerHTML = have.map((n) => '<button data-file="' + esc(n) + '">' + esc(n) + '</button>').join('')
-  $('job-file-list').onclick = (e) => { const f = e.target.dataset && e.target.dataset.file; if (f) openFile(id, f) }
-  if (have.length) openFile(id, have.includes('build.md') ? 'build.md' : have[0])
-}
+document.addEventListener('pointermove', (e) => hint(e.target.closest && e.target.closest('[data-tip]'), e.clientX, e.clientY))
+document.addEventListener('focusin', (e) => { const el = e.target.closest('[data-tip]'), r = el && el.getBoundingClientRect(); hint(el, r && r.left, r && r.top) })
 
-function show(tab) {
-  document.querySelectorAll('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === tab)))
-  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === 'v-' + tab))
-}
-document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => show(t.dataset.tab)))
-document.addEventListener('click', (e) => { const tr = e.target.closest && e.target.closest('tr.row'); if (tr) { show('jobs'); openJob(tr.dataset.job) } })
-show('overview'); load(); setInterval(load, 5000)
+const themes = ['auto', 'light', 'dark'], NAMES = { auto: 'Theme: auto', light: 'Theme: light', dark: 'Theme: dark' }
+let theme = 'auto'
+try { theme = localStorage.getItem('factory-theme') || 'auto' } catch {}
+function dress() { theme === 'auto' ? document.documentElement.removeAttribute('data-theme') : document.documentElement.setAttribute('data-theme', theme); $('theme').textContent = NAMES[theme] || NAMES.auto }
+$('theme').addEventListener('click', () => { theme = themes[(themes.indexOf(theme) + 1) % 3]; try { localStorage.setItem('factory-theme', theme) } catch {} dress() })
+dress()
+
+load().then(openFile)
+setInterval(() => { if (!document.hidden) load() }, 5000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load() })
 </script>
 </body>
 </html>

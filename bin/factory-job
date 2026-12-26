@@ -73,6 +73,7 @@ import repeats  # noqa: E402
 import research  # noqa: E402
 import taskqueue  # noqa: E402
 import tracker as trackers  # noqa: E402
+import transcripts  # noqa: E402
 from common import Refused, run  # noqa: E402
 
 try:
@@ -234,26 +235,8 @@ def quote(text):
 
 
 def not_startable(tree, prs, jobs):
-    """Why this issue can't be built now as one PR, or None.
-
-    A spec is a parent of at most MAX_TICKETS tickets, startable when every
-    open blocker of its tickets is one of its own tickets and, where the
-    project sets labels.ticket_ready, every ticket carries that label.
-    """
-    if why := trackers.shape_problem(tree, MAX_TICKETS, LABELS.get("ticket_ready")):
-        return why
-    own = {tree["number"]} | {t["number"] for t in tree["tickets"]}
-    blockers = trackers.open_blockers(tree)
-    if blockers:
-        return f"blocked by {', '.join(f'#{n}' for n in blockers)}"
-    parent = {tree["parent"]["number"]} if tree["parent"] else set()
-    for number, named in prs:
-        if named & (own | parent):
-            return f"PR #{number} is already building it"
-    for j in jobs:
-        if j["stage"] not in TERMINAL and own & {j["issue"], *j["tickets"]}:
-            return f"job {j['id']} is already building it"
-    return None
+    """Why this issue can't be built now as one PR, or None."""
+    return trackers.not_startable(tree, prs, [j for j in jobs if j["stage"] not in TERMINAL], MAX_TICKETS, LABELS.get("ticket_ready"))
 
 
 def closing_line(job):
@@ -332,20 +315,7 @@ def replied_since_question(issue):
 
 
 def transcripts_dir():
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
-    return config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(REPO))
-
-
-def prompt_text(transcript):
-    """The agent's prompt: the first user message, which attachments may precede.
-    Leaves the open transcript just after it."""
-    entry = next((e for e in map(json.loads, iter(transcript.readline, "")) if e["type"] == "user"), None)
-    if entry is None:
-        return ""
-    content = entry["message"]["content"]
-    if isinstance(content, str):
-        return content
-    return " ".join(b.get("text", "") for b in content if isinstance(b, dict))
+    return transcripts.folder(REPO)
 
 
 def cost_usd(job):
@@ -354,47 +324,14 @@ def cost_usd(job):
 
     A cost never goes down. Transcripts belong to one Claude login and are deleted after a while, so a later look, or one from
     another login, can find fewer of them than the job was priced from.
-
-    Claude Code writes each subagent's messages, with model and token usage, to
-    <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. Every
-    factory prompt starts with `Job folder: <path>`, which ties a transcript to
-    its job across sessions.
     """
-    needle = f"Job folder: {job_dir(job['id'])}/"
-    prices = CONFIG["prices_usd_per_mtok"]
     total, seen = 0.0, False
     unpriced = set()
-    for path in transcripts_dir().glob("*/subagents/agent-*.jsonl"):
-        with path.open() as f:
-            if needle not in prompt_text(f):
-                continue
-            seen = True
-            usage_by_message = {}
-            for line in f:
-                entry = json.loads(line)
-                msg = entry.get("message")
-                if entry.get("type") == "assistant" and isinstance(msg, dict) and msg.get("usage"):
-                    usage_by_message[msg["id"]] = (msg["model"], msg["usage"])
-        for model, u in usage_by_message.values():
-            tokens = (u.get("input_tokens", 0) + u.get("output_tokens", 0)
-                      + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
-            if tokens == 0:
-                continue
-            if model not in prices:
-                unpriced.add(model)
-                continue
-            p = prices[model]
-            prompt = tokens - u.get("output_tokens", 0)
-            if p.get("long") and prompt > p["long"]["above"]:
-                p = p["long"]
-            split = u.get("cache_creation") or {}
-            write_1h = split.get("ephemeral_1h_input_tokens", 0)
-            write_5m = u.get("cache_creation_input_tokens", 0) - write_1h
-            total += (u.get("input_tokens", 0) * p["input"]
-                      + u.get("output_tokens", 0) * p["output"]
-                      + write_5m * p["cache_write_5m"]
-                      + write_1h * p["cache_write_1h"]
-                      + u.get("cache_read_input_tokens", 0) * p["cache_read"]) / 1e6
+    for messages in transcripts.job_usage(REPO, job_dir(job["id"])):
+        seen = True
+        cost, missing = transcripts.price(messages, CONFIG["prices_usd_per_mtok"])
+        total += cost
+        unpriced |= missing
     recorded = job.get("cost_usd")
     if not seen:
         return recorded if recorded or job["stage"] == "intake" else None  # at intake no agent may have run yet
@@ -660,6 +597,12 @@ def has_workers():
     return bool(set(CONFIG["workers"]["sources"]) - {"claude"})
 
 
+def reached(job, step):
+    """Note when the job got to a step: its stages, and `full` for the run of every suite, which happens inside `review`.
+    Only the dashboard reads it; nothing here decides by it."""
+    job.setdefault("steps", []).append({"step": step, "round": job["round"], "at": now()})
+
+
 def advance(job, stage):
     old = job["stage"]
     require(stage in TRANSITIONS.get(old, set()) or (stage == "merged" and old not in TERMINAL),
@@ -899,6 +842,7 @@ def advance(job, stage):
         envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
 
     job["stage"] = stage
+    reached(job, stage)
     job["ended"] = now() if stage in TERMINAL | WAITING else None
     return job
 
@@ -940,6 +884,7 @@ def cmd_create(number):
         "intake": None, "agents": None, "gate": None, "reviews": {}, "waiting_for": None,
         "cost_usd": 0.0, "started": now(), "ended": None,
     }
+    reached(job, "intake")
     try:
         write_issue_md(job)
     except Refused:
@@ -1147,6 +1092,8 @@ def cmd_full(job):
     require(not changes, f"reviews want CHANGES: {', '.join(changes)}")
     job_id = job["id"]
     if full_checks(job) != "PASS":
+        reached(job, "full")
+        save(job)
         gate, conflict, _ = synced_gate(job, "full")
         job = sync(load(job_id))
         if job["stage"] != "review":

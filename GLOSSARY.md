@@ -27,6 +27,10 @@ review is not routed. The spec's `## Screens` names them.
 **Reference design**: what the built screens are compared with: a folder of images, or a command that saves them. With one,
 each Look comes as a **pair**, `<screen>@<width>.reference.png` and `<screen>@<width>.built.png`.
 
+**Step**: one of the eight places on the dashboard's line from issue to merge: intake, spec, build, gate, review, full run, approve, merge.
+A job's stage says what may happen to it next; its step says where on the line it is. They differ where one stage holds two steps (the
+full run happens in the stage `review`) and where a job waits (a queued job stands at build).
+
 **Queued**: the stage of a job whose spec names a file that a building job's spec also names. It holds no place and
 waits until that job ends.
 

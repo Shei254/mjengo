@@ -58,18 +58,21 @@ def main(argv):
     job_id = envsetup.job_id_of(repo, cwd)
     env = envsetup.job_env(repo, job_id, cfg["worktree"]["isolate"])
 
-    def run(suite):
-        return suite, checks.run_check(suite["command"], cwd, suite.get("timeout_minutes") or full["timeout_minutes"],
-                                       runner=cfg["checks"]["runner"], env=env, kind=suite.get("kind", "command"),
-                                       cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"],
-                                       wait_minutes=cfg["checks"]["wait_minutes"],
-                                       who=f"{Path(repo).name} {job_id or ''}: {suite['name']}")
+    progress = checks.Progress([s["name"] for s in suites])
+
+    def run(item):
+        index, suite = item
+        return suite, progress.run(index, lambda: checks.run_check(
+            suite["command"], cwd, suite.get("timeout_minutes") or full["timeout_minutes"],
+            runner=cfg["checks"]["runner"], env=env, kind=suite.get("kind", "command"),
+            cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"], wait_minutes=cfg["checks"]["wait_minutes"],
+            who=f"{Path(repo).name} {job_id or ''}: {suite['name']}"))
 
     if full["parallel"] and len(suites) > 1:
         with ThreadPoolExecutor(max_workers=len(suites)) as pool:
-            results = list(pool.map(run, suites))
+            results = list(pool.map(run, enumerate(suites)))
     else:
-        results = map(run, suites)
+        results = map(run, enumerate(suites))
     failed = False
     for suite, res in results:
         print(f"== {suite['name']}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"

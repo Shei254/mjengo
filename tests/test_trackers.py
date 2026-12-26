@@ -395,6 +395,7 @@ def test_a_job_on_markdown_issues_and_a_local_bare_repo_runs_to_a_local_merge(lo
     mod.cmd_merge(mod.load(job["id"]))
     after = project.job(job["id"])
     assert after["stage"] == "merged" and after["pr"] is None and after["merged_sha"] == git(project.path, "rev-parse", "main")
+    assert [s["step"] for s in after["steps"]] == ["intake", "spec", "build", "gate", "review", "full", "approve", "merging", "merged"]
     assert (project.path / "f.txt").read_text() == "work\n" and (project.path / "moved.txt").exists()
     assert git(project.origin, "rev-parse", "main") == after["merged_sha"]  # the base was pushed to origin
     assert git(project.path, "branch", "--list", job["branch"]) == "" and not wt.exists()

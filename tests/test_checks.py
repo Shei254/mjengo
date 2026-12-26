@@ -117,3 +117,16 @@ def test_every_script_compiles():
     for script in sorted(p for p in BIN.iterdir() if p.is_file() and p.name != "test-queue"):
         subprocess.run([sys.executable, "-m", "py_compile", str(script)], check=True)
     assert json.loads((BIN.parent / "hooks" / "hooks.json").read_text())["hooks"]["SubagentStop"]
+
+
+def test_progress_never_stops_a_check(tmp_path, monkeypatch):
+    from types import SimpleNamespace as Result
+    done = Result(exit_code=1, seconds=2, cached=False)
+    monkeypatch.setenv("MJENGO_PROGRESS", str(tmp_path / "gone" / "running.json"))
+    assert checks.Progress(["a"]).run(0, lambda: done) is done
+    path = tmp_path / "running.json"
+    path.write_text('{"mode": "full"}')
+    monkeypatch.setenv("MJENGO_PROGRESS", str(path))
+    checks.Progress(["a", "b"]).run(0, lambda: done)
+    assert json.loads(path.read_text()) == {"mode": "full", "checks": [{**json.loads(path.read_text())["checks"][0], "name": "a", "state": "done", "exit": 1,
+                                                                       "seconds": 2, "kept": False}, {"name": "b", "state": "waiting"}]}

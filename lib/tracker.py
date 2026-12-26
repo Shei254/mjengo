@@ -97,6 +97,28 @@ def open_blockers(tree):
     return sorted({b["number"] for i in [tree, *tree["tickets"]] for b in i["blockedBy"]["nodes"] if b["state"] == "OPEN"} - own)
 
 
+def not_startable(tree, prs, building, max_tickets, ticket_ready=None):
+    """Why this issue can't be built now as one PR, or None. `building`: the jobs that have not ended.
+
+    A spec is a parent of at most max_tickets tickets, startable when every open blocker of its tickets is one of its own
+    tickets and, where the project sets labels.ticket_ready, every ticket carries that label.
+    """
+    if why := shape_problem(tree, max_tickets, ticket_ready):
+        return why
+    own = {tree["number"]} | {t["number"] for t in tree["tickets"]}
+    blockers = open_blockers(tree)
+    if blockers:
+        return f"blocked by {', '.join(f'#{n}' for n in blockers)}"
+    parent = {tree["parent"]["number"]} if tree["parent"] else set()
+    for number, named in prs:
+        if named & (own | parent):
+            return f"PR #{number} is already building it"
+    for j in building:
+        if own & {j["issue"], *j["tickets"]}:
+            return f"job {j['id']} is already building it"
+    return None
+
+
 def closes(body):
     """Issue numbers GitHub closes when a PR with this body merges."""
     return {int(n) for n in re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", body or "", re.I)}

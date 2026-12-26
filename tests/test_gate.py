@@ -67,3 +67,23 @@ def test_hook_blocks_a_builder_whose_round_checks_fail_and_passes_a_green_one(pr
     Path(job["worktree"], "answer.txt").write_text("ok\n")
     git(job["worktree"], "commit", "-q", "-am", "fix")
     assert project.run("factory-gate", "--hook", stdin=event).returncode == 0
+
+
+def test_while_the_checks_run_a_file_says_which_one_is_on_and_then_it_is_gone(load, project):
+    seen = "cp ../../jobs/001-a/round-1/running.json ../../seen.json; env > ../../env.txt"  # both outside the worktree
+    project.config(checks={"round": {"targets": [{"name": "first", "match": ["*"], "command": "true"}, {"name": "second", "match": ["*"], "command": seen}]}})
+    git(project.path, "add", "-f", ".factory/config.json")
+    git(project.path, "commit", "-q", "-m", "config")
+    git(project.path, "push", "-q", "origin", "main")
+    job = _branch_with(project, "001-a", {"a.txt": "x\n"})
+    project.make_job("001-a", stage="gate", round=1, worktree=False)
+    git(job["worktree"], "push", "-q", "origin", job["branch"])
+    rd = project.jobs / "001-a" / "round-1"
+    rd.mkdir()
+    res = project.run("factory-gate", "001-a")
+    log = (rd / "checks.log").read_text()
+    assert "GATE: PASS" in (rd / "checks.md").read_text(), res.stderr + log
+    said = json.loads((project.path / ".factory" / "seen.json").read_text())
+    assert said["mode"] == "round" and [(c["name"], c["state"]) for c in said["checks"]] == [("first", "done"), ("second", "running")]
+    assert "MJENGO_PROGRESS" not in (project.path / ".factory" / "env.txt").read_text()  # the checks themselves are not told of it
+    assert not (rd / "running.json").exists()
