@@ -65,7 +65,7 @@ def main(argv):
         index, suite = item
         return suite, progress.run(index, lambda: checks.run_check(
             suite["command"], cwd, suite.get("timeout_minutes") or full["timeout_minutes"],
-            runner=cfg["checks"]["runner"], env=env, kind=suite.get("kind", "command"),
+            runner=cfg["checks"]["runner"], env=env, kind=suite.get("kind", "command"), name=suite["name"],
             cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"], wait_minutes=cfg["checks"]["wait_minutes"],
             who=f"{Path(repo).name} {job_id or ''}: {suite['name']}"))
 
@@ -77,13 +77,13 @@ def main(argv):
     failed, not_run = False, []
     for suite, res in results:
         if res.infra:
-            print(f"== {suite['name']}: not run after {res.seconds}s\n   {suite['command']}\n"
+            print(f"== {suite['name']}: not run after {res.waited or res.seconds}s\n   {suite['command']}\n"
                   + "\n".join("   " + line for line in res.output.rstrip().splitlines()[-10:]))
             not_run.append(suite["name"])
             if not full["parallel"]:
                 break  # the next one would wait as long again
             continue
-        print(f"== {suite['name']}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"
+        print(f"== {suite['name']}: exit {res.exit_code} {checks.took(res)}"
               f"\n   {suite['command']}")
         if res.exit_code:
             failed = True

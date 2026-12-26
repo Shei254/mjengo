@@ -706,7 +706,7 @@ def setup(cfg, tid, token, by=None):
         beating.start()
         try:
             for folder, command in envsetup.setup_commands(t["worktree"], cfg["worktree"]):
-                res = checks.run_check(command, folder, SETUP_MINUTES, runner="local", kind="unit",
+                res = checks.run_check(command, folder, SETUP_MINUTES, runner="local", kind="unit", name="installing dependencies",
                                        wait_minutes=cfg["checks"]["wait_minutes"])
                 if res.exit_code:
                     return res.exit_code, f"{command}: exit {res.exit_code}\n{res.output}"

@@ -11,8 +11,10 @@ from pathlib import Path
 import common
 
 ENTRY = re.compile(r"(?P<project>.*?), started \d\d:\d\d, pid (?P<pid>\d+): (?P<what>.*)", re.S)
-MARKER = re.compile(r"^: > \S+; ")  # what lib/runners.py puts in front, to know when the command itself began
-VALUE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|\S+)\s*")
+MARKER = re.compile(r"^: (?:(?P<name>'[^']*'|[^\s>]+) )?> \S+; ")  # lib/runners.py puts it in front, to know when the command itself began
+MIXED = "a check of the factory"  # a run from before its name was in front, cut before the part that tells the checks apart
+VALUE = re.compile(r"(?!-?Dtest=)(?:-D[\w.]+|\b[A-Za-z_][A-Za-z0-9_]*)=(?:\"[^\"]*\"|'[^']*'|\S+)\s*")  # -Dtest= only names tests
+PLACE = re.compile(r"^cd (?:'/[^']*'|\"/[^\"]*\"|/\S*) (?:&&|;) ")
 LENGTH = 200  # bin/test-queue cuts a command here
 
 
@@ -74,6 +76,8 @@ def job_in(text, worktrees, jobs):
 
 def named(command, cfg):
     """What to call a run: the name its check has in the settings, or its command without the values it sets, which may be secret."""
+    if (m := MARKER.match(command)) and m["name"]:
+        return m["name"].strip("'")
     command = MARKER.sub("", command)
     known = {c["name"] for c in [*cfg["checks"]["full"]["commands"], *cfg["checks"]["round"]["targets"]]
              if (own := c["command"].split("{files}")[0].replace("\n", " ")) and command.startswith(own[:len(command)])
@@ -81,12 +85,12 @@ def named(command, cfg):
     if len(known) == 1:
         return known.pop()
     if known:
-        return "tests"  # cut before the part that tells them apart
+        return MIXED
     if cfg["worktree"]["setup"] and command.startswith(cfg["worktree"]["setup"]):
         return "installing dependencies"
     if "factory-task-check" in command:
         return "a worker task's tests"
-    command = VALUE.sub("", command).strip()
+    command = VALUE.sub("", PLACE.sub("", command)).strip()
     return command if len(command) <= 80 else command[:79] + "…"
 
 
@@ -104,12 +108,12 @@ def entry(path, repo, cfg, jobs):
         cwd = ""
     worktrees = common.worktrees_dir(repo)
     job = job_in(cwd + "/", worktrees, jobs) or job_in(m["what"], worktrees, jobs)
-    return {"project": m["project"], "job": job, "kind": "job" if job else "ci" if "/_work/" in cwd else "other",
+    return {"pid": int(m["pid"]), "project": m["project"], "job": job, "kind": "job" if job else "ci" if "/_work/" in cwd else "other",
             "what": named(m["what"], cfg), "since": since}
 
 
 def entries(repo, cfg, jobs):
-    """[{"project", "job", "kind": job, ci or other, "what", "since"}], the holder first; empty when the queue is free."""
+    """[{"pid", "project", "job", "kind": job, ci or other, "what", "since"}], the holder first; empty when the queue is free."""
     waiting = folder() / "waiting"
     found = [entry(folder() / "holder", repo, cfg, jobs)]
     later = [entry(p, repo, cfg, jobs) for p in (waiting.iterdir() if waiting.is_dir() else [])]

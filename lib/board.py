@@ -24,7 +24,7 @@ AGENTS = {"intake": "Intake", "spec-writer": "Spec writer", "researcher": "Resea
 WORK_OF = {"intake": ("intake",), "spec": ("spec-writer", "researcher"), "build": ("builder", "foreman", "researcher"),
            "review": ("reviewer-",), "approve": ("approver",)}
 REVIEWS = {"code": "code", "ux": "UX", "ui": "UI", "security": "security"}
-SUITE_LINE = re.compile(r"^== (.+): exit (\d+) in (\d+)s( \(kept result)?", re.M)
+SUITE_LINE = re.compile(r"^== (.+): exit (\d+) in (\d+)s(?: after (\d+)s of waiting)?( \(kept result)?", re.M)
 
 
 # ---- the agents' files ---------------------------------------------------------------------------------------------
@@ -100,8 +100,8 @@ def union(spans):
 
 
 def suites(log):
-    """[{"name", "exit", "seconds", "kept"}] of a gate's log."""
-    return [{"name": n, "exit": int(code), "seconds": int(s), "kept": bool(kept)} for n, code, s, kept in SUITE_LINE.findall(log or "")]
+    """[{"name", "exit", "seconds", "waited", "kept"}] of a gate's log."""
+    return [{"name": n, "exit": int(code), "seconds": int(s), "waited": int(w or 0), "kept": bool(kept)} for n, code, s, w, kept in SUITE_LINE.findall(log or "")]
 
 
 def alive(pid, word):
@@ -113,12 +113,14 @@ def alive(pid, word):
 
 
 def usual_full_run(folders):
-    """The middle of the latest full runs' seconds, or None before there was one."""
+    """The middle of the latest full runs' seconds, without their waits in the test queue, or None before there was one."""
     runs = []
     for f in (p for folder in folders for p in folder.glob("round-*/*-checks.md")):
         m = re.search(r"factory-full-checks passed in (\d+)s", f.read_text(errors="replace"))
-        if m and int(m.group(1)) >= LONG_RUN:
-            runs.append((f.stat().st_mtime, int(m.group(1))))
+        log = f.with_suffix(".log")
+        took = int(m.group(1)) - sum(s["waited"] for s in suites(log.read_text(errors="replace") if log.exists() else "")) if m else 0
+        if took >= LONG_RUN:
+            runs.append((f.stat().st_mtime, took))
     last = sorted(s for _, s in sorted(runs)[-5:])
     return last[len(last) // 2] if last else None
 
@@ -679,7 +681,7 @@ class Job:
         rd = f"round-{v['round']}"
         verdict = head(self.text(f"{rd}/{name}.md")).get("GATE")
         points = [{"text": f"{s['name']}: {'failed' if s['exit'] else 'passed'}", "tone": "bad" if s["exit"] else "ok",
-                   "seconds": None if s["kept"] else s["seconds"], "kept": s["kept"]} for s in suites(self.text(f"{rd}/{name}.log"))]
+                   "seconds": None if s["kept"] else s["seconds"], "waited": s["waited"], "kept": s["kept"]} for s in suites(self.text(f"{rd}/{name}.log"))]
         return {"title": f"{title} {'passed' if verdict == 'PASS' else 'failed' if verdict else 'running'}", "tone": {"PASS": "ok", "FAIL": "bad"}.get(verdict, ""),
                 "points": points, "files": self._have(f"{rd}/{name}.md", f"{rd}/{name}.log")}
 

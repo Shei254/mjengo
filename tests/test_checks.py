@@ -121,7 +121,7 @@ def test_every_script_compiles():
 
 def test_progress_never_stops_a_check(tmp_path, monkeypatch):
     from types import SimpleNamespace as Result
-    done = Result(exit_code=1, seconds=2, cached=False)
+    done = Result(exit_code=1, seconds=2, waited=0, cached=False)
     monkeypatch.setenv("MJENGO_PROGRESS", str(tmp_path / "gone" / "running.json"))
     assert checks.Progress(["a"]).run(0, lambda: done) is done
     path = tmp_path / "running.json"

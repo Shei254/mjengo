@@ -24,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.5.1 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.6.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
@@ -98,6 +98,11 @@ The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factor
 each job stands, and what is up next. A job's own page tells what happened in it, who worked when and what it cost.
 
 ![The dashboard: three jobs that need a person, and each job on the line of steps from intake to merge](docs/dashboard.png)
+
+The Tests view shows what runs and waits on this machine, marks a run that is slow against its own history or may hang, and lists the
+slowest checks and test files.
+
+![The Tests view: a run past its usual time marked slow, the worker tasks that wait and what for, and the slowest checks](docs/dashboard-tests.png)
 
 On a public repository anyone can open an issue, so the `factory` label approves its text only as it stood when you added the
 label. If someone who can't label issues edits it or comments on their own issue later, the factory waits until you have read it.

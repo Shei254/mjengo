@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.5.1 (2026-12-27)
+## 0.6.0 (2026-12-27)
+
+**Added**
+
+- The dashboard has a **Tests** view, so that a slow or stuck run is easy to spot. It shows the run that holds this machine's test queue against the time that
+  command usually takes, how much processor and memory it uses, and who waits; then the project's slowest checks, its slowest test files and
+  the latest runs on the machine, each with its wait. A run is marked slow when it takes clearly longer than it did in its last 20 runs, and a run that has
+  hardly used the processor for three minutes is marked as one that may hang. The job it belongs to says so too.
+- The worker tasks that wait are listed with what they wait for, next to those being built or being checked.
 
 **Fixed**
 
@@ -10,6 +18,8 @@
 - `factory-wait <output file>`: how the builder and the foreman wait for a test run that went to the background. Until now they wrote their own loops, and one that
   looked for a line that never came kept waiting after the run was over. It returns at least every four and a half minutes, so an agent's prompt cache doesn't
   run out while it waits.
+- The time of a check no longer includes its wait in the test queue: a suite of 90 seconds could be shown as 20 minutes. The wait is given apart.
+- A check has its own name in the test queue. Before, the queue cut long commands, and checks with the same beginning looked alike.
 - The dashboard says when a job waits for another job's full run, instead of "no sign of work".
 
 **Changed**

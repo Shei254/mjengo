@@ -137,7 +137,7 @@ def main(argv):
         index, (name, command, minutes) = item
         return commands[index], progress.run(index, lambda: checks.run_check(
             command, cwd, minutes or rconf["timeout_minutes"],
-            runner=cfg["checks"]["runner"], env=env, kind=kinds.get(name, "command"),
+            runner=cfg["checks"]["runner"], env=env, kind=kinds.get(name, "command"), name=name,
             cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"],
             wait_minutes=cfg["checks"]["wait_minutes"], who=f"{Path(repo).name} {job_id}: {name}"))
 
@@ -149,13 +149,13 @@ def main(argv):
         results = map(run, enumerate(commands))  # lazily, one after the other
     for (name, command, _), res in results:
         if res.infra:
-            print(f"== {name}: not run after {res.seconds}s\n   {command}\n"
+            print(f"== {name}: not run after {res.waited or res.seconds}s\n   {command}\n"
                   + "\n".join("   " + line for line in res.output.rstrip().splitlines()[-10:]))
             not_run.append(name)
             if not rconf["parallel"]:
                 break  # the next one would wait as long again
             continue
-        print(f"== {name}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"
+        print(f"== {name}: exit {res.exit_code} {checks.took(res)}"
               f"\n   {command}")
         if res.exit_code:
             failed = True
