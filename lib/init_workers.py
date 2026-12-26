@@ -207,7 +207,7 @@ def add(repo, answers, force=False):
     script = folder / "start.sh"
     script.write_text((common.plugin_root() / "examples" / "start-workers.sh").read_text())
     script.chmod(0o755)
-    config.write_text(json.dumps(raw, indent=2) + "\n")  # last: the queue is on only once its files are there
+    config.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n")  # last: the queue is on only once its files are there
     start = shlex.join([str(script), str(common.plugin_root())])
     session = re.sub(r"[^A-Za-z0-9_-]+", "-", repo.name).strip("-") + "-workers"
     return {"written": [".factory/config.json"] + [FOLDER + n for n in FILES], "start": start,

@@ -137,9 +137,12 @@ def test_a_yes_turns_the_queue_on_and_the_rest_of_the_config_stays(repo, opencod
 def test_the_settings_a_project_already_has_are_kept(repo, opencode):
     opencode()
     (repo / ".factory" / "config.json").write_text(json.dumps(
-        {"workers": {"lease_minutes": 45}, "protected_paths": [".factory/config.json", "scripts/x.sh"]}))
+        {"workers": {"lease_minutes": 45}, "protected_paths": [".factory/config.json", "scripts/x.sh"],
+         "agent_notes": {"builder": "Prüfe → alles"}}, ensure_ascii=False))
     W.add(repo, {"models": [{"model": GO}]})
-    raw = json.loads((repo / ".factory" / "config.json").read_text())
+    text = (repo / ".factory" / "config.json").read_text()
+    raw = json.loads(text)
+    assert "Prüfe → alles" in text  # not \\u escapes: the diff shows only what changed
     assert raw["workers"] == {"lease_minutes": 45, "sources": ["claude", "opencode"]}
     assert raw["protected_paths"] == [".factory/config.json", "scripts/x.sh", ".factory/workers/"]
 
