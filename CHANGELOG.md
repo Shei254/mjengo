@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2 (2026-12-26)
+
+**Added**
+
+- `/factory init` asks whether cheaper models in opencode may build parts of a job (experimental; no is the default). It lists your
+  opencode's models with what happens to the code they are sent, and writes the ranking, the opencode config and a start script. In a
+  project that is already set up, `/factory init workers` asks only this.
+
+**Fixed**
+
+- The example opencode config lets no worker read `.env` files, download with curl or wget, or open files outside the project. If you
+  copied the old one, add its new `read`, `external_directory` and `.env` rules to yours.
+
 ## 0.2.1 (2026-12-26)
 
 **Fixed**

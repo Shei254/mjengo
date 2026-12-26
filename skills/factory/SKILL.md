@@ -13,6 +13,7 @@ user; never work around it.
 
 ```
 /factory init         set the project up: reads the repository, asks, writes `.factory/config.json`
+/factory init workers  only the question about opencode workers, in a project that is already set up
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      run one issue now
 /factory merge <n>    merge an approved job: catch up with the base, run every suite, merge exactly that commit
@@ -272,7 +273,8 @@ the conversation. Never run the project's tools yourself except through `factory
 
 1. **Read.** Run `factory-init detect`. It prints JSON: `proposal` (an answer for every setting), `evidence` (what it
    found for each), `stacks` and `notes`. If `.factory/config.json` already exists, say so and ask whether to start
-   over before going on (the write needs `--force`).
+   over (the write needs `--force`) or only to set up the opencode workers. For the workers alone, and for
+   `/factory init workers`, do the **Workers** round and step 4, and nothing else.
 2. **Ask, in rounds.** For each round, show the proposal with its evidence in a few lines, then ask the user to confirm or
    change it, with the AskUserQuestion tool where it fits (one question per setting, the proposal as the first option,
    marked recommended; the user can always type another answer). Never decide for them, and never invent a command
@@ -313,18 +315,37 @@ the conversation. Never run the project's tools yourself except through `factory
    - **Merging**: "Who merges an approved job?" You, with `/factory merge <n>` (default), or the factory itself, with nobody
      looking, once every suite and the PR's required checks pass. The answer goes to `write` as `"merge_auto": true|false`.
    - **Limits**: concurrency (jobs at once) and max rounds.
+   - **Workers** (experimental, docs/workers.md): run `factory-init workers`. When its `error` is set, say in one line why there
+     is nothing to choose, and go on. Otherwise ask "Let cheaper models in opencode build parts of a job?", default no. Say
+     with the question that a foreman then splits each job into small tasks for them and reviews what comes back; that a small job
+     costs more this way, not less; that the project's code is sent to the models they choose; and that they start the
+     workers themselves, in a terminal of their own. On a yes, ask:
+     1. **Which models**, best first. Offer only `not kept` ones as recommended, with each model's `note`. Before the user picks
+        one marked `kept`, `unknown` or `may train`, say what its note says; for a private project advise against `unknown` and
+        `may train`. The notes were read on `data_checked`: give the `data_pages` and ask the user to check them, for terms change.
+     2. **How many tasks at once** per model (`slots`): 1 for a free model, 3 for another.
+     3. **Files workers must never read**: `secrets` lists git-ignored names that look like it; ask for others. `.env` files are
+        always blocked. Say that the block works by file name: it stops a worker that opens the file, not a search through
+        the whole folder, so production secrets don't belong in the project's folder.
+     When `unfinished_jobs` lists any, tell the user to finish them first: a job that is building would switch from the builder to
+     the foreman halfway. `written` lists files that are there already; replacing them needs the user's yes and `--force`.
 3. **Write.** Put the confirmed answers, in the shape of `proposal`, on the stdin of `factory-init write` (add `--force`
    only after the user agreed to replace a file). It validates them against docs/config.md, writes
    `.factory/config.json`, and adds `.factory/jobs/` and `.factory/worktrees/` to `.gitignore`. If it refuses, show the
    message and ask again about that setting. For a markdown tracker tell the user that issues are files they commit, and that
    `factory-issue create` makes one (docs/config.md, "Trackers and code hosts").
-4. **Labels.** When the tracker is GitHub, ask whether to create the three labels the factory uses (the queue label,
+4. **Workers.** Only on a yes: put `{"models": [{"model": "...", "slots": 1}], "secrets": ["..."]}` on the stdin of
+   `factory-init workers-add`. It turns the queue on in `.factory/config.json` and writes `ranking.json`, `opencode.json` and
+   `start.sh` in `.factory/workers/`. Give the user its `start_in_tmux` command to run once these files are on the base branch,
+   and say that without a running session the foreman builds each task itself after `workers.fallback_minutes`. Never start
+   opencode for them.
+5. **Labels.** When the tracker is GitHub, ask whether to create the three labels the factory uses (the queue label,
    needs-info and needs-human); if yes run `factory-init labels`. A markdown tracker has none to create.
-5. **Dry check.** Run `factory-init check` (Bash `run_in_background`: it can outlast Bash's limit). It runs each check
+6. **Dry check.** Run `factory-init check` (Bash `run_in_background`: it can outlast Bash's limit). It runs each check
    command once on the base branch through the chosen runner (a remote one needs its host reachable). Report which pass and, for each failure, its last lines:
    a command that fails on the untouched base is wrong or needs setup (`worktree.setup`), and the user should fix it
    before the first job.
-6. End by telling the user to review `.factory/config.json` and `.gitignore` and get them onto the base branch before the first
+7. End by telling the user to review `.factory/config.json`, `.gitignore` and any `.factory/workers/` files, and get them onto the base branch before the first
    `/factory run` (through a pull request when the base takes no direct push). On any other branch the factory has its settings
    only while that branch is checked out. Don't commit for them; if they ask you to, say this before you make a branch. Then
    `/factory run` builds the issues labeled with the label.

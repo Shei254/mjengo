@@ -22,13 +22,13 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.2.1 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.2.2 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
 | --- | --- |
 | In it | GitHub Issues or markdown files as the ticket tracker; pull requests on GitHub, or a merge into the local base; checks on this machine or on ssh hosts; reviews that look at screenshots |
-| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). The workers have built one small job in the pilot, the retro none, and `/factory init` doesn't offer them |
+| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). The workers have built one small job in the pilot; `/factory init` asks about them, and no is the default. The retro has built none and isn't offered |
 | Not in it | macOS, GitHub merge queues, code hosts other than GitHub |
 
 ## Requirements
@@ -61,7 +61,7 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 
 ## Set a project up
 
-`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, and ends by running each check command once on the base branch. By hand, the same is:
+`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them, and whether cheaper models in opencode may build parts of a job), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
    `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it on the base branch.
@@ -107,7 +107,7 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | `docs/companions.md` | the optional companion plugin |
 | `docs/workers.md` | the worker add-on (experimental): queue, ranking, guards, the opencode prompt |
 | `docs/retro.md` | the retro add-on (experimental) |
-| `workers/`, `examples/opencode-agents.json`, `examples/ranking.json` | the worker playbook and brief template, the prompt, an opencode config and a ranking to copy |
+| `workers/`, `examples/opencode-agents.json`, `examples/ranking.json`, `examples/start-workers.sh` | the worker playbook and brief template, the prompt, and the opencode config, ranking and start script `/factory init` fills in |
 
 ## Develop it
 

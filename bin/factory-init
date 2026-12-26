@@ -14,6 +14,11 @@ Usage:
                                         reachable (--force writes it anyway); prints the check
   factory-init companions               print the companion plugin: source, licence, install commands, tested commit, and whether
                                         this project has it switched on (the answer is written by `write`, as "companions": true|false)
+  factory-init workers                  print what the opencode workers question needs (experimental, docs/workers.md): is opencode
+                                        there, its models with what happens to the code they are sent, git-ignored files that
+                                        look like secrets, unfinished jobs; writes nothing
+  factory-init workers-add [--force]    stdin: {"models": [{"model", "slots"}], "secrets": [names]}; turn the task queue on in
+                                        .factory/config.json and write .factory/workers/; prints how to start the workers
   factory-init check                    run each configured check command once on the base branch, through the local
                                         runner, and say which pass
 
@@ -30,6 +35,7 @@ import common  # noqa: E402
 import companions  # noqa: E402
 import detect  # noqa: E402
 import init_config  # noqa: E402
+import init_workers  # noqa: E402
 import runners  # noqa: E402
 import scheduler  # noqa: E402
 
@@ -40,7 +46,7 @@ def main(argv):
     cmd, rest = argv[0], argv[1:]
     try:
         repo = common.repo_root()
-        if cmd in ("detect", "write", "check"):
+        if cmd in ("detect", "write", "workers-add", "check"):
             common.require_platform()
         if cmd == "detect" and not rest:
             print(json.dumps(detect.detect(repo), indent=2))
@@ -69,6 +75,10 @@ def main(argv):
                               "tested_sha": companions.TESTED_SHA, "install": companions.INSTALL,
                               "install_from_marketplace": companions.INSTALL_FROM_MARKETPLACE,
                               "enabled": companions.enabled(cfg), "uses": companions.USES}, indent=2))
+        elif cmd == "workers" and not rest:
+            print(json.dumps(init_workers.survey(repo), indent=2))
+        elif cmd == "workers-add" and set(rest) <= {"--force"}:
+            print(json.dumps(init_workers.add(repo, json.load(sys.stdin), force="--force" in rest), indent=2))
         elif cmd == "labels" and not rest:
             cfg = common.load_config(repo, validate=False)
             if cfg["tracker"]["type"] != "github":

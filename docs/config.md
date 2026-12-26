@@ -43,7 +43,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
 | `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, `{"folder": ...}`, or `{"command": ...}` that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |
-| `workers.sources` | `["claude"]` | Who builds. `"opencode"` turns on the worker add-on (experimental): the task queue and the foreman agent ([workers.md](workers.md), ADR 0010 and 0018). With Claude alone, a queued job writes its `plan.md` while it waits. |
+| `workers.sources` | `["claude"]` | Who builds. `"opencode"` turns on the worker add-on (experimental): the task queue and the foreman agent ([workers.md](workers.md), ADR 0010 and 0018). `/factory init workers` sets it up. With Claude alone, a queued job writes its `plan.md` while it waits. |
 | `workers.lease_minutes` | `20` | A worker's claim runs out this long after its last heartbeat; the task is then free again. |
 | `workers.max_minutes` | `60` | One claim lasts at most this long, heartbeats or not. |
 | `workers.max_attempts` | `3` | Failed attempts a task gets before it is blocked for the foreman. |
