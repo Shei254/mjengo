@@ -6,6 +6,8 @@ that every check and reviewer agrees on, ready for you to merge, or comes to you
 merge by itself too, once you turn that on. One PR per issue; up to `concurrency` jobs at once, each in its own git worktree.
 
 - **Intake** (Opus) decides whether the issue is worth building and at what scope.
+- **Researcher** (Sonnet) runs only when one of the others lacks a fact from outside the project, such as what an API returns. It
+  gets the question, never your code, and answers with an official source ([docs/research.md](docs/research.md)).
 - **Spec-writer** (Opus) writes testable acceptance criteria and the list of files the job will change.
 - **Builder** (Sonnet) writes the code test-first and opens the draft PR.
 - **Gate** (a script) runs the tests the change touches. A red build never reaches a reviewer.
@@ -22,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.2.3 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.3.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |

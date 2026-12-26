@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+**Added**
+
+- A researcher. When intake, the spec writer or the builder lacks a fact from outside the project, it asks, and the researcher looks it up in
+  official sources: at most five questions at a time and two passes a job. It sees the questions only, never your code. The findings go on
+  the issue with their links. When there is no official answer and the work depends on it, the job asks you before anything is built.
+  On by default; `"research": {"enabled": false}` turns it off ([docs/research.md](docs/research.md)).
+
 ## 0.2.3 (2026-12-26)
 
 **Fixed**

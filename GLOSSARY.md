@@ -68,6 +68,13 @@ parent issue of at most `max_tickets` tickets that is labeled for the factory.
 **Code host**: where a job's branch becomes a change: a GitHub pull request, or, with none, a merge into the local base
 after approval.
 
+**Researcher**: the agent that looks facts from outside the project up on the web for a job. It is given the questions only, never the code or
+the issue, and answers each with an official source or as not found. It never makes a product decision.
+_Avoid_: calling an agent that reads the project's own code a researcher
+
+**Research pass**: one set of questions an agent of the job asked and the **Researcher**'s findings for it. Not a **Round**: a job keeps its
+stage and its round while one runs.
+
 **Worker source**: somewhere extra coding capacity comes from, besides the builder agent: today opencode sessions, an experimental
 add-on. `workers.sources` lists them.
 
