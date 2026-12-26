@@ -1,5 +1,5 @@
 {
-  "_doc": "An opencode config for the factory's workers (docs/workers.md). One subagent per model; the model names are examples, use the ones your opencode lists. The permissions keep a worker to its worktree's own tools: no pushes, no GitHub, no downloads, no .env files, and no reading outside the project except the task queue's folder. The last rule that matches wins. Add your project's other secret files to read and bash. Start opencode with this as OPENCODE_CONFIG_CONTENT.",
+  "_doc": "An opencode config for the factory's workers (docs/workers.md). One subagent per model; the model names are examples, use the ones your opencode lists. The permissions keep a worker to its worktree's own tools: no pushes, no GitHub, no web, no downloads with curl or wget, no .env files, and no reading outside the project except the task queue's folder. The last rule that matches wins. Add your project's other secret files to read and bash. Start opencode with this as OPENCODE_CONFIG_CONTENT.",
   "permission": {
     "bash": {
       "*": "allow",
@@ -40,7 +40,9 @@
     "external_directory": {
       "*": "deny",
       "~/.local/state/mjengo/*": "allow"
-    }
+    },
+    "webfetch": "deny",
+    "websearch": "deny"
   },
   "lsp": false,
   "formatter": false,

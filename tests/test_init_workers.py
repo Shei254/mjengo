@@ -159,6 +159,7 @@ def test_workers_are_kept_from_pushing_from_secrets_and_from_the_rest_of_the_dis
     assert list(p["read"]).index("*.env.example") > list(p["read"]).index("*.env.*")
     assert p["read"]["*push-credentials.json"] == p["read"]["*secrets/*"] == "deny"
     assert p["external_directory"] == {"*": "deny", "~/.local/state/mjengo/*": "allow"}
+    assert p["webfetch"] == p["websearch"] == "deny"  # opencode allows both unless told not to
 
 
 @pytest.mark.parametrize("answers, message", [
