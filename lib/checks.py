@@ -7,9 +7,12 @@ machine-wide test queue, or on a remote host with a free slot. With a cache fold
 run again.
 """
 
+import json
 import os
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import runners
@@ -55,6 +58,44 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
     if cache:
         cache.put(key, res, command, kind, cwd)
     return res
+
+
+# ---- which check is on, for the dashboard ------------------------------------------------------------------
+
+
+class Progress:
+    """Says in the file $MJENGO_PROGRESS names which of a run's checks are done and which is on. The gate makes that file and
+    takes it away; without one nothing is written. It is only ever shown, so a file that can't be written stops no check."""
+
+    def __init__(self, names):
+        path = os.environ.pop("MJENGO_PROGRESS", None)  # not for the checks themselves, which may run a factory's scripts
+        self.path = Path(path) if path else None
+        self._lock = threading.Lock()  # checks can run side by side
+        self.checks = [{"name": n, "state": "waiting"} for n in names]
+        self._write()
+
+    def run(self, index, call):
+        """call()'s Result, with this check marked as on while it runs."""
+        self._set(index, state="running", at=time.time())
+        res = call()
+        self._set(index, state="done", exit=res.exit_code, seconds=res.seconds, kept=res.cached)
+        return res
+
+    def _set(self, index, **what):
+        with self._lock:
+            self.checks[index].update(what)
+            self._write()
+
+    def _write(self):
+        if not self.path:
+            return
+        try:
+            head = json.loads(self.path.read_text())
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({**head, "checks": self.checks}))
+            tmp.replace(self.path)
+        except (OSError, ValueError):
+            pass
 
 
 # ---- the whole-suite key: a clean tree that passed every suite ---------------------------------------------

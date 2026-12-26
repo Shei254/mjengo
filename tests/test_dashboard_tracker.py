@@ -1,46 +1,139 @@
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
 import pytest
 
 import common
+import tracker
+from conftest import PLUGIN
 
 
-def test_stage_times_split_the_job_by_the_files_each_stage_wrote(load, project, tmp_path):
+@pytest.fixture
+def dash(load, project, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    project.config(tracker={"type": "markdown"}, code_host={"type": "none"})
     mod = load("factory-dashboard", project)
-    d = tmp_path / "job"
-    (d / "round-1").mkdir(parents=True)
-    t0 = 1_700_000_000
-    marks = {"intake.md": 60, "spec.md": 180, "round-1/checks.md": 480, "round-1/review-code.md": 600,
-             "decision.md": 660}
-    for name, offset in marks.items():
-        p = d / name
-        p.write_text("x")
-        import os
-        os.utime(p, (t0 + offset, t0 + offset))
-    job = {"started": mod.iso(t0), "ended": mod.iso(t0 + 700), "stage": "merged"}
-    assert mod.stage_times(d, job) == {"intake": 60, "spec": 120, "build": 300, "review": 120, "approve": 60, "merge": 40}
+    mod.setup()
+    return mod
 
 
-def test_collect_jobs_lists_each_job_and_skips_unreadable_ones(load, project):
-    mod = load("factory-dashboard", project)
-    project.make_job("001-a", stage="build", worktree=False, waiting_for=None)
-    project.make_job("002-b", stage="queued", worktree=False, waiting_for="001-a")
+def wait_for(section):
+    for _ in range(250):
+        if section.get() != {"loading": True}:
+            return section.get()
+        time.sleep(0.02)
+    raise AssertionError("the section never came")
+
+
+def test_every_job_is_listed_an_unreadable_one_left_out_and_a_broken_one_named(dash, project):
+    project.make_job("001-a", stage="build", worktree=False, round=1)
+    project.make_job("002-b", stage="queued", worktree=False, waiting_for="001-a: src/x.py")
+    project.make_job("004-d", stage="build", worktree=False, round="two")
     (project.jobs / "003-bad").mkdir()
     (project.jobs / "003-bad" / "job.json").write_text("{nope")
-    jobs = mod.collect_jobs(project.jobs)
-    assert [j["id"] for j in jobs] == ["001-a", "002-b"]
-    assert jobs[1]["waiting_for"] == "001-a" and jobs[1]["stage"] == "queued"
+    rows = {j["id"]: j for j in dash.jobs_section()}
+    assert list(rows) == ["001-a", "002-b", "004-d"]
+    assert rows["002-b"]["text"] == "It waits for the job for #1, which changes the same file: src/x.py."
+    assert rows["004-d"]["error"] == "TypeError" and rows["004-d"]["stage"] == "build"
 
 
-def test_one_failing_section_does_not_blank_the_page(load, project, monkeypatch):
-    mod = load("factory-dashboard", project)
-    mod._cache.clear()
-    monkeypatch.setitem(mod.SECTIONS, "broken", lambda: 1 / 0)
-    state = mod.state()
+def test_one_failing_section_does_not_blank_the_page(dash, monkeypatch):
+    monkeypatch.setitem(dash.SECTIONS, "broken", dash.Kept(lambda: 1 / 0, 3))
+    state = dash.state()
     assert state["broken"] == {"error": "ZeroDivisionError"}
-    assert "jobs" in state
+    assert state["jobs"] == [] and state["workers"] is None and len(state["steps"]) == 8
+
+
+def test_only_jobs_that_are_moving_take_a_place(dash, project):
+    for i, stage in enumerate(("build", "gate", "queued", "awaiting-merge", "needs-info", "rejected"), 1):
+        project.make_job(f"00{i}-x", stage=stage, worktree=False, round=1)
+    assert dash.state()["busy"] == 2
+
+
+def test_a_slow_section_answers_at_once_and_fills_in_later(dash):
+    go = threading.Event()
+    kept = dash.Kept(lambda: go.wait(5) and ["there"], 60, slow=True)
+    assert kept.get() == {"loading": True}
+    go.set()
+    assert wait_for(kept) == ["there"]
+
+
+def test_up_next_says_what_can_start_and_what_cannot(dash, project):
+    t = tracker.get_tracker(dash.CONFIG, project.path)
+    first, second, third = (t.create_issue(title, "Body", labels=["factory"]) for title in ("One", "Two", "Three"))
+    path = next(p for p in (project.path / ".factory" / "issues").glob("*.md") if "# Two" in p.read_text())
+    path.write_text(path.read_text().replace("status: open", f"status: open\nblocked_by: {first}", 1))
+    project.make_job(f"00{third}-three", stage="build", worktree=False, issue=third)
+    assert wait_for(dash.SECTIONS["next"]) == [
+        {"issue": first, "title": "One", "state": "ready", "why": None},
+        {"issue": second, "title": "Two", "state": "blocked", "why": f"blocked by #{first}"}]
+
+
+def test_the_workers_table_counts_this_project_only_and_no_rate_limits(load, project, tmp_path, monkeypatch):
+    import taskqueue
+    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
+    project.config(workers={"sources": ["claude", "opencode"]}, tracker={"type": "markdown"}, code_host={"type": "none"})
+    mod = load("factory-dashboard", project)
+    mod.setup()
+    here = {"repo": str(mod.REPO), "job": "001-a", "model": "opencode/m1"}
+    for row in ({"kind": "attempt", "outcome": "done", "seconds": 60}, {"kind": "attempt", "outcome": "rate-limited", "seconds": 5},
+                {"kind": "attempt", "outcome": "blocked", "seconds": 30}, {"kind": "verdict", "outcome": "accepted"}, {"kind": "verdict", "outcome": "rework"}):
+        taskqueue.ledger_add(**here, **row)
+    taskqueue.ledger_add(**{**here, "repo": "/elsewhere"}, kind="verdict", outcome="accepted")
+    assert mod.workers_section() == {"tasks": [], "models": [{"model": "m1", "tries": 2, "accepted": 1, "sent_back": 1, "failed": 1, "seconds": 90}]}
+
+
+@pytest.fixture
+def site(dash):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), dash.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path, **headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}{path}", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.headers, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read().decode()
+
+    yield get
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_the_server_answers_for_a_job_and_for_nothing_outside_the_job_folders(site, project):
+    project.make_job("001-a", stage="build", worktree=False, round=1)
+    (project.path / "secret.txt").write_text("s")
+    code, _, body = site("/api/job/001-a")
+    assert code == 200 and json.loads(body)["events"]
+    assert site("/api/job/002-b")[0] == 404 and site("/api/job/../001-a")[0] == 404
+    assert site("/jobs/001-a/job.json")[0] == 200
+    assert site("/jobs/../../secret.txt")[0] == 404 and site("/jobs/%2e%2e/%2e%2e/secret.txt")[0] == 404
+    assert site("/api/state", Host="evil.example")[0] == 403
+
+
+def test_a_job_file_can_run_nothing_and_the_page_talks_to_this_server_only(site, project):
+    project.make_job("001-a", stage="build", worktree=False, round=1)
+    (project.jobs / "001-a" / "x.html").write_text("<script>alert(1)</script>")
+    _, headers, _ = site("/jobs/001-a/x.html")
+    assert headers["Content-Security-Policy"].startswith("sandbox;") and headers["X-Content-Type-Options"] == "nosniff"
+    _, headers, page = site("/")
+    assert "connect-src 'self'" in headers["Content-Security-Policy"]
+    assert not re.search(r"(?:src|href)=[\"']https?:|url\(|@import", page)  # nothing is loaded from elsewhere
+
+
+def test_the_page_never_builds_html_out_of_text():
+    page = (PLUGIN / "dashboard" / "dashboard.html").read_text()
+    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", page)
 
 
 def test_tracker_seam_refuses_unknown_types_and_builds_github_lazily(project):
-    import tracker
     with pytest.raises(common.ConfigError, match="must be"):
         tracker.get_tracker({"tracker": {"type": "jira"}}, project.path)
     lazy = tracker.Lazy(tracker.get_tracker, {"tracker": {"type": "github"}}, project.path)
@@ -48,6 +141,5 @@ def test_tracker_seam_refuses_unknown_types_and_builds_github_lazily(project):
 
 
 def test_closes_finds_every_issue_a_pr_body_closes():
-    import tracker
     assert tracker.closes("Summary\n\nCloses #7, closes #8\nFixes: #9") == {7, 8, 9}
     assert tracker.closes(None) == set()

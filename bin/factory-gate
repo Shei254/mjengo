@@ -71,9 +71,15 @@ def protected_changes(worktree):
     return hits
 
 
-def run_checks(worktree, checks):
+def run_checks(worktree, checks, progress=None):
+    """progress: the file the check script says in which check is on (checks.Progress), there only while this runs."""
     start = time.monotonic()
-    res = subprocess.run(checks, cwd=worktree, capture_output=True, text=True)
+    env = {**os.environ, "MJENGO_PROGRESS": str(progress)} if progress else None
+    try:
+        res = subprocess.run(checks, cwd=worktree, capture_output=True, text=True, env=env)
+    finally:
+        if progress:
+            progress.unlink(missing_ok=True)
     return res.returncode, res.stdout + res.stderr, int(time.monotonic() - start)
 
 
@@ -88,7 +94,9 @@ def gate(job_id, mode):
     protected = protected_changes(worktree)
     checks = ROUND if mode == "round" else FULL
     script = Path(checks[-1]).name.removesuffix(".py")
-    code, log, seconds = run_checks(worktree, checks)
+    progress = round_dir / "running.json"
+    progress.write_text(json.dumps({"mode": mode, "pid": os.getpid(), "started": time.time()}))
+    code, log, seconds = run_checks(worktree, checks, progress)
     verdict = "PASS" if code == 0 and not protected else "FAIL"
     name = {"round": "checks", "full": "full-checks", "merge": "merge-checks"}[mode]
     (round_dir / f"{name}.log").write_text(log)

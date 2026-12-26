@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""The factory's dashboard server: serves dashboard.html, the job folders and /api/state (read-only).
+"""The factory's dashboard server: serves dashboard.html, the job folders, /api/state and /api/job/<id> (read-only).
 
 Usage:
   factory-dashboard [--port N]      N defaults to dashboard.port in .factory/config.json (8010)
 
-Standard library only, binds 127.0.0.1. /api/state computes, on request and cached for 30 s, what the page shows
-besides the job files: each job with the time in each stage and its cost. Sections that need an add-on (runner
-load in M3, worker usage in M6) join SECTIONS when their milestone lands; one broken section never blanks the page.
-Only counts, costs and names leave this process: never tokens, keys or message contents.
+Standard library only, binds 127.0.0.1. /api/state is what the overview shows, in SECTIONS that are each computed on request
+and kept for a few seconds:
+  jobs      every job: the steps it went through, where it stands, what goes on there, what it needs from a person (lib/board.py)
+  tests     this machine's test queue: who holds it and who waits
+  workers   with the worker add-on: the tasks being built and how each model has done
+  next      the labelled issues without a job, and why one can't start yet. Asks the issue tracker, so it is read in the
+            background and kept for two minutes
+One broken section never blanks the page. /api/job/<id> is one job's history, agents, worker tasks and files.
+Never sent: tokens, keys, or what agents wrote to each other. The job folders' files are served as they are.
 """
 
 import argparse
@@ -18,16 +23,20 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 PLUGIN = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1])
 sys.path.insert(0, str(PLUGIN / "lib"))
+import board  # noqa: E402
 import common  # noqa: E402
+import taskqueue  # noqa: E402
+import testqueue  # noqa: E402
+import tracker  # noqa: E402
+import transcripts  # noqa: E402
 
-CACHE_SECONDS = 30
+REPO = CONFIG = JOBS = PASSES = None
 
 
 def locate():
@@ -38,121 +47,171 @@ def locate():
     return repo, config, jobs
 
 
-def iso(ts):
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+def setup():
+    global REPO, CONFIG, JOBS, PASSES
+    REPO, CONFIG, JOBS = locate()
+    PASSES = transcripts.Passes(REPO, JOBS, CONFIG["prices_usd_per_mtok"])
 
 
-def parse_iso(s):
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
-    except (ValueError, AttributeError):
-        return None
+# ---- what is kept, and for how long --------------------------------------------------------------------------------
 
 
-def mtime(path):
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
+class Kept:
+    """A value computed when it is asked for and older than its seconds. A slow one is renewed in the background: the page gets
+    the old value meanwhile, or {"loading": true} the first time."""
 
+    def __init__(self, compute, seconds, slow=False):
+        self.compute, self.seconds, self.slow = compute, seconds, slow
+        self.value, self.at, self.lock = {"loading": True}, 0, threading.Lock()
 
-# ---- jobs ------------------------------------------------------------------------------------------------------
-
-
-def stage_times(job_dir, job):
-    """Seconds per stage, from the job's start and the modification times of the files each stage writes.
-    Approximate: the factory keeps no stage history."""
-    start = parse_iso(job.get("started"))
-    if start is None:
-        return {}
-    end = parse_iso(job.get("ended")) or time.time()
-    out = {}
-    last = start
-
-    def step(name, until):
-        nonlocal last
-        if until is not None and until > last:
-            out[name] = out.get(name, 0) + until - last
-            last = until
-
-    step("intake", mtime(job_dir / "intake.md"))
-    step("spec", mtime(job_dir / "spec.md"))
-    rounds = sorted(int(p.name[6:]) for p in job_dir.glob("round-*") if p.name[6:].isdigit())
-    for n in rounds:
-        rd = job_dir / f"round-{n}"
-        step("build", mtime(rd / "checks.md") or mtime(rd / "checks.log"))
-        reviews = [mtime(p) for p in rd.glob("review-*.md")]
-        step("review", max([t for t in reviews if t], default=None))
-    step("approve", mtime(job_dir / "decision.md"))
-    stage = job.get("stage")
-    if stage not in ("merged", "rejected", "needs-human", "awaiting-merge"):
-        step({"gate": "build", "needs-info": "intake", "merging": "approve", "queued": "spec"}.get(stage, stage)
-             or "build", end)
-    elif job.get("ended"):
-        step("merge", end)
-    return {k: int(v) for k, v in out.items()}
-
-
-def collect_jobs(jobs_dir):
-    jobs = []
-    for jf in sorted(jobs_dir.glob("*/job.json")):
+    def renew(self):
         try:
-            j = json.loads(jf.read_text())
-        except (OSError, ValueError):
-            continue
-        start, end = parse_iso(j.get("started")), parse_iso(j.get("ended"))
-        jobs.append({
-            "id": j.get("id"), "issue": j.get("issue"), "title": j.get("title"), "pr": j.get("pr"),
-            "stage": j.get("stage"), "round": j.get("round"), "risk": (j.get("intake") or {}).get("risk"),
-            "gate": j.get("gate"), "reviews": j.get("reviews"), "cost_usd": j.get("cost_usd"),
-            "waiting_for": j.get("waiting_for"), "started": j.get("started"), "ended": j.get("ended"),
-            "total_seconds": int((end or time.time()) - start) if start else None,
-            "stage_seconds": stage_times(jf.parent, j),
-        })
-    return jobs
-
-
-# ---- state, cached ----------------------------------------------------------------------------------------------
-
-JOBS = None
-SECTIONS = {"jobs": lambda: collect_jobs(JOBS)}
-_cache = {}
-_locks = {}
-
-
-def section(key):
-    with _locks.setdefault(key, threading.Lock()):
-        hit = _cache.get(key)
-        if hit and time.time() - hit[0] < CACHE_SECONDS:
-            return hit[1]
-        try:
-            value = SECTIONS[key]()
+            self.value = self.compute()
         except Exception as e:  # one broken section must not blank the page
-            value = {"error": f"{type(e).__name__}"}
-        _cache[key] = (time.time(), value)
-        return value
+            self.value = {"error": str(e) if isinstance(e, common.Refused) else type(e).__name__}
+        self.at = time.time()
+
+    def get(self):
+        if time.time() - self.at < self.seconds:
+            return self.value
+        if self.slow:
+            if self.lock.acquire(blocking=False):
+                threading.Thread(target=self._renew_then_release, daemon=True).start()
+            return self.value
+        with self.lock:
+            if time.time() - self.at >= self.seconds:
+                self.renew()
+        return self.value
+
+    def _renew_then_release(self):
+        try:
+            self.renew()
+        finally:
+            self.lock.release()
+
+
+# ---- the sections --------------------------------------------------------------------------------------------------
+
+
+def read_jobs():
+    """Every job.json as {id: data}; one that can't be read is left out."""
+    out = {}
+    for path in sorted(JOBS.glob("*/job.json")):
+        try:
+            data = json.loads(path.read_text())
+            if data["id"] == path.parent.name:
+                out[data["id"]] = data
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+_passes = Kept(lambda: PASSES.by_job(), 8)
+_ended = {}  # a job that ended is computed once: {id: (when its job.json was written, its row)}
+
+
+def view(data, jobs):
+    passes = _passes.get()
+    return board.Job(JOBS / data["id"], data, CONFIG, passes.get(data["id"], []) if "error" not in passes else [],
+                     [t for t in taskqueue.all_tasks(REPO) if t["job"] == data["id"]] if taskqueue.enabled(CONFIG) else [],
+                     testqueue.entries(REPO, CONFIG, set(jobs)), board.usual_full_run(JOBS / j for j in jobs),
+                     {j: f"#{d['issue']}" for j, d in jobs.items()})
+
+
+def jobs_section():
+    jobs, rows = read_jobs(), []
+    for data in jobs.values():
+        written = (JOBS / data["id"] / "job.json").stat().st_mtime
+        if _ended.get(data["id"], (None,))[0] == written:
+            rows.append(_ended[data["id"]][1])
+            continue
+        try:
+            row = view(data, jobs).row()
+        except Exception as e:  # nor may one broken job
+            row = {"id": data["id"], "issue": data.get("issue"), "title": data.get("title"), "stage": data.get("stage"), "error": type(e).__name__}
+        else:
+            if data["stage"] in board.ENDED:
+                _ended[data["id"]] = (written, row)
+        rows.append(row)
+    return rows
+
+
+def tests_section():
+    return testqueue.entries(REPO, CONFIG, set(read_jobs()))
+
+
+def workers_section():
+    """{"tasks": the ones a worker holds, "models": how each did in this project}, or None without the add-on."""
+    if not taskqueue.enabled(CONFIG):
+        return None
+    models = {}
+    for r in taskqueue.ledger_rows():
+        if r.get("repo") != str(REPO):
+            continue
+        m = models.setdefault((r.get("model") or "default model").split("/")[-1], {"tries": 0, "accepted": 0, "sent_back": 0, "failed": 0, "seconds": 0})
+        if r.get("kind") == "verdict":
+            m["accepted" if r["outcome"] == "accepted" else "sent_back"] += 1
+        elif r.get("kind") == "attempt" and r.get("outcome") != "rate-limited":
+            m["tries"] += 1
+            m["seconds"] += r.get("seconds") or 0
+            m["failed"] += r.get("outcome") != "done"
+    tasks = taskqueue.all_tasks(REPO)
+    return {"tasks": [{**board.task_row(t, tasks), "job": t["job"]} for t in tasks if t["state"] == "claimed"],
+            "models": [{"model": k, **v} for k, v in sorted(models.items(), key=lambda kv: -kv[1]["accepted"])]}
+
+
+def next_section():
+    """[{"issue", "title", "state": ready, blocked or you, "why"}]: what the next `/factory run` finds in the queue without a job."""
+    t, host, jobs = tracker.get_tracker(CONFIG, REPO), tracker.get_host(CONFIG, REPO), read_jobs().values()
+    label, has_job = CONFIG["labels"]["queue"], {j["issue"] for j in jobs}
+    building = [j for j in jobs if j["stage"] not in board.ENDED]
+    waiting = sorted((i for i in t.list_queue(label) if i["number"] not in has_job), key=lambda i: i["number"])
+    prs = host.in_flight_prs() if waiting else []
+    rows = []
+    for i in waiting:
+        why = tracker.not_startable(t.fetch_tree(i["number"]), prs, building, CONFIG["max_tickets"], CONFIG["labels"].get("ticket_ready"))
+        held = None if why else t.unapproved(i["number"], label)
+        rows.append({"issue": i["number"], "title": i["title"], "state": "blocked" if why else "you" if held else "ready", "why": why or held})
+    return rows
+
+
+SECTIONS = {"jobs": Kept(jobs_section, 3), "tests": Kept(tests_section, 3), "workers": Kept(workers_section, 5),
+            "next": Kept(next_section, 120, slow=True)}
 
 
 def state():
     with ThreadPoolExecutor(max_workers=len(SECTIONS)) as pool:
-        values = dict(zip(SECTIONS, pool.map(section, SECTIONS)))
-    return {"at": iso(time.time()), "jobs_dir": "jobs", **values}
+        values = dict(zip(SECTIONS, pool.map(lambda s: s.get(), SECTIONS.values())))
+    jobs = values["jobs"] if isinstance(values.get("jobs"), list) else []
+    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} for j in jobs)
+    return {"at": time.time(), "project": REPO.name, "label": CONFIG["labels"]["queue"], "places": CONFIG["concurrency"], "busy": busy,
+            "steps": board.steps(CONFIG, common.code_host_type(CONFIG, REPO) == "github"), **values}
+
+
+def job_detail(job_id):
+    jobs = read_jobs()
+    return {"at": time.time(), **view(jobs[job_id], jobs).detail()} if job_id in jobs else None
 
 
 # ---- http ---------------------------------------------------------------------------------------------------------
 
 TYPES = {".html": "text/html", ".json": "application/json", ".md": "text/markdown", ".jsonl": "text/plain",
          ".log": "text/plain", ".txt": "text/plain"}
+# The page is one file and talks to this server only. A job's files hold other people's text: nothing in them may run.
+PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+FILE_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype):
+    def send(self, code, body, ctype, policy=FILE_POLICY):
         if isinstance(body, str):
             body = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", policy)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -166,9 +225,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, b"forbidden", "text/plain")
         path = unquote(urlparse(self.path).path)
         if path in ("/", "/dashboard.html"):
-            return self.send(200, (PLUGIN / "dashboard" / "dashboard.html").read_bytes(), "text/html")
+            return self.send(200, (PLUGIN / "dashboard" / "dashboard.html").read_bytes(), "text/html", PAGE_POLICY)
         if path == "/api/state":
             return self.send(200, json.dumps(state()), "application/json")
+        if path.startswith("/api/job/"):
+            found = job_detail(path[len("/api/job/"):])
+            return self.send(200, json.dumps(found), "application/json") if found else self.send(404, "not found", "text/plain")
         if path == "/jobs" or path.startswith("/jobs/"):
             target = (JOBS / path[len("/jobs/"):]).resolve() if len(path) > 5 else JOBS
             if target != JOBS and JOBS not in target.parents:
@@ -188,15 +250,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global JOBS
     try:
-        repo, config, JOBS = locate()
+        setup()
     except common.Refused as e:
         sys.exit(f"factory-dashboard: {e}")
     ap = argparse.ArgumentParser(description="The factory's dashboard (read-only).")
-    ap.add_argument("--port", type=int, default=config["dashboard"]["port"])
+    ap.add_argument("--port", type=int, default=CONFIG["dashboard"]["port"])
     args = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError as e:
+        sys.exit(f"factory-dashboard: port {args.port} can't be used ({e.strerror}). Another dashboard may be running there; pick one with --port.")
     print(f"dashboard on http://127.0.0.1:{args.port}/ (jobs: {JOBS})", flush=True)
     try:
         srv.serve_forever()

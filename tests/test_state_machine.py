@@ -141,6 +141,13 @@ def test_gate_pass_is_required_for_review_and_must_match_the_commit(sm, project)
         sm.advance(job, "review")
 
 
+def test_a_job_notes_when_it_reached_each_step_and_in_which_round(sm, project):
+    job = project.make_job("001-a", stage="gate", round=1, round_limit=3)
+    write_checks(project, job, "FAIL", git(job["worktree"], "rev-parse", "HEAD"))
+    sm.advance(job, "build")
+    assert [(s["step"], s["round"]) for s in job["steps"]] == [("build", 2)] and sm.common.epoch(job["steps"][0]["at"])
+
+
 def test_the_same_gate_failure_twice_forces_a_human(sm, project):
     job = project.make_job("001-a", stage="gate", round=2, round_limit=3)
     head = git(job["worktree"], "rev-parse", "HEAD")

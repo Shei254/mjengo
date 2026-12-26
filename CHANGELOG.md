@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 (2026-12-27)
+
+**Changed**
+
+- A new dashboard. It starts with what needs you, with the command to type. Below that, every job stands on one line of eight steps from
+  intake to merge, with the time each step took, what is happening now, and who sent it back and why when it is in another round.
+- Each job has its own page: what happened step by step with the reviewers' findings, who worked when, what each agent cost, its worker
+  tasks and its files.
+- It also shows the issues that are up next and why one can't start yet, who holds this machine's test queue, how each worker model has
+  done, and the finished jobs with their cost, their time and how long they waited for you.
+- It works on a phone's width and in light and dark. It is still read-only and on this machine only.
+
+A dashboard that is already running keeps showing the old page until you start it again.
+
 ## 0.4.0 (2026-12-26)
 
 **Added**

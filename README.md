@@ -24,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.4.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.5.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
@@ -90,8 +90,14 @@ In a project that is already set up, `/factory init tickets` does only this last
 /factory <anything>   ask about a job, give feedback on an escalated one, or describe a new feature
 ```
 
-The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factory`. Watch it with
-`factory-dashboard` (read-only, on port 8010 unless `dashboard.port` says otherwise).
+The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factory`.
+
+### Watch it
+
+`factory-dashboard` serves a read-only page on http://127.0.0.1:8010 (`dashboard.port` changes the port). It shows what needs you, where
+each job stands, and what is up next. A job's own page tells what happened in it, who worked when and what it cost.
+
+![The dashboard: three jobs that need a person, and each job on the line of steps from intake to merge](docs/dashboard.png)
 
 On a public repository anyone can open an issue, so the `factory` label approves its text only as it stood when you added the
 label. If someone who can't label issues edits it or comments on their own issue later, the factory waits until you have read it.

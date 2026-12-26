@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 STATE_DIR = ".factory"
@@ -289,6 +290,14 @@ def code_host_type(cfg, repo):
 def base_ref(cfg, repo):
     """What a job starts from and catches up with: origin's base branch behind a code host, else the local base."""
     return f"origin/{cfg['base_branch']}" if code_host_type(cfg, repo) == "github" else cfg["base_branch"]
+
+
+def epoch(stamp):
+    """Seconds since the epoch of an ISO time such as job.json's `started`, or None when it isn't one."""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except (ValueError, AttributeError):
+        return None
 
 
 def die(tool, msg, code=1):
