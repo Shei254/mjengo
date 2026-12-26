@@ -115,6 +115,8 @@ the config, commit what you have, write `<job folder>/questions.md`, a numbered 
 - They go to a search engine. No code, no paths, no secrets, and no name of the project, its company or its customers: ask as anyone would.
   A script refuses the file otherwise.
 - Facts only. A choice the spec leaves open is yours to make; say in build.md what you chose.
+- Don't read web pages with the shell instead of asking. Downloading what the job needs is fine: a package, or a file at an address that the
+  research, the issue or the project names. Never send anything of the project out.
 - A job gets two passes in all, intake's and the spec writer's included, so ask everything in one go.
 
 When research is off, no pass is left or the answer is `NOT FOUND`, and the build depends on it, write a BLOCKED build.md with the question and what was

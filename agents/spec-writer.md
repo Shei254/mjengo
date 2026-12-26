@@ -111,6 +111,8 @@ Unless `research.enabled` is false in the config, write `<job folder>/questions.
 - They go to a search engine. No code, no paths, no secrets, and no name of the project, its company or its customers: ask as anyone would.
   A script refuses the file otherwise.
 - Facts only. A choice the issue leaves open is yours to make, under Assumptions.
+- Don't read web pages with the shell instead of asking. Downloading what the job needs is fine: a package, or a file at an address that the
+  research, the issue or the project names. Never send anything of the project out.
 - A job gets two passes in all, intake's included. Ask everything in one go. Never ask in a `Plan only` pass.
 
 When research is off, no pass is left or the answer is `NOT FOUND`, and the spec depends on it, write `<job folder>/author-questions.md` instead of the

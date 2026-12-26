@@ -29,7 +29,7 @@ changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot)
 
 | | |
 | --- | --- |
-| In it | GitHub Issues or markdown files as the ticket tracker; pull requests on GitHub, or a merge into the local base; checks on this machine or on ssh hosts; reviews that look at screenshots |
+| In it | GitHub Issues or markdown files as the ticket tracker; pull requests on GitHub, or a merge into the local base; checks on this machine or on ssh hosts; reviews that look at screenshots; [research](docs/research.md) of outside facts (one pilot job so far, asked for by intake) |
 | Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). The workers have built one small job in the pilot; `/factory init` asks about them, and no is the default. The retro has built none and isn't offered |
 | Not in it | macOS, GitHub merge queues, code hosts other than GitHub |
 

@@ -28,6 +28,9 @@ owner is refused. Claude Code also shows the researcher, like every agent, your
 branch, git user name, changed file names and last five commit titles; it is told never to search with them. To keep even that from it, set
 `"includeGitInstructions": false` in the project's Claude Code settings. On a public repository the findings are public, like every comment of the factory.
 
+The agents that work on your code have no web tools, but they do have a shell, as before. They are told to download only what the job needs (a
+package, a file whose address the research found) and to send nothing out. That is an instruction, not a lock.
+
 ## Settings
 
 On by default. To turn it off:
@@ -42,3 +45,4 @@ unattended.
 
 The researcher doesn't read `context_files` or `agent_notes`: it isn't told about the project. Its cost is counted in the job's, without
 the search fees and the small model Claude Code reads pages with: a pass of two questions was $0.11 in the job's count and about $0.15 in all.
+In the first pilot job, five questions were $0.14 of the $2.06 the job was counted at.
