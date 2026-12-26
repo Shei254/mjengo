@@ -2,7 +2,8 @@
 """Every suite the project has: the full run, and the run before a merge.
 
 Usage: factory-full-checks [--fresh]
-  from a job's worktree (the gate does); exit 0 only when every suite passes. --fresh runs every suite again even where
+  from a job's worktree (the gate does); exit 0 only when every suite passes, 1 when one failed, 75 when none failed but one never
+  ran (it waited checks.wait_minutes for its turn): that is no result. --fresh runs every suite again even where
   this content already has a kept result.
 
 The suites are `checks.full.commands` in .factory/config.json, each {"name", "command", "timeout_minutes"?}.
@@ -73,8 +74,15 @@ def main(argv):
             results = list(pool.map(run, enumerate(suites)))
     else:
         results = map(run, enumerate(suites))
-    failed = False
+    failed, not_run = False, []
     for suite, res in results:
+        if res.infra:
+            print(f"== {suite['name']}: not run after {res.seconds}s\n   {suite['command']}\n"
+                  + "\n".join("   " + line for line in res.output.rstrip().splitlines()[-10:]))
+            not_run.append(suite["name"])
+            if not full["parallel"]:
+                break  # the next one would wait as long again
+            continue
         print(f"== {suite['name']}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"
               f"\n   {suite['command']}")
         if res.exit_code:
@@ -86,6 +94,9 @@ def main(argv):
         print("A red result is kept for this exact content: change the content, or run with --fresh if it wasn't the "
               "change's fault.")
         sys.exit(1)
+    if not_run:
+        print(f"Not run: {', '.join(not_run)}. That is no result: run this again.")
+        sys.exit(checks.NOT_RUN)
     checks.mark_green(jobs, tree)
 
 

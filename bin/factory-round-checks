@@ -2,7 +2,8 @@
 """The checks of one build round: the tests the branch's change touches.
 
 Usage:
-  factory-round-checks            run them from a job's worktree; exit 0 only when all pass
+  factory-round-checks            run them from a job's worktree; exit 0 only when all pass, 1 when one failed, 75 when none failed
+                                  but one never ran (it waited checks.wait_minutes for its turn): that is no result
   factory-round-checks --list     print the commands and what is left to the full run
   factory-round-checks --fresh    run them again even where this content already has a result
 
@@ -140,26 +141,32 @@ def main(argv):
             cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"],
             wait_minutes=cfg["checks"]["wait_minutes"], who=f"{Path(repo).name} {job_id}: {name}"))
 
-    failed = False
+    failed, not_run = False, []
     if rconf["parallel"] and len(commands) > 1:
         with ThreadPoolExecutor(max_workers=len(commands)) as pool:
             results = list(pool.map(run, enumerate(commands)))
     else:
         results = map(run, enumerate(commands))  # lazily, one after the other
     for (name, command, _), res in results:
+        if res.infra:
+            print(f"== {name}: not run after {res.seconds}s\n   {command}\n"
+                  + "\n".join("   " + line for line in res.output.rstrip().splitlines()[-10:]))
+            not_run.append(name)
+            if not rconf["parallel"]:
+                break  # the next one would wait as long again
+            continue
         print(f"== {name}: exit {res.exit_code} in {res.seconds}s{' (kept result of the same content)' if res.cached else ''}"
               f"\n   {command}")
         if res.exit_code:
             failed = True
             print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-25:]))
-            if res.exit_code == 75 or res.infra:
-                print("   The run never reached the tests (the queue or the hosts were not available). Run this again when "
-                      "they are free; this result is not kept.")
-            elif res.cached:
+            if res.cached:
                 print("   This red result is kept for this exact content: run with --fresh to run it again.")
             if res.artifacts:
                 print(f"   artifacts: {res.artifacts}")
-    sys.exit(1 if failed else 0)
+    if not_run:
+        print(f"Not run: {', '.join(not_run)}. That is no result on the change: run this again.")
+    sys.exit(1 if failed else checks.NOT_RUN if not_run else 0)
 
 
 if __name__ == "__main__":

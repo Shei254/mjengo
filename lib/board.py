@@ -305,12 +305,21 @@ class Job:
             return None
         return run if alive(run.get("pid"), "factory-gate") else None
 
+    def waits_for_turn(self):
+        """True while its full run or its merge waits for another job's: they take turns within a project."""
+        try:
+            return alive(json.loads(self.text(f"round-{self.round}/turn.json")).get("pid"), "factory-job")
+        except ValueError:
+            return False
+
     def in_queue(self):
         """The job's first entry in the machine's test queue, with its place in it: 0 runs, 1 is next."""
         return next(((i, e) for i, e in enumerate(self.queue) if e.get("job") == self.id), None)
 
     def queue_wait(self):
         """A sentence when a test of this job waits behind another run."""
+        if self.waits_for_turn():
+            return "It waits its turn: one job of this project at a time runs every suite."
         mine = self.in_queue()
         if not mine or mine[0] == 0:
             return None
@@ -325,7 +334,7 @@ class Job:
 
     def last_sign(self):
         """When something last worked on this job, or None when something is at it right now."""
-        if self.in_queue() or self.running_checks() or any(t["state"] == "claimed" for t in self.tasks):
+        if self.in_queue() or self.running_checks() or self.waits_for_turn() or any(t["state"] == "claimed" for t in self.tasks):
             return None
         signs = [p["last"] for p in self.passes if p["last"]] + [self.at("job.json"), self.visits[-1]["from"] if self.visits else None]
         return max((s for s in signs if s), default=None)
@@ -569,7 +578,7 @@ class Job:
         out = []
         for p in sorted(self.dir.rglob("*")):
             rel = p.relative_to(self.dir).as_posix()
-            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(self.dir).parts) and p.suffix in (".md", ".log", ".json"):
+            if p.is_file() and p.name not in ("running.json", "turn.json") and not any(part.startswith(".") for part in p.relative_to(self.dir).parts) and p.suffix in (".md", ".log", ".json"):
                 out.append(rel)
         return out
 

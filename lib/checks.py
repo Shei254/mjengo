@@ -15,15 +15,18 @@ import threading
 import time
 from pathlib import Path
 
+import common
 import runners
 from common import ConfigError
 from runners import Result, ResultCache  # noqa: F401  (Result is part of this module's interface)
 
 RUNNERS = ("local", "remote")
+WAIT_MINUTES = common.DEFAULTS["checks"]["wait_minutes"]
+NOT_RUN = 75  # what the check scripts and the gate exit with when a check never ran: no verdict on the change
 
 
 def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="command", cache_dir=None, fresh=False,
-              log_path=None, hosts=None, artifacts_dir=None, wait_minutes=60, who=""):
+              log_path=None, hosts=None, artifacts_dir=None, wait_minutes=WAIT_MINUTES, who=""):
     """Run one check command on the content of cwd.
 
     kind           unit, typecheck, lint, e2e or command: the slot it needs (light for typecheck and lint, e2e for
@@ -32,6 +35,7 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
                    well as green) unless fresh is true or MJENGO_FRESH=1 is set; a red one only while the ignored files it can depend on are unchanged; a run that never reached the command's verdict is not kept
     hosts          for the remote runner, names from .factory/config.json to restrict the hosts file to
     artifacts_dir  where the command's $MJENGO_ARTIFACTS is collected (default: next to the cache entry)
+    wait_minutes   how long it waits for its turn: in the machine's test queue, or for a free slot on a host
     """
     if runner not in RUNNERS:
         raise ConfigError(f"checks.runner {runner!r} isn't one of {', '.join(RUNNERS)}")
@@ -51,13 +55,20 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
         res = runners.run_remote(command, cwd, seconds, env=env, kind=kind, hosts=runners.load_hosts(hosts),
                                  log_path=log_path, artifacts_dir=artifacts_dir, wait_s=wait_minutes * 60, who=who)
     else:
-        res = runners.run_local(command, cwd, seconds, env=env, kind=kind, log_path=log_path, artifacts_dir=artifacts_dir)
+        res = runners.run_local(command, cwd, seconds, env=env, kind=kind, log_path=log_path, artifacts_dir=artifacts_dir,
+                                wait_s=wait_minutes * 60)
     if artifacts_dir and not res.artifacts and Path(artifacts_dir).is_dir() and any(Path(artifacts_dir).iterdir()):
         res.artifacts = str(artifacts_dir)
     res.key = key
     if cache:
         cache.put(key, res, command, kind, cwd)
     return res
+
+
+def why_not_run(log):
+    """The line of a log that says why a check never ran: who holds the queue, or which host is away."""
+    said = [l.strip() for l in (log or "").splitlines() if l.strip().startswith(("test-queue: ", "[mjengo] "))]
+    return next((l for l in reversed(said) if "gave up" in l or "not installed" in l), said[-1] if said else "no reason given")
 
 
 # ---- which check is on, for the dashboard ------------------------------------------------------------------

@@ -33,6 +33,7 @@ import checks
 import common
 import envsetup
 import scheduler
+import testqueue
 from common import Refused
 
 STATES = {"ready", "claimed", "done", "blocked", "foreman", "merged", "cancelled"}
@@ -506,7 +507,11 @@ def reap_locked(by="reaper"):
     for t in all_tasks():
         if t["state"] != "claimed":
             continue
-        over = now() - t["claimed_at"] > t["limits"]["max_minutes"] * 60
+        if t["worktree"] and testqueue.waits_in(t["worktree"]):  # it can't send a heartbeat while its command waits
+            t.update(lease_until=now() + t["limits"]["lease_minutes"] * 60, counted_from=now())
+            save(t)
+            continue
+        over = now() - (t.get("counted_from") or t["claimed_at"]) > t["limits"]["max_minutes"] * 60
         if not (now() > t["lease_until"] or over):
             continue
         why = (f"ran over {t['limits']['max_minutes']} min" if over
@@ -633,7 +638,7 @@ def claim(repo, cfg, by, harness="opencode", model=None):
             t["attempts"] += 1
             t["claims"] += 1
             lease = now() + t["limits"]["lease_minutes"] * 60
-            t.update(claimed_by=by, claimed_at=now(), lease_until=lease, token=token, model_used=pick["model"],
+            t.update(claimed_by=by, claimed_at=now(), counted_from=None, lease_until=lease, token=token, model_used=pick["model"],
                      worktree=wt, branch=branch, base=base, base_sha=sha)
             t["tries"].append({"n": t["attempts"], "harness": harness, "model": pick["model"], "by": by,
                                "started": now(), "outcome": None, "token": token})
@@ -701,7 +706,8 @@ def setup(cfg, tid, token, by=None):
         beating.start()
         try:
             for folder, command in envsetup.setup_commands(t["worktree"], cfg["worktree"]):
-                res = checks.run_check(command, folder, SETUP_MINUTES, runner="local", kind="unit")
+                res = checks.run_check(command, folder, SETUP_MINUTES, runner="local", kind="unit",
+                                       wait_minutes=cfg["checks"]["wait_minutes"])
                 if res.exit_code:
                     return res.exit_code, f"{command}: exit {res.exit_code}\n{res.output}"
         finally:

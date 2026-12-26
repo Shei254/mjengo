@@ -61,7 +61,7 @@ DEFAULTS = {
     "queue": {"ignore_files": []},
     "checks": {
         "runner": "local",
-        "wait_minutes": 60,
+        "wait_minutes": 720,
         "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
         "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
     },

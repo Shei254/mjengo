@@ -112,7 +112,12 @@ For a `done` task (its JSON line gives worktree, base_sha, head, allowed, allow_
 2. The diff (`git -C <task worktree> diff <base_sha>...HEAD`) against the brief, and the report.
 3. The proof: run each Verify command of the brief yourself in the task worktree, through the project's runner
    (`factory-round-checks` covers a whole round; for one command run it the way the project's context files say).
-   No proof, or a red one, sends it back. A report's claim is never proof.
+   No proof, or a red one, sends it back. A report's claim is never proof. A command that exits 75 never ran, because the machine's test
+   queue was taken: that is neither. Start it again in the background with a longer wait,
+   `cd <task worktree> && TEST_QUEUE_WAIT=43200 test-queue <the command>`, and review other tasks meanwhile. When nothing
+   else is left, run `factory-wait <its output file>` with Bash's `timeout` at 300000, again each time it says `STILL RUNNING`: ending your turn stops
+   the run, and a loop of your own can hang. Waiting for the queue is a normal part of a job: don't stop to ask, never write BLOCKED for
+   it, and never stop another run to get your turn.
 4. Accepted: `cd <worktree> && git merge --no-ff <branch> -m 'Merge <task-id>: <title>'` with the `branch` from the task's
    line, then `factory-task merged <task-id>`, which also removes the task's worktree and branch (never before the merge commit, and
    run it from the job's worktree). Mechanical merge conflicts (a version number, a generated file, both
@@ -120,7 +125,8 @@ For a `done` task (its JSON line gives worktree, base_sha, head, allowed, allow_
 5. Sent back: write the notes to `<job folder>/tasks/<slug>-rework-<k>.md` (what is wrong, the exact fix, the test to rerun) and run
    `factory-task rework <task-id> --reason '<one line: the finding>' --failure '<the failing test or error line>' --notes <file>`.
    Use the same words for the same problem: the queue counts repeats, and the same reason twice blocks the task.
-6. `blocked`: read the reason (`block_reason`, and the report). A gap in the brief: `factory-task rework <id> --reason ... --notes ... --brief <new brief>`,
+6. `blocked`: read the reason (`block_reason`, and the report). Only the test queue gave up (exit 75): `factory-task rework` it, saying so.
+   A gap in the brief: `factory-task rework <id> --reason ... --notes ... --brief <new brief>`,
    which starts the task's attempts afresh. A task the guards blocked for good (same failure twice, attempts used up):
    re-split it once into smaller tasks (cancel the old one with `factory-task cancel`), or, when it can't be split,
    build it yourself, or write a BLOCKED build.md naming it.

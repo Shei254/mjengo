@@ -726,7 +726,14 @@ def advance(job, stage):
     elif old == "build":  # → needs-human
         status = first_line(d / "build.md")
         require(status == "STATUS: BLOCKED", f"build.md starts with {status!r}, not STATUS: BLOCKED")
-        escalate(job, "The builder is blocked:\n\n" + (section(d / "build.md", "Blocked") or "(no Blocked section)"))
+        blocked = section(d / "build.md", "Blocked")
+        if repeats.queue_gave_up(blocked) and job.get("sent_to_wait") != job["round"]:  # once a round: it may be stuck on more
+            job["sent_to_wait"] = job["round"]
+            save(job)
+            raise Refused("a busy test queue is no reason to stop. Resume the builder with: The test queue gave up, so that command never "
+                          "ran. Run it again as your instructions say under \"The test queue\", wait for its turn, finish the build and "
+                          "rewrite build.md.")
+        escalate(job, "The builder is blocked:\n\n" + (blocked or "(no Blocked section)"))
 
     elif old == "gate":
         checks = round_dir(job) / "checks.md"
@@ -974,16 +981,25 @@ _turn = None
 
 
 @contextmanager
-def merge_turn():
+def merge_turn(job):
     """Full runs before a merge take turns, and so do merges: held from the catch-up to the merge, so what merges is
-    exactly what was tested. Taken again inside itself it is a no-op."""
+    exactly what was tested. Taken again inside itself it is a no-op. While it waits, turn.json in the round's folder says so
+    to the dashboard."""
     global _turn
     if _turn:
         yield
         return
     JOBS.mkdir(parents=True, exist_ok=True)
     with open(JOBS / ".merge.lock", "w") as _turn:
-        fcntl.flock(_turn, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(_turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            waiting = round_dir(job) / "turn.json"
+            waiting.write_text(json.dumps({"pid": os.getpid(), "since": datetime.now().timestamp()}))
+            try:
+                fcntl.flock(_turn, fcntl.LOCK_EX)
+            finally:
+                waiting.unlink(missing_ok=True)
         try:
             yield
         finally:
@@ -998,7 +1014,7 @@ def synced_gate(job, mode):
     should look. Full runs can take long, and the job stays readable meanwhile.
     """
     unlock(job["id"])
-    with merge_turn():
+    with merge_turn(job):
         attempts = 0
         while True:
             attempts += 1
@@ -1013,6 +1029,13 @@ def synced_gate(job, mode):
                 return gate, None, False
             if attempts >= CONFIG["sync"]["max_attempts"]:
                 return None, f"{BASE} moved {attempts} times while the checks ran: it keeps moving under this job", True
+
+
+def not_run(job, gate):
+    """The suites never got their turn: the job stays at its stage and keeps its round, and the same command goes on later."""
+    save(job)
+    print(f"{job['id']}: still at {job['stage']} (round {job['round']}): {gate.stdout.strip()}")
+    sys.exit(checks.NOT_RUN)
 
 
 def holds_base(job):
@@ -1103,6 +1126,8 @@ def cmd_full(job):
             (round_dir(job) / "full-checks.md").write_text(
                 f"GATE: FAIL\nCOMMIT: {head}\n\n## Summary\n- The branch conflicts with {BASE}; no suite ran\n\n"
                 f"## Conflict\n\n```\n{conflict}\n```\n")
+        elif gate.returncode == checks.NOT_RUN:
+            not_run(job, gate)
         elif gate.returncode not in {0, 1}:
             die(f"the gate couldn't run: {(gate.stdout + gate.stderr).strip()}")
     if full_checks(job) == "PASS":
@@ -1174,7 +1199,7 @@ def cmd_merge(job, asked=False):
         print(f"{job_id}: awaiting-merge: a person merges it (merge.auto is off)")
         return
     save(job)
-    with merge_turn():
+    with merge_turn(job):
         for attempt in range(1, CONFIG["sync"]["max_attempts"] + 1):
             gate, conflict, moving = synced_gate(job, "merge")
             job = load(job_id)
@@ -1184,6 +1209,8 @@ def cmd_merge(job, asked=False):
                 return fail(conflict)
             if gate is None:
                 return rebuild(f"The branch conflicts with {BASE}:\n\n```\n{conflict}\n```")
+            if gate.returncode == checks.NOT_RUN:
+                not_run(job, gate)
             if gate.returncode != 0:
                 return rebuild(f"The gate failed after syncing with {BASE}. "
                                f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
@@ -1390,7 +1417,7 @@ def cmd_env(job, install):
         print(f"{job['id']}: {note}")
     if install:
         for folder, command in envsetup.install_commands(wt, envsetup.normalize(iso)):
-            res = checks.run_check(command, folder, 30, runner="local", kind="unit",
+            res = checks.run_check(command, folder, 30, runner="local", kind="unit", wait_minutes=CONFIG["checks"]["wait_minutes"],
                                    env=envsetup.job_env(REPO, job["id"], iso))
             print(f"{job['id']}: {command} in {Path(folder).relative_to(wt) or '.'}: exit {res.exit_code}")
             if res.exit_code:

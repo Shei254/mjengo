@@ -24,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.5.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.5.1 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
@@ -111,7 +111,7 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | --- | --- |
 | `skills/factory/SKILL.md` | the orchestrator: every step, in order |
 | `agents/` | intake, spec-writer, builder, foreman (with the worker add-on), reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
-| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-metrics`, `factory-dashboard` |
+| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-wait` (how an agent waits for a run in the background), `factory-metrics`, `factory-dashboard` |
 | `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
 | `lib/` | the shared Python modules: settings, the checks seam, the ticket tracker and code-host seams |
 | `GLOSSARY.md` | the words this project uses, and where they differ from the companion's software-factory vocabulary |

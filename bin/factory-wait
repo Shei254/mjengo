@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Wait for a background command to end, from inside an agent: an agent that ends its turn loses the commands it left running.
+
+Usage: factory-wait <output file> [--seconds N]
+  <output file>  the file Bash names when a command moves to the background
+  Prints ENDED with the end of the output as soon as the command is over, or STILL RUNNING (and what it waits for) after N
+  seconds: run it again then. N is 270 by default, because an agent's prompt cache lasts five minutes: after a longer wait the
+  agent's whole conversation is paid for again.
+  Exit 0 either way, 2 when there is no such file. What the command itself exited with is in what it prints.
+"""
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import testqueue  # noqa: E402
+
+TAIL = 60  # lines of output shown at the end
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        sys.exit(__doc__.strip())
+    p = argparse.ArgumentParser(prog="factory-wait")
+    p.add_argument("output")
+    p.add_argument("--seconds", type=float, default=270)
+    a = p.parse_args(argv)
+    path = Path(a.output)
+    if not path.is_file():
+        print(f"factory-wait: no file {path}. Give the output file that Bash named when the command moved to the background.", file=sys.stderr)
+        sys.exit(2)
+    end = time.monotonic() + a.seconds
+    while (pids := testqueue.writers(path)) and time.monotonic() < end:
+        time.sleep(min(2, max(0.05, end - time.monotonic())))
+    if pids:
+        held = testqueue.held_by() if testqueue.waiting(pids) else None
+        print("STILL RUNNING: " + (f"it waits its turn in the test queue behind {held}." if held else "it has not ended yet.")
+              + " Run this again.")
+        return
+    time.sleep(1)  # Claude Code adds the exit code to the file once the command is gone
+    lines = path.read_text(errors="replace").rstrip().splitlines()
+    print("ENDED" + (f" (the last {TAIL} of {len(lines)} lines)" if len(lines) > TAIL else ""))
+    print("\n".join(lines[-TAIL:]))
+    if any(line.startswith("test-queue: gave up") for line in lines):
+        print("The test queue gave up, so the command never ran: start it again with a longer wait (TEST_QUEUE_WAIT=43200).")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

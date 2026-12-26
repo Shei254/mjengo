@@ -183,14 +183,19 @@ returns, read `build.md`'s first line:
 
 - `STATUS: READY`: `factory-job advance <id> gate`, then go to **gate**. If `advance` refuses (nothing pushed, no PR,
   a dirty tree), resume the builder once with the refusal. If it refuses again, stop this job and tell the user.
-- `STATUS: BLOCKED`: `factory-job advance <id> needs-human`.
+- `STATUS: BLOCKED`: `factory-job advance <id> needs-human`. When it refuses because only the test queue was busy, resume the builder with the
+  words it prints; the job is still in `build`.
 
 **gate.** Run `factory-gate <id>` with Bash `run_in_background`: the checks can outlast Bash's 10-minute limit. Do the
 same for `factory-job full <id>` and `factory-job merge <id>`, which run every suite. A red result is kept for the same content
 (and the same ignored files: installed dependencies, generated code); when a failure wasn't the change's fault (a flaky
 test, a host that was down) run them again with `--fresh` (`factory-gate <id> --fresh`) or `MJENGO_FRESH=1` in front of
-`factory-job full|merge`. The gate prints `GATE: PASS` or
-`GATE: FAIL`.
+`factory-job full|merge`. The gate prints `GATE: PASS`, `GATE: FAIL` or `GATE: NOT RUN`.
+
+**Not run (exit 75)**, from any of the three: a check waited `checks.wait_minutes` (12 hours) for its turn in this machine's test queue or on a host and
+never got it, or no host could be reached. That is no verdict. The job keeps its stage and its round, so don't advance it and don't resume the builder. Tell the user
+in one line what it printed (it names who holds the queue) and run the same command again. When that isn't run either, leave the job: the
+next `/factory run` shows it as `resume`. A wait is nothing to report before that, and never stop another run to end one.
 
 - PASS: `factory-job advance <id> review` and go to **review**. It writes the fixed check's findings to
   `round-<N>/fixed-check.md` for reviewer-code; they never stop the job here.

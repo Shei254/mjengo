@@ -227,12 +227,12 @@ def test_queue_path():
     return str(common.plugin_bin() / "test-queue")
 
 
-def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, artifacts_dir=None):
+def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, artifacts_dir=None, wait_s=1800):
     """The command with bash in cwd. Heavy and e2e checks take their turn in the machine-wide queue first (the wait is
-    not counted in the time limit; the queue gives up with exit 75); light ones run at once. A run started from
-    inside another queued run (MJENGO_QUEUED is set) does not queue again."""
+    not counted in the time limit; after wait_s, or $TEST_QUEUE_WAIT where that is set, the queue gives up with exit 75);
+    light ones run at once. A run started from inside another queued run (MJENGO_QUEUED is set) does not queue again."""
     start = time.monotonic()
-    full_env = {**os.environ, **(env or {})}
+    full_env = {"TEST_QUEUE_WAIT": str(max(1, int(wait_s))), **os.environ, **(env or {})}
     if artifacts_dir:
         Path(artifacts_dir).mkdir(parents=True, exist_ok=True)
         full_env["MJENGO_ARTIFACTS"] = str(artifacts_dir)
@@ -248,7 +248,7 @@ def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, 
                             start_new_session=True)
     try:
         output, timed_out = _stream(proc, timeout_s, log_path, started=marker,
-                                    grace_s=float(full_env.get("TEST_QUEUE_WAIT", 1800)) + 60)
+                                    grace_s=float(full_env["TEST_QUEUE_WAIT"]) + 60)
     finally:
         if marker:
             shutil.rmtree(os.path.dirname(marker), ignore_errors=True)

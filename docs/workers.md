@@ -86,7 +86,7 @@ out. Without the file there is one model, `default`, with `workers.default_slots
 - **Hang.** A claim is a lease of `workers.lease_minutes` (20), renewed by `heartbeat`. Without one, or after
   `workers.max_minutes` (60) in all, the next call to the queue takes the task back and the next attempt starts in a fresh
   worktree. The old worker learns of it from `STOP` on its next call. A worker can't renew it while it waits for a
-  command: raise both settings where one Verify command, with its wait in the test queue, can take longer.
+  command: raise both settings where one Verify command can take longer. The time a command waits in the test queue doesn't count.
 - **Repeat.** A failure is compared after its numbers and hashes are replaced, so "failed at line 42 after 3.1s" and
   "failed at line 57 after 2.9s" are the same. The same failure `workers.same_failure_limit` (2) times in a row, hangs
   included, **blocks** the task for the foreman instead of retrying it, and so does a foreman sending it back twice

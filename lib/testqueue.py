@@ -20,6 +20,48 @@ def folder():
     return Path(os.environ.get("TEST_QUEUE_DIR") or Path.home() / ".cache" / "test-queue")
 
 
+def writers(path):
+    """The processes that have this file open to write to it: none once a background command and all it started are over."""
+    real, found = os.path.realpath(path), []
+    for pid in (p for p in os.listdir("/proc") if p.isdigit()):
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == real:
+                    flags = next(l for l in Path(f"/proc/{pid}/fdinfo/{fd}").read_text().splitlines() if l.startswith("flags:"))
+                    if int(flags.split()[1], 8) & os.O_ACCMODE != os.O_RDONLY:
+                        found.append(int(pid))
+                        break
+        except (OSError, StopIteration):
+            continue  # it ended meanwhile, or isn't ours to look at
+    return found
+
+
+def waiting(pids):
+    """True when one of these processes waits in the queue."""
+    return any((folder() / "waiting" / str(pid)).exists() for pid in pids)
+
+
+def held_by():
+    """Who holds the queue, in the queue's own words; None when nobody does."""
+    try:
+        return (folder() / "holder").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def waits_in(where):
+    """True while a run started in this folder, or below it, waits in the queue."""
+    waiting, root = folder() / "waiting", os.path.realpath(where)
+    for pid in (p.name for p in (waiting.iterdir() if waiting.is_dir() else []) if p.name.isdigit()):
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            continue  # gone, or not ours to look at
+        if cwd == root or cwd.startswith(root + os.sep):
+            return True
+    return False
+
+
 def job_in(text, worktrees, jobs):
     """The job whose worktree, or whose worker task's worktree, this text names, or None."""
     m = re.search(re.escape(str(worktrees)) + r"/(tasks/)?([^/'\"\s]+)", text)
