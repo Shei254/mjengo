@@ -222,7 +222,7 @@ The code a worker reads goes to the model's provider, so choose models by what t
 for each, with the date it was read; opencode's pages ([zen](https://opencode.ai/docs/zen/), [go](https://opencode.ai/docs/go/)) have the
 terms of today.
 
-The rules in `opencode.json` block pushes, GitHub, downloads, `.env` files and the secret files you name, and opencode's file tools
+The rules in `opencode.json` block pushes, GitHub, opencode's page reading and web search, curl, wget, `.env` files and the secret files you name, and opencode's file tools
 can't leave the project, except for the task queue's folder (`~/.local/state/mjengo`; add yours when `$MJENGO_STATE` moves it). They
 match names in a command's text. They stop a worker that opens such a file, not a shell command that searches the whole project
 folder, or one written to get around them. A task's own worktree holds no git-ignored files unless `worktree.link` puts them there. Keep

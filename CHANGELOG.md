@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 (2026-12-26)
+
+**Fixed**
+
+- The example opencode config lets no worker browse or search the web. 0.2.2 blocked only curl and wget. If you set the workers up with
+  0.2.2, add `"webfetch": "deny"` and `"websearch": "deny"` to `permission` in `.factory/workers/opencode.json`.
+
 ## 0.2.2 (2026-12-26)
 
 **Added**
