@@ -24,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.5.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.6.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
@@ -99,6 +99,11 @@ each job stands, and what is up next. A job's own page tells what happened in it
 
 ![The dashboard: three jobs that need a person, and each job on the line of steps from intake to merge](docs/dashboard.png)
 
+The Tests view shows what runs and waits on this machine, marks a run that is slow against its own history or may hang, and lists the
+slowest checks and test files.
+
+![The Tests view: a run past its usual time marked slow, the worker tasks that wait and what for, and the slowest checks](docs/dashboard-tests.png)
+
 On a public repository anyone can open an issue, so the `factory` label approves its text only as it stood when you added the
 label. If someone who can't label issues edits it or comments on their own issue later, the factory waits until you have read it.
 
@@ -111,7 +116,7 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | --- | --- |
 | `skills/factory/SKILL.md` | the orchestrator: every step, in order |
 | `agents/` | intake, spec-writer, builder, foreman (with the worker add-on), reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
-| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-metrics`, `factory-dashboard` |
+| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-wait` (how an agent waits for a run in the background), `factory-metrics`, `factory-dashboard` |
 | `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
 | `lib/` | the shared Python modules: settings, the checks seam, the ticket tracker and code-host seams |
 | `GLOSSARY.md` | the words this project uses, and where they differ from the companion's software-factory vocabulary |

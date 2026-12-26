@@ -86,7 +86,32 @@ def test_the_workers_table_counts_this_project_only_and_no_rate_limits(load, pro
                 {"kind": "attempt", "outcome": "blocked", "seconds": 30}, {"kind": "verdict", "outcome": "accepted"}, {"kind": "verdict", "outcome": "rework"}):
         taskqueue.ledger_add(**here, **row)
     taskqueue.ledger_add(**{**here, "repo": "/elsewhere"}, kind="verdict", outcome="accepted")
-    assert mod.workers_section() == {"tasks": [], "models": [{"model": "m1", "tries": 2, "accepted": 1, "sent_back": 1, "failed": 1, "seconds": 90}]}
+    assert mod.workers_section() == {"tasks": [], "usual": None, "models": [{"model": "m1", "tries": 2, "accepted": 1, "sent_back": 1, "failed": 1, "seconds": 90}]}
+
+
+def test_the_worker_tasks_that_wait_say_what_for_and_a_slow_one_is_marked(load, project, tmp_path, monkeypatch):
+    import taskqueue
+    from conftest import spec_with
+    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
+    monkeypatch.setenv("TEST_QUEUE_DIR", str(tmp_path / "queue"))
+    project.config(workers={"sources": ["claude", "opencode"]}, tracker={"type": "markdown"}, code_host={"type": "none"})
+    project.make_job("001-a", stage="build", spec=spec_with("src/a.py"))
+    mod = load("factory-dashboard", project)
+    mod.setup()
+    first = taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "one", "One", "b\n", ["src/a.py"])
+    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "two", "Two", "b\n", ["src/a.py"])
+    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "three", "Three", "b\n", ["src/b.py"], after=[first])
+    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "four", "Four", "b\n", ["src/c.py"])
+    for _ in range(3):
+        taskqueue.ledger_add(kind="attempt", repo=str(mod.REPO), job="001-a", model="m", outcome="done", seconds=60)
+    claim = taskqueue.claim(mod.REPO, mod.CONFIG, "w1")
+    t = taskqueue.load(claim["id"])
+    t["tries"][-1]["started"] -= 900
+    taskqueue.save(t)
+    rows = mod.workers_section()["tasks"]
+    assert [(r["title"], r["state"]) for r in rows] == [("One", "claimed"), ("Two", "ready"), ("Three", "ready"), ("Four", "ready")]
+    assert rows[0]["slow"] and not rows[0]["test_waits"]
+    assert rows[1]["waits_for"] == ["an earlier task that changes the same files"] and rows[2]["after"] == ["One"] and rows[3]["waits_for"] == rows[3]["after"] == []
 
 
 @pytest.fixture
@@ -115,7 +140,14 @@ def test_the_server_answers_for_a_job_and_for_nothing_outside_the_job_folders(si
     assert site("/api/job/002-b")[0] == 404 and site("/api/job/../001-a")[0] == 404
     assert site("/jobs/001-a/job.json")[0] == 200
     assert site("/jobs/../../secret.txt")[0] == 404 and site("/jobs/%2e%2e/%2e%2e/secret.txt")[0] == 404
-    assert site("/api/state", Host="evil.example")[0] == 403
+    assert site("/api/state", Host="evil.example")[0] == 403 and site("/api/tests", Host="evil.example")[0] == 403
+
+
+def test_the_tests_view_answers_on_a_machine_where_nothing_ran_yet(site, tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_QUEUE_DIR", str(tmp_path / "no-queue"))
+    code, _, body = site("/api/tests")
+    got = json.loads(body)
+    assert code == 200 and got["commands"] == got["latest"] == got["shares"] == [] and got["files"] in ([], {"loading": True})
 
 
 def test_a_job_file_can_run_nothing_and_the_page_talks_to_this_server_only(site, project):

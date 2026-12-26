@@ -32,6 +32,14 @@ FAILING_TEST = [
 TRANSIENT = [re.compile(r"\bexit(?: code)? 75\b|ssh: connect|Connection (?:refused|reset|timed out)", re.I)]
 
 
+QUEUE_GAVE_UP = re.compile(r"\bexit(?:s|ed)?(?: with)?(?: code| status)? 75\b|\btest.queue\b[^.\n]*\bgave up\b", re.I)
+
+
+def queue_gave_up(text):
+    """True when an agent's words say that a command never got its turn in the machine's test queue."""
+    return bool(QUEUE_GAVE_UP.search(text or ""))
+
+
 def compile_extra(config):
     """The project's own patterns and transient lines, added to the defaults."""
     cfg = (config or {}).get("repeats") or {}

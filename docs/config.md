@@ -33,7 +33,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `worktree.rules` | `[]` | Strings: the project's rules for keeping a worktree build out of shared caches (ADR 0007). Binding for the builder. |
 | `queue.ignore_files` | `[]` | Globs of files a spec's `## Files` list may name without making jobs wait for each other (a changelog, a glossary). |
 | `checks.runner` | `"local"` | Where checks run (ADR 0003, 0015). `local`: bash in the job's worktree on this machine, heavy and e2e runs taking their turn in the machine-wide test queue. `remote`: on a host from the hosts file, see "Runners" below. |
-| `checks.wait_minutes` | `60` | How long a remote run waits for a free slot before it gives up (not a result; nothing is kept). |
+| `checks.wait_minutes` | `720` | How long a run waits for its turn, in this machine's test queue or for a free slot on a host, before it gives up. Giving up is no result: see "A run that never got its turn" below. |
 | `checks.round.targets` | `[]` | The tests a change touches. A list of `{"name", "match": [globs], "command", "timeout_minutes"?, "kind"?}`. A target runs when a changed file matches; `{files}` in the command is the matching changed files that still exist, quoted. Changed files no target matches are listed as covered only by the full run. With no targets, the full suites stand in. |
 | `checks.round.timeout_minutes` | `90` | Per command, unless the target says. |
 | `checks.round.parallel` | `false` | Run the matching targets side by side. |
@@ -75,10 +75,15 @@ generator run gives the check a new run. `--fresh` on `factory-round-checks`, `f
 wants kept (screenshots, reports) in `$MJENGO_ARTIFACTS`; the folder comes back with the result.
 
 **Local.** The command runs with bash in the worktree. Heavy and e2e runs go through `test-queue`, an flock on
-`~/.cache/test-queue/lock`, so one heavy run happens at a time across every project and session on the machine; it gives up
-after 30 minutes (`TEST_QUEUE_WAIT` seconds) with exit 75, and `test-queue status` shows who holds it. The plugin ships one
+`~/.cache/test-queue/lock`, so one heavy run happens at a time across every project and session on the machine; `test-queue status` shows who holds it.
+The factory's runs wait for it up to `checks.wait_minutes`; a command you or an agent puts behind `test-queue` by hand waits 30 minutes. `TEST_QUEUE_WAIT`
+(seconds) in the environment sets both. A run that gives up exits 75. The plugin ships one
 (`bin/test-queue`); an executable `~/.local/bin/test-queue` (or `$MJENGO_TEST_QUEUE`) is used instead when it exists, and the
 two share the lock file. The time limit starts when the command does, not while it waits for the queue.
+
+**A run that never got its turn** says nothing about the change, so it is no result. The gate prints `GATE: NOT RUN` with who holds the queue,
+writes no verdict and exits 75, as do `factory-job full` and `merge`. The job keeps its stage and its round, and the same command goes on later. A
+builder that stops only because the queue was busy is sent back once to wait for it. The dashboard shows the wait while it lasts.
 
 **Remote.** Hosts are listed once per machine in `~/.config/mjengo/hosts.json` (`$MJENGO_HOSTS` overrides):
 

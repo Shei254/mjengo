@@ -140,7 +140,8 @@ def dry_check(repo, cfg, timeout_minutes=15):
     results = []
     try:
         for command, name in names.items():
-            r = checks.run_check(command, cwd, timeout_minutes, runner=cfg["checks"]["runner"], hosts=cfg["hosts"])
+            r = checks.run_check(command, cwd, timeout_minutes, runner=cfg["checks"]["runner"], hosts=cfg["hosts"],
+                                 wait_minutes=30)  # someone is waiting for the answer
             results.append({"name": name, "command": command, "ok": r.exit_code == 0, "seconds": r.seconds,
                             "tail": "\n".join(r.output.strip().splitlines()[-5:])})
     finally:

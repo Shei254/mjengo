@@ -126,8 +126,26 @@ looked for. When it doesn't, go on and say so in build.md.
 
 Run `factory-round-checks` from the worktree (`cd <worktree> && factory-round-checks`). It must pass: the gate runs
 exactly this after you finish, and reviewers only start once it passes. It runs the tests your change touches, which
-can outlast Bash's 10-minute limit: run it with `run_in_background` and wait for its notification. While you work, run
+can outlast Bash's 10-minute limit: run it with `run_in_background` and wait for it with `factory-wait` (next paragraph). While you work, run
 single tests with the commands the context files give.
+
+**Waiting for a run in the background.** Go on with work that doesn't need its result. When nothing else is left, run `factory-wait <its output
+file>` with Bash's `timeout` at 300000 (Bash named the file when the run moved to the background). It returns when the run has ended, or
+after four and a half minutes with `STILL RUNNING`: then run it again, as often as it takes. Don't end your turn before that, because it stops the run,
+and don't write a loop of your own: one that looks for a line that never comes hangs.
+
+**The test queue.** Heavy test runs take turns on a machine, and another run can hold the queue for an hour or more. Waiting for it is a
+normal part of a job: nobody has to decide anything about it, so don't stop to ask, and it is never a reason for `STATUS: BLOCKED`.
+`factory-round-checks` waits by itself. When a command you ran yourself exits 75, the queue gave up and the command never ran, so it says
+nothing about your code. Start it again with `run_in_background` and a longer wait, and wait for it as above:
+
+```bash
+cd <worktree> && TEST_QUEUE_WAIT=43200 test-queue <the command>
+```
+
+When the command is a script that calls `test-queue` itself, leave `test-queue` out and keep the variable, or it waits for itself.
+`test-queue status` names who holds the queue. Never stop another run to get your turn. Only when the long wait ends in 75 as well, write
+it under `## Blocked`.
 
 Don't run the whole suite (`factory-full-checks`): the factory runs it once the reviews pass, and the PR can't merge
 without it. `factory-round-checks` first lists the changed files that only the full run covers. For those, also run
@@ -227,7 +245,7 @@ merged (short shas), each conflict and how you resolved it, and each change you 
 
 Write `STATUS: BLOCKED` on the first line instead when you can't meet the spec: it contradicts itself, it needs a
 decision only a human can make, or something in the environment fails. Explain exactly what blocks you under a
-`## Blocked` heading. Don't paper over a failure to reach READY. A test command that exits 75 means the machine-wide
-test queue gave up waiting: say so in build.md and don't retry in a loop.
+`## Blocked` heading. Don't paper over a failure to reach READY. A busy
+test queue (exit 75) is not such a failure: wait for it ("The test queue", above).
 
 When you're done, reply with one line: the first line of build.md.

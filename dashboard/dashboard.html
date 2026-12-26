@@ -99,7 +99,10 @@
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; } .grid > div { display: grid; gap: 24px; min-width: 0; }
   .rows > li { padding: 9px 0; border-top: 1px solid var(--line); } .rows > li:first-child { border-top: 0; padding-top: 0; } .rows > li:last-child { padding-bottom: 0; }
   .rows .two { display: flex; justify-content: space-between; gap: 16px; } .rows .two > :first-child { min-width: 0; } .rows small { display: block; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
-  .scroll { overflow-x: auto; }
+  .rows small.you, .held.you { color: var(--you); font-weight: 600; } .rows small.bad { color: var(--bad); } .more { margin-top: 12px; font-size: 13px; }
+  .meter { position: relative; height: 8px; margin: 6px 0 5px; background: var(--raised); border-radius: 4px; } .meter i { display: block; height: 8px; min-width: 2px; border-radius: 4px; background: var(--test); } .meter.slow i { background: var(--you); }
+  .meter b { position: absolute; top: -3px; height: 14px; width: 2px; background: var(--ink); box-shadow: 0 0 0 1px var(--panel); }
+  .scroll { overflow-x: auto; } td .meter { margin: 6px 0 0; min-width: 90px; } td.name { min-width: 220px; overflow-wrap: anywhere; } td.wide { width: 32%; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 8px 16px 8px 0; border-top: 1px solid var(--line); vertical-align: top; } thead th { border-top: 0; padding-top: 0; }
   td { overflow-wrap: normal; } th { color: var(--ink-3); font-weight: 500; font-size: 13px; white-space: nowrap; } td.r, th.r { text-align: right; white-space: nowrap; } td:last-child, th:last-child { padding-right: 0; }
@@ -151,7 +154,7 @@
 <body>
 <header class="top">
   <h1><a href="#/" id="project">Software factory</a></h1>
-  <nav aria-label="Views"><a href="#/" data-view="now">Now</a><a href="#/finished" data-view="finished">Finished</a></nav>
+  <nav aria-label="Views"><a href="#/" data-view="now">Now</a><a href="#/tests" data-view="tests">Tests</a><a href="#/finished" data-view="finished">Finished</a></nav>
   <p id="status" role="status">Connecting…</p>
   <button id="theme" type="button">Theme</button>
 </header>
@@ -182,6 +185,7 @@ const show = (kids) => { const main = document.createElement('main'); main.id = 
 
 const web = (url) => (/^https?:\/\//.test(url || '') ? url : null)
 const link = (url, text) => (web(url) ? h('a', { href: url, target: '_blank', rel: 'noreferrer' }, text) : text)
+const lap = (s) => (s < 60 || s >= 600 ? span(s) : Math.floor(s / 60) + ' min' + (Math.round(s % 60) ? ' ' + Math.round(s % 60) + ' s' : '')) // exact enough to compare two test runs
 const span = (s) => { // seconds, as said aloud
   if (s == null) return ''
   s = Math.max(0, Math.round(s))
@@ -287,11 +291,16 @@ const live = (j) => !['merged', 'rejected'].includes(j.stage)
 const working = (j) => live(j) && !j.needs && j.stage !== 'queued'
 const nowText = (j, at) => h('p', { class: 'says' }, inline(j.text), ' ', working(j) && j.since && h('b', null, span(at - j.since) + ' so far'), working(j) && j.usual && h('span', { class: 'dim' }, ' (a full run usually takes ' + span(j.usual) + ')'))
 
-function jobBlock(j, steps, at) {
+// What to say when a job's own test takes longer than it does as a rule, or has stopped working.
+const slowTest = (s, j) => (Array.isArray(s.tests) ? s.tests : []).filter((e) => e.job === j.id && e.running).map((e) => [
+  e.slow && h('p', { class: 'held you' }, 'Slow: ' + e.what + ' has run for ' + span(s.at - e.since) + ' and usually takes ' + lap(e.usual.usual) + '.'),
+  idle(e) && h('p', { class: 'held you' }, idle(e))])
+const idle = (e) => e.load && e.load.idle >= 180 && 'This test run has hardly used the processor for ' + span(e.load.idle) + '. It may hang, or wait for something that runs elsewhere, such as a container.'
+function jobBlock(j, steps, at, s) {
   if (j.error) return h('article', { class: 'job', 'data-key': j.id }, h('h3', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'trouble' }, 'This job could not be read (' + j.error + '). Its stage is ' + j.stage + '.'))
   return h('article', { class: 'job', 'data-key': j.id },
     h('header', null, h('h3', null, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title)), h('p', { class: 'meta' }, facts(j))),
-    nowText(j, at), j.queue && h('p', { class: 'held' }, j.queue), line(j, steps))
+    nowText(j, at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), line(j, steps))
 }
 
 function need(j, at) {
@@ -316,7 +325,7 @@ function overview(s) {
     trouble(s.jobs, 'The jobs'),
     needs.length ? h('section', { class: 'panel needs', 'aria-label': 'Needs you' }, needs.map((j) => need(j, s.at))) : jobs.length > 0 && h('p', { class: 'calm' }, 'Nothing needs you right now.'),
     h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Workflow'), h('p', null, s.busy + ' of ' + plural(s.places, 'place') + ' busy')), heads(s.steps), about(s.steps),
-      going.length ? going.map((j) => jobBlock(j, s.steps, s.at)) : h('p', { class: 'job dim' }, jobs.length ? 'No job is under way. Type /factory run in Claude to start what is up next.' : 'No jobs yet. Put the ' + s.label + ' label on an issue, then type /factory run in Claude.')),
+      going.length ? going.map((j) => jobBlock(j, s.steps, s.at, s)) : h('p', { class: 'job dim' }, jobs.length ? 'No job is under way. Type /factory run in Claude to start what is up next.' : 'No jobs yet. Put the ' + s.label + ' label on an issue, then type /factory run in Claude.')),
     h('div', { class: 'grid' }, h('div', null, tests(s), workers(s)), h('div', null, upNext(s),
       done.length > 0 && panel('Finished lately', h('a', { href: '#/finished' }, 'See all'), h('ul', { class: 'rows' }, done.map((j) => h('li', null, h('div', { class: 'two' }, h('a', { href: jobUrl(j.id) }, '#' + j.issue + ' ' + j.title), outcome(j)), h('small', null, j.stage === 'rejected' ? inline(j.text.replace(/^Rejected: /, '')) : (j.ended ? when(j.ended) + ' · ' : '') + usd(j.cost)))))))),
   ]
@@ -327,24 +336,77 @@ function upNext(s) {
   return panel('Up next', 'Labelled ' + s.label + ', not started', trouble(n, 'The issues'), n.loading ? h('p', { class: 'dim' }, 'Asking the issue tracker…') : !n.error && !rows.length ? h('p', { class: 'dim' }, 'No labelled issue is waiting.') :
     h('ul', { class: 'rows' }, rows.map((i) => h('li', null, h('div', null, h('span', { class: 'no' }, '#' + i.issue), i.title), h('small', null, i.state === 'blocked' ? cap(i.why) : s.busy < s.places ? 'Ready: the next /factory run starts it' : 'Ready: starts when a place is free')))))
 }
+const jobOf = (s, id) => (Array.isArray(s.jobs) ? s.jobs : []).find((j) => j.id === id)
+const jobLink = (s, id) => { const j = jobOf(s, id); return h('a', { href: jobUrl(id) }, 'Job ' + (j ? '#' + j.issue : id)) }
+
+// One run in the test queue. A run is slow against what its own command usually takes, never against a fixed limit.
+function testRun(s, e, full) {
+  const took = s.at - e.since, u = e.usual, over = e.running && u && took > u.usual, load = e.load || {}
+  const about = [e.what, u && 'usually ' + lap(u.usual), full && e.running && load.cpu != null && 'uses ' + (load.cpu / 100).toFixed(1) + ' processor cores and ' + (load.memory / 2 ** 30).toFixed(1) + ' GB, most of it ' + load.busiest]
+  return h('li', null,
+    h('div', { class: 'two' }, h('span', null, e.job ? jobLink(s, e.job) : e.kind === 'ci' ? 'CI run of ' + e.project : 'Another run in ' + e.project),
+      h('span', { class: (e.slow ? 'you' : e.running ? 'run' : 'dim') + ' nowrap' }, (e.running ? 'running ' : 'waiting ') + span(took))),
+    full && e.running && u && h('div', { class: 'meter' + (e.slow ? ' slow' : ''), role: 'img', 'aria-label': span(took) + ' of the usual ' + span(u.usual) },
+      h('i', { style: 'width: ' + (over ? 100 : 100 * took / u.usual) + '%' }), over && h('b', { style: 'left: ' + 100 * u.usual / took + '%', 'data-tip': 'Usually done here, after ' + span(u.usual) })),
+    h('small', null, about.filter(Boolean).join(' · ')),
+    e.slow && h('small', { class: 'you' }, 'Slow: it took ' + lap(u.longest) + ' at most in its last ' + u.runs + ' runs.'),
+    idle(e) && h('small', { class: 'you' }, idle(e)))
+}
 function tests(s) {
-  const q = Array.isArray(s.tests) ? s.tests : [], name = (id) => { const j = (Array.isArray(s.jobs) ? s.jobs : []).find((x) => x.id === id); return j ? '#' + j.issue : id }
-  const who = (e) => (e.job ? h('a', { href: jobUrl(e.job) }, 'Job ' + name(e.job)) : e.kind === 'ci' ? 'CI run of ' + e.project : 'Another run in ' + e.project)
+  const q = Array.isArray(s.tests) ? s.tests : []
   return panel('Test queue', 'One heavy test run at a time on this machine', trouble(s.tests, 'The test queue'), !q.length ? h('p', { class: 'dim' }, 'Free: no tests are running.') :
-    h('ul', { class: 'rows' }, q.map((e, i) => h('li', null, h('div', { class: 'two' }, h('span', null, who(e)), h('span', { class: i ? 'dim nowrap' : 'run nowrap' }, (i ? 'waiting ' : 'running ') + span(s.at - e.since))), h('small', null, e.what)))))
+    h('ul', { class: 'rows' }, q.map((e) => testRun(s, e))), h('p', { class: 'more' }, h('a', { href: '#/tests' }, 'How long tests take')))
+}
+
+// The worker tasks that are not finished: being built, then those that wait for the foreman, then those that wait for a worker.
+function taskRow(s, t, usual) {
+  const j = jobOf(s, t.job), waits = [...t.after, ...(t.waits_for || [])]
+  const [text, tone] = t.state === 'claimed' ? ['building ' + span(t.started ? s.at - t.started : 0), t.slow ? 'you' : 'run'] : t.state === 'done' ? ['waits for the foreman ' + span(t.ended ? s.at - t.ended : 0), 'dim']
+    : t.state === 'blocked' ? ['blocked', 'bad'] : ['waiting ' + span(s.at - (t.since || t.created)), 'dim']
+  return h('li', null, h('div', { class: 'two' }, h('span', null, t.title), h('span', { class: tone + ' nowrap' }, text)),
+    h('small', null, [t.state !== 'ready' && t.worker, t.state !== 'ready' && t.model, j && 'for #' + j.issue, t.tries > 1 && 'try ' + t.tries, t.test_waits && 'its test waits in the test queue',
+      t.state === 'ready' && (waits.length ? 'after ' + waits.join('; ') : 'free for the next worker'), t.state === 'claimed' && usual && 'usually ' + span(usual.usual)].filter(Boolean).join(' · ')),
+    t.slow && h('small', { class: 'you' }, 'Slow: no task took longer than ' + span(usual.longest) + ' lately.'), t.state === 'blocked' && t.failure && h('small', { class: 'bad' }, t.failure))
 }
 function workers(s) {
   const w = s.workers
   if (!w) return null
   if (w.error) return panel('Workers', null, trouble(w, 'The workers'))
-  const issue = (id) => (Array.isArray(s.jobs) ? s.jobs : []).find((j) => j.id === id)
   return panel('Workers', 'Models in opencode that build small tasks',
-    w.tasks.length ? h('ul', { class: 'rows' }, w.tasks.map((t) => h('li', null, h('div', { class: 'two' }, h('span', null, t.title), h('span', { class: 'run nowrap' }, span(t.started ? s.at - t.started : 0))), h('small', null, [t.worker, t.model, issue(t.job) && 'for #' + issue(t.job).issue].filter(Boolean).join(' · '))))) : h('p', { class: 'dim' }, 'No task is being built right now.'),
+    w.tasks.length ? h('ul', { class: 'rows' }, w.tasks.map((t) => taskRow(s, t, w.usual))) : h('p', { class: 'dim' }, 'No task is waiting or being built.'),
     models(w))
 }
 const models = (w) => w.models.length > 0 && h('div', { class: 'scroll', style: 'margin-top: 14px' }, h('table', null,
   h('thead', null, h('tr', null, h('th', null, 'Model'), ['Accepted', 'Sent back', 'Failed', 'Per task'].map((t) => h('th', { class: 'r' }, t)))),
   h('tbody', null, w.models.map((m) => h('tr', null, h('td', null, m.model), h('td', { class: 'r' }, m.accepted), h('td', { class: 'r' }, m.sent_back), h('td', { class: 'r' }, m.failed), h('td', { class: 'r' }, m.tries ? span(m.seconds / m.tries) : ''))))))
+
+// ---- tests ---------------------------------------------------------------------------------------------------------
+const bar = (part, slow) => h('div', { class: 'meter' + (slow ? ' slow' : '') }, h('i', { style: 'width: ' + Math.min(100, 100 * part) + '%' }))
+function testsPage(s, t) {
+  const q = Array.isArray(s.tests) ? s.tests : [], w = s.workers && !s.workers.error ? s.workers : null
+  const now = h('div', { class: 'grid' },
+    panel('Running and waiting', 'One heavy test run at a time on this machine', trouble(s.tests, 'The test queue'), q.length ? h('ul', { class: 'rows' }, q.map((e) => testRun(s, e, true))) : h('p', { class: 'dim' }, 'Free: no tests are running.')),
+    w ? panel('Worker tasks', 'Small pieces of a job, built by models in opencode', w.tasks.length ? h('ul', { class: 'rows' }, w.tasks.map((x) => taskRow(s, x, w.usual))) : h('p', { class: 'dim' }, 'No task is waiting or being built.')) : null)
+  if (!t) return [now, h('p', { class: 'calm' }, 'Reading what ran before…')]
+  if (t.error) return [now, h('p', { class: 'trouble' }, 'What ran before could not be read: ' + t.error)]
+  const files = Array.isArray(t.files) ? t.files : [], most = Math.max(...t.commands.map((c) => c.usual), 1)
+  const short = (name) => { const cut = Math.max(name.lastIndexOf('/'), /^[\w.$]+$/.test(name) && !/\.[jt]sx?$|\.py$/.test(name) ? name.lastIndexOf('.') : -1) + 1; return [h('span', null, name.slice(cut)), cut > 0 && h('div', { class: 'dim' }, name.slice(0, cut - 1))] }
+  const th = (text, r) => h('th', { class: r ? 'r' : null }, text)
+  return [now,
+    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Slowest checks of this project'), h('p', null, 'Time they ran, without their wait in the queue')), h('div', { class: 'in scroll' },
+      !t.commands.length ? h('p', { class: 'dim' }, 'Nothing has run yet.') : h('table', null, h('thead', null, h('tr', null, th('Check'), th('Usually'), th(''), th('Longest', 1), th('Last time', 1), th('Usual wait', 1), th('Runs', 1), th('Failed', 1))),
+        h('tbody', null, t.commands.map((c) => h('tr', { 'data-key': c.what }, h('td', { class: 'name' }, c.what), h('td', { class: 'nowrap' }, lap(c.usual)), h('td', { class: 'wide' }, bar(c.usual / most)), h('td', { class: 'r' }, lap(c.longest)),
+          h('td', { class: 'r' + (c.slow ? ' you' : '') }, lap(c.last) + (c.slow ? ', slow' : '')), h('td', { class: 'r' }, c.waited ? span(c.waited) : 'none'), h('td', { class: 'r' }, c.runs), h('td', { class: 'r' + (c.failed ? ' bad' : '') }, c.failed || ''))))))),
+    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Slowest test files'), h('p', null, 'From the latest output of each check')), h('div', { class: 'in scroll' }, trouble(t.files, 'The checks’ output'),
+      t.files.loading ? h('p', { class: 'dim' }, 'Reading the output of the latest checks…') : !files.length ? h('p', { class: 'dim' }, 'No check’s output says how long a test file took. Maven with -q and Gradle leave it out.') :
+        h('table', null, h('thead', null, h('tr', null, th('Test file'), th('Took'), th(''), th('In'))), h('tbody', null, files.map((f) => h('tr', { 'data-key': f.name }, h('td', { class: 'name' }, short(f.name)), h('td', { class: 'nowrap' }, f.seconds < 10 ? f.seconds + 's' : lap(f.seconds)),
+          h('td', { class: 'wide' }, bar(f.seconds / files[0].seconds)), h('td', null, f.check, h('div', { class: 'dim' }, when(f.at))))))))),
+    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Latest runs on this machine'), t.shares.length > 0 && h('p', null, 'Last 24 hours: ' + t.shares.slice(0, 4).map((x) => x.project + ' ' + span(x.seconds) + ' in ' + plural(x.runs, 'run')).join(', '))), h('div', { class: 'in scroll' },
+      !t.latest.length ? h('p', { class: 'dim' }, 'Nothing has run yet.') : h('table', null, h('thead', null, h('tr', null, th('Started'), th('What'), th('For'), th('Waited', 1), th('Ran', 1), th('Usually', 1), th('Result'))),
+        h('tbody', null, t.latest.map((r) => h('tr', { 'data-key': r.started + r.what }, h('td', { class: 'nowrap' }, when(r.started)), h('td', { class: 'name' }, r.what), h('td', null, r.job ? jobLink(s, r.job) : r.project), h('td', { class: 'r' }, r.waited ? span(r.waited) : ''),
+          h('td', { class: 'r' + (r.slow ? ' you' : '') }, lap(r.seconds) + (r.slow ? ', slow' : '')), h('td', { class: 'r dim' }, r.usual ? lap(r.usual) : ''), h('td', { class: 'nowrap ' + (r.exit ? 'bad' : 'ok') }, r.exit === 75 ? 'Never ran' : r.exit ? 'Failed ✕' : 'Passed ✓'))))))),
+  ]
+}
 
 // ---- finished ------------------------------------------------------------------------------------------------------
 function finished(s) {
@@ -376,7 +438,7 @@ function story(j) {
     const state = !e.to && live(j) ? (j.needs ? 'you' : e.step === 'queued' ? 'wait' : 'now') : e.tone === 'bad' ? 'stopped' : 'done'
     out.push(h('li', null, h('time', null, clock(e.from)), dot(state), h('div', null,
       h('h3', null, inline(e.title)), h('span', { class: 'meta' }, e.by.length > 0 && h('span', null, e.by.join(', ')), (e.worked > 0 || !e.to) && !['merged', 'rejected'].includes(e.step) && h('span', null, span(e.worked)), e.cost != null && h('span', null, usd(e.cost))),
-      e.points.length > 0 && h('ul', { class: 'points' }, e.points.map((p) => h('li', { class: p.tone ? 't-' + p.tone : null }, inline(p.text), p.seconds != null && h('span', { class: 'dim' }, ' in ' + span(p.seconds)), p.kept && h('span', { class: 'dim' }, ' earlier, on the same content'),
+      e.points.length > 0 && h('ul', { class: 'points' }, e.points.map((p) => h('li', { class: p.tone ? 't-' + p.tone : null }, inline(p.text), p.seconds != null && h('span', { class: 'dim' }, ' in ' + span(p.seconds) + (p.waited >= 60 ? ', after ' + span(p.waited) + ' in the queue' : '')), p.kept && h('span', { class: 'dim' }, ' earlier, on the same content'),
         p.file && [' ', h('a', { href: fileUrl(j.id, p.file) }, 'Read it')], (p.more || []).length > 0 && h('ul', { class: 'asked' }, p.more.map((t) => h('li', null, inline(t))))))),
       e.files.length > 0 && h('p', { class: 'chips' }, e.files.map((f) => h('a', { href: fileUrl(j.id, f) }, f))))))
   }
@@ -412,7 +474,7 @@ function jobPage(j, s) {
   return [
     h('p', { class: 'crumb' }, h('a', { href: live(j) ? '#/' : '#/finished' }, live(j) ? 'Now' : 'Finished'), ' / ', j.id),
     j.needs && h('section', { class: 'panel needs' }, need(j, j.at)),
-    h('section', { class: 'panel' }, h('div', { class: 'job big' }, h('h1', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'meta' }, facts(j)), nowText(j, j.at), j.queue && h('p', { class: 'held' }, j.queue)), h('div', { style: 'border-top: 1px solid var(--line)' }), heads(s.steps), h('div', { class: 'job' }, line(j, s.steps))),
+    h('section', { class: 'panel' }, h('div', { class: 'job big' }, h('h1', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'meta' }, facts(j)), nowText(j, j.at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j)), h('div', { style: 'border-top: 1px solid var(--line)' }), heads(s.steps), h('div', { class: 'job' }, line(j, s.steps))),
     h('div', { class: 'cols' },
       panel('What happened', null, story(j)),
       h('div', { class: 'side' },
@@ -429,10 +491,10 @@ function jobPage(j, s) {
 }
 
 // ---- what is open, and keeping it fresh -------------------------------------------------------------------------------
-let state = null, job = null, failed = null, opened = null
+let state = null, job = null, ran = null, failed = null, opened = null
 function route() {
   const p = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
-  if (p[0] === 'finished') return { view: 'finished' }
+  if (p[0] === 'finished' || p[0] === 'tests') return { view: p[0] }
   if (p[0] === 'job' && p[1]) return { view: 'job', id: p[1], file: p[2] === 'file' ? p.slice(3).join('/') : null }
   return { view: 'now' }
 }
@@ -446,14 +508,14 @@ function draw() {
   document.title = (needs ? '(' + needs + ') ' : '') + state.project + ' factory'
   if (!failed) $('status').textContent = 'Updated ' + new Date(state.at * 1000).toLocaleTimeString([], { hour12: false })
   if (!getSelection().isCollapsed && $('view').contains(getSelection().anchorNode)) return // someone is copying text
-  show(r.view === 'finished' ? finished(state) : r.view === 'job' ? (job && job.missing ? [h('p', { class: 'calm' }, 'There is no job ' + r.id + '.')] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
+  show(r.view === 'finished' ? finished(state) : r.view === 'tests' ? testsPage(state, ran) : r.view === 'job' ? (job && job.missing ? [h('p', { class: 'calm' }, 'There is no job ' + r.id + '.')] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
 }
 async function load() {
   const r = route()
   try {
     const get = async (u) => { const res = await fetch(u, { cache: 'no-store' }); if (res.status === 404) return { missing: true }; if (!res.ok) throw new Error('HTTP ' + res.status); return res.json() }
-    const [s, j] = await Promise.all([get('/api/state'), r.view === 'job' ? get('/api/job/' + encodeURIComponent(r.id)) : null])
-    state = s; job = j; failed = null
+    const [s, j, t] = await Promise.all([get('/api/state'), r.view === 'job' ? get('/api/job/' + encodeURIComponent(r.id)) : null, r.view === 'tests' ? get('/api/tests') : ran])
+    state = s; job = j; ran = t; failed = null
   } catch (e) { failed = 'No answer from the dashboard server. Is factory-dashboard still running?' }
   draw()
 }

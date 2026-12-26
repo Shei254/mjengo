@@ -12,7 +12,8 @@ this file keeps mjengo's own word and says so under **Clashes**, at the end.
 
 **Gate**: the deterministic check after a build round. It runs the round's checks in the job's worktree and writes
 `PASS` or `FAIL` with the output; a failing build goes back to the builder and no reviewer sees it. A second gate, the
-full run, runs every suite once the reviews pass, and a third before the merge.
+full run, runs every suite once the reviews pass, and a third before the merge. When a check never got its turn on a busy machine, that is no verdict and
+uses up no **Round**.
 
 **Host**: a machine that runs checks for a Runner. The local machine is a Host; remote Hosts are listed once per machine in
 `~/.config/mjengo/hosts.json`, each with slots of kind light, heavy and e2e.

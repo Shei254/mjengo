@@ -2,7 +2,9 @@
 """The deterministic gate: does the job's branch pass the repo's checks?
 
 Usage:
-  factory-gate <job-id>            the round's checks: write round-N/checks.md; exit 0 on PASS, 1 on FAIL
+  factory-gate <job-id>            the round's checks: write round-N/checks.md; exit 0 on PASS, 1 on FAIL, and 75 when a
+                                   check never ran (the test queue or the hosts were taken all the time it waited). That is
+                                   no verdict: nothing is written, and the job stays where it is until the gate runs again
   factory-gate <job-id> --full     every suite, as round-N/full-checks.md (factory-job full runs it)
   factory-gate <job-id> --merge    every suite, as round-N/merge-checks.md (factory-job merge runs it)
   factory-gate <job-id> [--full|--merge] --fresh   the same, ignoring kept results (also MJENGO_FRESH=1, which
@@ -25,12 +27,14 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import checks as seam  # noqa: E402
 import common  # noqa: E402
 
 BIN = common.plugin_bin()
 ROUND = [sys.executable, str(BIN / "factory-round-checks")]
 FULL = [sys.executable, str(BIN / "factory-full-checks")]
 TAIL = 80
+HOOK_WAIT = 1800  # seconds the stop hook waits in the test queue: Claude Code ends the hook after hooks.json's timeout
 REPO = CONFIG = JOBS = None
 
 
@@ -97,6 +101,10 @@ def gate(job_id, mode):
     progress = round_dir / "running.json"
     progress.write_text(json.dumps({"mode": mode, "pid": os.getpid(), "started": time.time()}))
     code, log, seconds = run_checks(worktree, checks, progress)
+    if code == seam.NOT_RUN and not protected:
+        print(f"GATE: NOT RUN ({job_id} round {job['round']}, {script}, after {seconds // 60} min): {seam.why_not_run(log)}\n"
+              "This is no verdict on the change. The job stays where it is: run this again.")
+        sys.exit(seam.NOT_RUN)
     verdict = "PASS" if code == 0 and not protected else "FAIL"
     name = {"round": "checks", "full": "full-checks", "merge": "merge-checks"}[mode]
     (round_dir / f"{name}.log").write_text(log)
@@ -148,8 +156,9 @@ def hook():
     if (JOBS / job_id / "questions.md").exists():
         sys.exit(0)  # it stopped to ask the researcher, not because it is done
     job = json.loads(path.read_text())
+    os.environ.setdefault("TEST_QUEUE_WAIT", str(HOOK_WAIT))
     code, log, _ = run_checks(job["worktree"], ROUND)
-    if code != 0:
+    if code not in (0, seam.NOT_RUN):  # a check that never ran says nothing against the build: the gate runs it
         tail = "\n".join(log.rstrip().splitlines()[-40:])
         print(f"factory-round-checks fails in your worktree (exit {code}). The gate will reject this "
               f"build. Fix it, or write STATUS: BLOCKED in build.md if you can't.\n\n{tail}",

@@ -17,9 +17,13 @@ started together and starved each other, and a job's build wrote into caches sha
   a fresh run is asked for (`--fresh`, `MJENGO_FRESH=1`) or the ignored files it can depend on (installed dependencies,
   generated code, build output) change, which the key itself can't see. Runs that never reached the tests (queue gave up, host down, timeout) are not kept. This
   extends ADR 0004 from whole suites to single commands, and replaces its "a red result is never kept".
-- Local runs of the heavy and e2e kinds take their turn in a machine-wide flock queue (`test-queue`, shipped in `bin/`, 30 minute
-  give-up with exit 75). An installed script of that name with the same lock file is used in preference, so factory runs and
+- Local runs of the heavy and e2e kinds take their turn in a machine-wide flock queue (`test-queue`, shipped in `bin/`; it gives up with
+  exit 75). An installed script of that name with the same lock file is used in preference, so factory runs and
   other sessions share one queue whichever script they call.
+- A run waits for its turn, in the queue or for a host's slot, up to `checks.wait_minutes`, 12 hours by default. One that never gets it is no verdict (exit 75
+  from the check scripts, the gate, the full run and the merge): the job keeps its stage and its round. Until 0.5.0 a run gave up after 30 minutes
+  and that counted as a failure, so a busy machine used up rounds and stopped jobs whose code was fine. The long limit is only there so that a run that
+  hangs in the queue is heard of in the end.
 - Remote hosts are listed once per machine (`~/.config/mjengo/hosts.json`) with slots per kind (light, heavy, e2e). One
   scheduler per machine (ADR 0011) places runs: a slot is an flock the kernel drops when its holder dies, so there is no
   state to go stale. Files are sent with rsync over ssh as they are (tracked plus untracked-not-ignored), the command runs in a

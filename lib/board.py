@@ -24,7 +24,7 @@ AGENTS = {"intake": "Intake", "spec-writer": "Spec writer", "researcher": "Resea
 WORK_OF = {"intake": ("intake",), "spec": ("spec-writer", "researcher"), "build": ("builder", "foreman", "researcher"),
            "review": ("reviewer-",), "approve": ("approver",)}
 REVIEWS = {"code": "code", "ux": "UX", "ui": "UI", "security": "security"}
-SUITE_LINE = re.compile(r"^== (.+): exit (\d+) in (\d+)s( \(kept result)?", re.M)
+SUITE_LINE = re.compile(r"^== (.+): exit (\d+) in (\d+)s(?: after (\d+)s of waiting)?( \(kept result)?", re.M)
 
 
 # ---- the agents' files ---------------------------------------------------------------------------------------------
@@ -100,8 +100,8 @@ def union(spans):
 
 
 def suites(log):
-    """[{"name", "exit", "seconds", "kept"}] of a gate's log."""
-    return [{"name": n, "exit": int(code), "seconds": int(s), "kept": bool(kept)} for n, code, s, kept in SUITE_LINE.findall(log or "")]
+    """[{"name", "exit", "seconds", "waited", "kept"}] of a gate's log."""
+    return [{"name": n, "exit": int(code), "seconds": int(s), "waited": int(w or 0), "kept": bool(kept)} for n, code, s, w, kept in SUITE_LINE.findall(log or "")]
 
 
 def alive(pid, word):
@@ -113,12 +113,14 @@ def alive(pid, word):
 
 
 def usual_full_run(folders):
-    """The middle of the latest full runs' seconds, or None before there was one."""
+    """The middle of the latest full runs' seconds, without their waits in the test queue, or None before there was one."""
     runs = []
     for f in (p for folder in folders for p in folder.glob("round-*/*-checks.md")):
         m = re.search(r"factory-full-checks passed in (\d+)s", f.read_text(errors="replace"))
-        if m and int(m.group(1)) >= LONG_RUN:
-            runs.append((f.stat().st_mtime, int(m.group(1))))
+        log = f.with_suffix(".log")
+        took = int(m.group(1)) - sum(s["waited"] for s in suites(log.read_text(errors="replace") if log.exists() else "")) if m else 0
+        if took >= LONG_RUN:
+            runs.append((f.stat().st_mtime, took))
     last = sorted(s for _, s in sorted(runs)[-5:])
     return last[len(last) // 2] if last else None
 
@@ -305,12 +307,21 @@ class Job:
             return None
         return run if alive(run.get("pid"), "factory-gate") else None
 
+    def waits_for_turn(self):
+        """True while its full run or its merge waits for another job's: they take turns within a project."""
+        try:
+            return alive(json.loads(self.text(f"round-{self.round}/turn.json")).get("pid"), "factory-job")
+        except ValueError:
+            return False
+
     def in_queue(self):
         """The job's first entry in the machine's test queue, with its place in it: 0 runs, 1 is next."""
         return next(((i, e) for i, e in enumerate(self.queue) if e.get("job") == self.id), None)
 
     def queue_wait(self):
         """A sentence when a test of this job waits behind another run."""
+        if self.waits_for_turn():
+            return "It waits its turn: one job of this project at a time runs every suite."
         mine = self.in_queue()
         if not mine or mine[0] == 0:
             return None
@@ -325,7 +336,7 @@ class Job:
 
     def last_sign(self):
         """When something last worked on this job, or None when something is at it right now."""
-        if self.in_queue() or self.running_checks() or any(t["state"] == "claimed" for t in self.tasks):
+        if self.in_queue() or self.running_checks() or self.waits_for_turn() or any(t["state"] == "claimed" for t in self.tasks):
             return None
         signs = [p["last"] for p in self.passes if p["last"]] + [self.at("job.json"), self.visits[-1]["from"] if self.visits else None]
         return max((s for s in signs if s), default=None)
@@ -569,7 +580,7 @@ class Job:
         out = []
         for p in sorted(self.dir.rglob("*")):
             rel = p.relative_to(self.dir).as_posix()
-            if p.is_file() and not any(part.startswith(".") for part in p.relative_to(self.dir).parts) and p.suffix in (".md", ".log", ".json"):
+            if p.is_file() and p.name not in ("running.json", "turn.json") and not any(part.startswith(".") for part in p.relative_to(self.dir).parts) and p.suffix in (".md", ".log", ".json"):
                 out.append(rel)
         return out
 
@@ -670,7 +681,7 @@ class Job:
         rd = f"round-{v['round']}"
         verdict = head(self.text(f"{rd}/{name}.md")).get("GATE")
         points = [{"text": f"{s['name']}: {'failed' if s['exit'] else 'passed'}", "tone": "bad" if s["exit"] else "ok",
-                   "seconds": None if s["kept"] else s["seconds"], "kept": s["kept"]} for s in suites(self.text(f"{rd}/{name}.log"))]
+                   "seconds": None if s["kept"] else s["seconds"], "waited": s["waited"], "kept": s["kept"]} for s in suites(self.text(f"{rd}/{name}.log"))]
         return {"title": f"{title} {'passed' if verdict == 'PASS' else 'failed' if verdict else 'running'}", "tone": {"PASS": "ok", "FAIL": "bad"}.get(verdict, ""),
                 "points": points, "files": self._have(f"{rd}/{name}.md", f"{rd}/{name}.log")}
 

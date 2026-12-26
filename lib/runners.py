@@ -40,13 +40,14 @@ def slot_kind(kind):
 class Result:
     exit_code: int
     output: str
-    seconds: int
+    seconds: int               # how long the command ran, without its wait
     timed_out: bool = False
     artifacts: str = None      # a folder with what the command saved in $MJENGO_ARTIFACTS, or None
     cached: bool = False       # the result of an earlier run of the same content
     infra: bool = False        # the run never reached the command's own verdict (queue gave up, host down): not kept
     host: str = None           # the remote host that ran it
     key: str = None            # the content key
+    waited: int = 0            # seconds it waited for its turn in the test queue before it ran
 
 
 # ---- content keys ---------------------------------------------------------------------------------------
@@ -146,7 +147,7 @@ class ResultCache:
             return None  # the environment changed since this red run: it may pass now
         art = data.get("artifacts")
         return Result(data["exit_code"], out, data.get("seconds", 0), artifacts=art if art and Path(art).is_dir() else None,
-                      cached=True, host=data.get("host"), key=key)
+                      cached=True, host=data.get("host"), key=key, waited=data.get("waited", 0))
 
     def put(self, key, res, command, kind, cwd=None):
         if res.infra or res.timed_out:
@@ -154,7 +155,7 @@ class ResultCache:
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / f"{key}.log").write_text(res.output)
         tmp = self.folder / f"{key}.json.tmp{os.getpid()}"
-        tmp.write_text(json.dumps({"exit_code": res.exit_code, "seconds": res.seconds, "host": res.host,
+        tmp.write_text(json.dumps({"exit_code": res.exit_code, "seconds": res.seconds, "waited": res.waited, "host": res.host,
                                    "artifacts": res.artifacts, "command": command, "kind": kind,
                                    "env": environment_signature(cwd) if cwd is not None and res.exit_code != 0 else None,
                                    "at": time.strftime("%Y-%m-%dT%H:%M:%S")}))
@@ -227,12 +228,13 @@ def test_queue_path():
     return str(common.plugin_bin() / "test-queue")
 
 
-def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, artifacts_dir=None):
+def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, artifacts_dir=None, wait_s=1800, name=""):
     """The command with bash in cwd. Heavy and e2e checks take their turn in the machine-wide queue first (the wait is
-    not counted in the time limit; the queue gives up with exit 75); light ones run at once. A run started from
-    inside another queued run (MJENGO_QUEUED is set) does not queue again."""
-    start = time.monotonic()
-    full_env = {**os.environ, **(env or {})}
+    not counted in the time limit; after wait_s, or $TEST_QUEUE_WAIT where that is set, the queue gives up with exit 75);
+    light ones run at once. A run started from inside another queued run (MJENGO_QUEUED is set) does not queue again.
+    name is what the queue's own list and log call it: they cut a long command before the part that tells it from others."""
+    start, waited = time.time(), 0
+    full_env = {"TEST_QUEUE_WAIT": str(max(1, int(wait_s))), **os.environ, **(env or {})}
     if artifacts_dir:
         Path(artifacts_dir).mkdir(parents=True, exist_ok=True)
         full_env["MJENGO_ARTIFACTS"] = str(artifacts_dir)
@@ -241,16 +243,18 @@ def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, 
     marker = None
     if queued:  # the command touches this file when it starts, so the time limit doesn't count the wait for the queue
         marker = os.path.join(tempfile.mkdtemp(prefix="mjengo-run-"), "started")
-        argv = [test_queue_path(), f": > {shlex.quote(marker)}; {command}"]
+        called = shlex.quote(" ".join(re.sub(r"[^\w.,:()/&+-]", " ", name).split())[:60]) + " " if name.strip() else ""
+        argv = [test_queue_path(), f": {called}> {shlex.quote(marker)}; {command}"]
     else:
         argv = ["bash", "-c", command]
     proc = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=full_env,
                             start_new_session=True)
     try:
         output, timed_out = _stream(proc, timeout_s, log_path, started=marker,
-                                    grace_s=float(full_env.get("TEST_QUEUE_WAIT", 1800)) + 60)
+                                    grace_s=float(full_env["TEST_QUEUE_WAIT"]) + 60)
     finally:
         if marker:
+            waited = (os.path.getmtime(marker) if os.path.exists(marker) else time.time()) - start
             shutil.rmtree(os.path.dirname(marker), ignore_errors=True)
     code = proc.returncode
     infra = False
@@ -258,7 +262,8 @@ def run_local(command, cwd, timeout_s, env=None, kind="command", log_path=None, 
         code, output = 124, output + f"\n[timed out after {round(timeout_s / 60, 2):g} min]\n"
     elif queued and code == 75:
         infra = True  # the queue gave up waiting: the command never ran
-    return Result(code, output, int(time.monotonic() - start), timed_out, infra=infra)
+    waited = max(0, waited)
+    return Result(code, output, max(0, int(time.time() - start - waited)), timed_out, infra=infra, waited=int(waited))
 
 
 # ---- remote hosts -----------------------------------------------------------------------------------------

@@ -7,11 +7,12 @@ Usage:
 Standard library only, binds 127.0.0.1. /api/state is what the overview shows, in SECTIONS that are each computed on request
 and kept for a few seconds:
   jobs      every job: the steps it went through, where it stands, what goes on there, what it needs from a person (lib/board.py)
-  tests     this machine's test queue: who holds it and who waits
-  workers   with the worker add-on: the tasks being built and how each model has done
+  tests     this machine's test queue: who holds it and who waits, how long that command usually takes and how busy it is
+  workers   with the worker add-on: the tasks that wait, are being built or are being checked, and how each model has done
   next      the labelled issues without a job, and why one can't start yet. Asks the issue tracker, so it is read in the
             background and kept for two minutes
-One broken section never blanks the page. /api/job/<id> is one job's history, agents, worker tasks and files.
+One broken section never blanks the page. /api/job/<id> is one job's history, agents, worker tasks and files. /api/tests is what the
+Tests view adds: the project's slowest commands and test files, and the latest runs on this machine (lib/testruns.py).
 Never sent: tokens, keys, or what agents wrote to each other. The job folders' files are served as they are.
 """
 
@@ -33,6 +34,7 @@ import board  # noqa: E402
 import common  # noqa: E402
 import taskqueue  # noqa: E402
 import testqueue  # noqa: E402
+import testruns  # noqa: E402
 import tracker  # noqa: E402
 import transcripts  # noqa: E402
 
@@ -136,15 +138,38 @@ def jobs_section():
     return rows
 
 
+LOAD = testruns.Load()
+
+
 def tests_section():
-    return testqueue.entries(REPO, CONFIG, set(read_jobs()))
+    return testruns.now(REPO, CONFIG, set(read_jobs()), LOAD)
+
+
+_files = Kept(lambda: testruns.files(CONFIG, JOBS / ".results"), 30, slow=True)  # it reads whole logs
+
+
+def tests_detail():
+    """The Tests view: what the overview doesn't say of the queue."""
+    runs = testruns.history(CONFIG)
+    mine = [r for r in runs if r["project"] == REPO.name] + testruns.light(CONFIG, JOBS / ".results")
+    return {"at": time.time(), "commands": testruns.commands(sorted(mine, key=lambda r: r["started"])), "files": _files.get(),
+            "latest": testruns.latest(REPO, CONFIG, set(read_jobs()), runs), "shares": testruns.shares(runs, time.time() - testruns.DAY)}
+
+
+_tests = Kept(tests_detail, 4)
+
+
+WHY = {"file": "an earlier task that changes the same files", "job": "job {}, which changes the same files",
+       "catch-up": "its job to catch up with the base branch"}  # why a task can't be taken yet, besides the tasks it names
+TASK_ORDER = ("claimed", "done", "blocked", "ready")  # what is shown first
 
 
 def workers_section():
-    """{"tasks": the ones a worker holds, "models": how each did in this project}, or None without the add-on."""
+    """{"tasks": the ones that wait, are being built or wait for the foreman, "usual": how long a task takes, "models": how each did
+    in this project}, or None without the add-on."""
     if not taskqueue.enabled(CONFIG):
         return None
-    models = {}
+    models, took = {}, []
     for r in taskqueue.ledger_rows():
         if r.get("repo") != str(REPO):
             continue
@@ -155,8 +180,20 @@ def workers_section():
             m["tries"] += 1
             m["seconds"] += r.get("seconds") or 0
             m["failed"] += r.get("outcome") != "done"
-    tasks = taskqueue.all_tasks(REPO)
-    return {"tasks": [{**board.task_row(t, tasks), "job": t["job"]} for t in tasks if t["state"] == "claimed"],
+            if r.get("outcome") == "done":
+                took.append(int(r.get("seconds") or 0))
+    tasks, usual = taskqueue.all_tasks(REPO), testruns.usual(took)
+    rows = []
+    for t in sorted((t for t in tasks if t["state"] in TASK_ORDER), key=lambda t: (TASK_ORDER.index(t["state"]), t["seq"])):
+        row = {**board.task_row(t, tasks), "job": t["job"]}
+        if t["state"] == "claimed":
+            row["slow"] = testruns.slow(time.time() - (row["started"] or time.time()), usual)
+            row["test_waits"] = bool(t["worktree"]) and testqueue.waits_in(t["worktree"])
+        elif t["state"] == "ready":
+            row["since"] = t.get("ready_at") or t["created"]
+            row["waits_for"] = sorted({WHY[kind].format(what) for kind, what in taskqueue.waiting_on(t, tasks) if kind in WHY})
+        rows.append(row)
+    return {"tasks": rows, "usual": usual,
             "models": [{"model": k, **v} for k, v in sorted(models.items(), key=lambda kv: -kv[1]["accepted"])]}
 
 
@@ -228,6 +265,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (PLUGIN / "dashboard" / "dashboard.html").read_bytes(), "text/html", PAGE_POLICY)
         if path == "/api/state":
             return self.send(200, json.dumps(state()), "application/json")
+        if path == "/api/tests":
+            return self.send(200, json.dumps(_tests.get()), "application/json")
         if path.startswith("/api/job/"):
             found = job_detail(path[len("/api/job/"):])
             return self.send(200, json.dumps(found), "application/json") if found else self.send(404, "not found", "text/plain")
