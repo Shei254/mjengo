@@ -19,6 +19,13 @@ Usage:
                                         look like secrets, unfinished jobs; writes nothing
   factory-init workers-add [--force]    stdin: {"models": [{"model", "slots"}], "secrets": [names]}; turn the task queue on in
                                         .factory/config.json and write .factory/workers/; prints how to start the workers
+  factory-init tickets                  sort the open issues: in the queue already, may go in it (with what each waits for and
+                                        whether an outsider wrote it), left out and why; writes nothing
+  factory-init queue <n>... [--outsiders-read]
+                                        put the queue label on these issues; all or none. An issue an outsider wrote needs the flag,
+                                        for the label approves its text
+  factory-init ticket-rule [--write]    the rule that has Claude put the queue label on tickets it writes: print the file it belongs in, whether it
+                                        is there, and the text; --write adds it
   factory-init check                    run each configured check command once on the base branch, through the local
                                         runner, and say which pass
 
@@ -35,9 +42,11 @@ import common  # noqa: E402
 import companions  # noqa: E402
 import detect  # noqa: E402
 import init_config  # noqa: E402
+import init_tickets  # noqa: E402
 import init_workers  # noqa: E402
 import runners  # noqa: E402
 import scheduler  # noqa: E402
+import tracker  # noqa: E402
 
 
 def main(argv):
@@ -86,6 +95,19 @@ def main(argv):
             made = init_config.create_labels(repo, cfg["labels"])
             print(json.dumps(made, indent=2))
             sys.exit(0 if all(m["ok"] for m in made) else 1)
+        elif cmd == "tickets" and not rest or cmd == "queue" and rest:
+            cfg = common.load_config(repo)
+            t, host = tracker.get_tracker(cfg, repo), tracker.get_host(cfg, repo)
+            if cmd == "tickets":
+                print(init_tickets.as_text(init_tickets.survey(cfg, t, host)))
+            else:
+                numbers = [a.lstrip("#") for a in rest if a != "--outsiders-read"]
+                if not all(n.isdigit() for n in numbers):
+                    sys.exit(__doc__.strip())
+                print(json.dumps(init_tickets.queue(cfg, t, host, repo, [int(n) for n in numbers],
+                                                    outsiders_read="--outsiders-read" in rest), indent=2))
+        elif cmd == "ticket-rule" and set(rest) <= {"--write"}:
+            print(json.dumps(init_tickets.rule(common.load_config(repo), repo, write=bool(rest)), indent=2))
         elif cmd == "check" and not rest:
             cfg = common.load_config(repo, validate=False)
             results = init_config.dry_check(repo, cfg)

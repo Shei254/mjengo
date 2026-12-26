@@ -63,7 +63,7 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 
 ## Set a project up
 
-`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them, and whether cheaper models in opencode may build parts of a job), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, and ends by running each check command once on the base branch. By hand, the same is:
+`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them, and whether cheaper models in opencode may build parts of a job), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, offers to put open issues in the queue and to have Claude label the tickets it writes from then on, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
    `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it on the base branch.
@@ -75,6 +75,10 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 3. With GitHub Issues, create the labels: `factory-init labels` makes `factory`, `factory:needs-info` and
    `factory:needs-human` (or the names your config gives). With markdown issues there is nothing to create; add issues with
    `factory-issue create` (docs/config.md, "Trackers and code hosts").
+4. Put the label on the issues to build. `factory-init tickets` lists the ones that may carry it and why the others may not, and
+   `factory-init ticket-rule --write` adds the rule that has Claude label new tickets to your AGENTS.md or CLAUDE.md.
+
+In a project that is already set up, `/factory init tickets` does only this last step.
 
 ## Run it
 

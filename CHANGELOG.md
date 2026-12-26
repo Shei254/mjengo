@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (2026-12-26)
+
+**Added**
+
+- `/factory init` offers to put open issues in the queue: it reads them, says which are ready and what the others lack, and labels the ones
+  you pick. It also offers a rule for your AGENTS.md or CLAUDE.md that has Claude label the tickets it writes from then on. In a project that is
+  already set up, `/factory init tickets` asks only this.
+
+**Fixed**
+
+- `/factory init` says in its last message that agents may look facts up on the web, and how to turn that off.
+
 ## 0.3.0 (2026-12-26)
 
 **Added**
