@@ -240,22 +240,12 @@ def not_startable(tree, prs, jobs):
     open blocker of its tickets is one of its own tickets and, where the
     project sets labels.ticket_ready, every ticket carries that label.
     """
-    tickets = tree["tickets"]
-    if tree["is_spec"] and not tickets:
-        return "every ticket of this spec is closed"
-    nested = [t["number"] for t in tickets if t["subIssues"]["totalCount"]]
-    if nested:
-        return f"an umbrella, not a spec: label the specs under it ({', '.join(f'#{n}' for n in nested)})"
-    if len(tickets) > MAX_TICKETS:
-        return f"{len(tickets)} open tickets; a spec holds at most {MAX_TICKETS}, so split it first"
-    want = LABELS.get("ticket_ready")
-    unready = [t["number"] for t in tickets if want and want not in {l["name"] for l in t["labels"]["nodes"]}]
-    if unready:
-        return f"tickets not labeled {want}: {', '.join(f'#{n}' for n in unready)}"
-    own = {tree["number"]} | {t["number"] for t in tickets}
-    blockers = {b["number"] for i in [tree, *tickets] for b in i["blockedBy"]["nodes"] if b["state"] == "OPEN"} - own
+    if why := trackers.shape_problem(tree, MAX_TICKETS, LABELS.get("ticket_ready")):
+        return why
+    own = {tree["number"]} | {t["number"] for t in tree["tickets"]}
+    blockers = trackers.open_blockers(tree)
     if blockers:
-        return f"blocked by {', '.join(f'#{n}' for n in sorted(blockers))}"
+        return f"blocked by {', '.join(f'#{n}' for n in blockers)}"
     parent = {tree["parent"]["number"]} if tree["parent"] else set()
     for number, named in prs:
         if named & (own | parent):

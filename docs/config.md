@@ -210,6 +210,12 @@ edits the issue or one of its tickets, renames it, or comments on it as its auth
 from the issue until a person has read it and added the label again, on GitHub or with `/factory ok <n>`. An author's answer
 to a `needs-info` question is such a comment.
 
+`/factory init tickets` sorts the open issues for the queue and labels the ones you pick, under your own login. It leaves out tickets of
+a spec (the spec carries the label), umbrellas, specs with more than `max_tickets` open tickets, issues an open PR builds, and issues whose
+labels say a person comes first (`needs-triage`, `needs-info`, `ready-for-human`, `blocked`, `question` and the like). It can also write a rule
+into the project's instructions, between two `mjengo:tickets` comments, so that Claude labels the tickets it writes; delete the block to stop that.
+The rule goes in `docs/agents/triage-labels.md` when the project has one, else in the CLAUDE.md or AGENTS.md that sessions read.
+
 **`tracker.type: "markdown"`.** Each issue is a file `.factory/issues/NNNN-short-title.md`, committed with the project:
 
 ```

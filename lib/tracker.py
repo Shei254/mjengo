@@ -35,6 +35,17 @@ TREE_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$ow
 }}}"""
 
 
+# Every open issue with enough of its tree to say what may go in the queue. The counts keep it under GitHub's node limit.
+OPEN_QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
+  issues(states:OPEN,first:50,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{
+  number title body author{login} labels(first:20){nodes{name}} parent{number state}
+  blockedBy(first:50){nodes{number state}}
+  subIssues(first:50){nodes{number state author{login} labels(first:20){nodes{name}}
+    blockedBy(first:20){nodes{number state}} subIssues(first:1){totalCount}}}
+}}}}"""
+OPEN_PAGES = 6
+
+
 # Who wrote what, and when: enough to tell whether the text is still what the queue label approved. Edits come newest first.
 APPROVAL_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
   ...written parent{...written} subIssues(first:100){nodes{state ...written}}
@@ -63,6 +74,29 @@ def create_label(repo, name, about):
     return res.returncode == 0 or "already exists" in message, message
 
 
+def shape_problem(tree, max_tickets, ticket_ready=None):
+    """Why this issue can't be one PR whatever else is going on, or None: an umbrella, too many tickets, tickets not ready."""
+    tickets = tree["tickets"]
+    if tree["is_spec"] and not tickets:
+        return "every ticket of this spec is closed"
+    nested = [t["number"] for t in tickets if t["subIssues"]["totalCount"]]
+    if nested:
+        return f"an umbrella, not a spec: label the specs under it ({', '.join(f'#{n}' for n in nested)})"
+    if len(tickets) > max_tickets:
+        return f"{len(tickets)} open tickets; a spec holds at most {max_tickets}, so split it first"
+    unready = [t["number"] for t in tickets
+               if ticket_ready and ticket_ready not in {l["name"] for l in t["labels"]["nodes"]}]
+    if unready:
+        return f"tickets not labeled {ticket_ready}: {', '.join(f'#{n}' for n in unready)}"
+    return None
+
+
+def open_blockers(tree):
+    """The open issues this one waits for, its own tickets left out."""
+    own = {tree["number"]} | {t["number"] for t in tree["tickets"]}
+    return sorted({b["number"] for i in [tree, *tree["tickets"]] for b in i["blockedBy"]["nodes"] if b["state"] == "OPEN"} - own)
+
+
 def closes(body):
     """Issue numbers GitHub closes when a PR with this body merges."""
     return {int(n) for n in re.findall(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)", body or "", re.I)}
@@ -89,6 +123,11 @@ class Tracker:
 
     def fetch_tree(self, number):
         """The issue's parent and blockers, and its open sub-issues: a spec's tickets."""
+        raise NotImplementedError
+
+    def open_issues(self):
+        """(issues, more): the open issues, newest first, each as fetch_tree's shape plus {title, body, author, labels}, its
+        parent as {number, state}; `more` when there are older ones that were not read."""
         raise NotImplementedError
 
     def may_label(self, login):
@@ -204,6 +243,20 @@ class GitHubTracker(_Gh, Tracker):
         tree["is_spec"] = bool(subs)
         tree["tickets"] = [t for t in subs if t["state"] == "OPEN"]
         return tree
+
+    def open_issues(self):
+        out, after = [], None
+        for _ in range(OPEN_PAGES):
+            page = self.gh_json("api", "graphql", "-f", f"query={OPEN_QUERY}", "-F", "owner={owner}", "-F", "name={repo}",
+                                *(["-f", f"after={after}"] if after else []))["data"]["repository"]["issues"]
+            for i in page["nodes"]:
+                subs = i.pop("subIssues")["nodes"]
+                i.update(is_spec=bool(subs), tickets=[t for t in subs if t["state"] == "OPEN"], labels=i["labels"]["nodes"])
+                out.append(i)
+            after = page["pageInfo"]["endCursor"]
+            if not page["pageInfo"]["hasNextPage"]:
+                return out, False
+        return out, True
 
     def may_label(self, login):
         """Whether this account is a person who can label issues here (triage access or more). An app, a deleted account
@@ -624,7 +677,21 @@ class MarkdownTracker(Tracker):
 
     def fetch_tree(self, number):
         issues = {i["number"]: i for i in self._all()}
-        me = issues.get(int(number)) or self._read(self._path(number))
+        return self._tree(issues.get(int(number)) or self._read(self._path(number)), issues)
+
+    def open_issues(self):
+        issues = {i["number"]: i for i in self._all()}
+        out = []
+        for _, i in sorted(issues.items(), reverse=True):
+            if i["head"].get("status") == "closed":
+                continue
+            tree, shaped = self._tree(i, issues), self._shape(i)
+            if tree["parent"]:
+                tree["parent"]["state"] = self._shape(issues[tree["parent"]["number"]])["state"]
+            out.append({**tree, **{k: shaped[k] for k in ("title", "body", "author", "labels")}})
+        return out, False
+
+    def _tree(self, me, issues):
         parent_n = (self._numbers_in(me["head"].get("parent")) or [None])[0]
         parent = issues.get(parent_n)
 
