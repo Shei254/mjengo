@@ -1,7 +1,7 @@
 {
   "name": "mjengo",
   "displayName": "mjengo",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "A software factory for Claude Code: label an issue and /factory takes it through intake, spec, build, gate, review, full run and approval to a pull request ready to merge.",
   "author": {
     "name": "Shei254",

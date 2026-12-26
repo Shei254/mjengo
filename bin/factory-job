@@ -27,6 +27,10 @@ Usage:
   job host                       the code host in use: github or none
   job pr <job> --title T         open the job's draft PR (the body on stdin); refused with no code host
   job feedback <job>             needs-human or awaiting-merge → build, with your feedback (stdin) as feedback-<k>.md
+  job research <job>             an agent wrote questions.md (intake, spec or build): check it, count the pass (2 per job) and print
+                                 the researcher's prompt; again, without a new pass, while its findings are open
+  job researched <job> [--failed]  the researcher is done: check research-<k>.md, post it on the issue and say who goes on.
+                                 --failed: it gave nothing usable, so every question counts as not found
   job reject <job>               needs-info, needs-human or awaiting-merge → rejected, with your reason (stdin) as rejection.md
   job tickets <job>              re-read a spec's tickets from GitHub after it was split or re-cut, before its gate
   job agents <job> <json>        record the routed agent set (called by factory-route)
@@ -66,6 +70,7 @@ import checks  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
 import repeats  # noqa: E402
+import research  # noqa: E402
 import taskqueue  # noqa: E402
 import tracker as trackers  # noqa: E402
 from common import Refused, run  # noqa: E402
@@ -91,7 +96,7 @@ SELF_CLOSING = HOSTED and CONFIG["tracker"]["type"] == "github"
 TRANSITIONS = {
     "intake": {"needs-info", "rejected", "spec"},
     "needs-info": {"intake", "rejected"},
-    "spec": {"build", "queued"},
+    "spec": {"build", "queued", "needs-info"},
     "queued": {"build"},
     "build": {"gate", "needs-human"},
     "gate": {"review", "build", "needs-human"},
@@ -102,6 +107,7 @@ TRANSITIONS = {
     "needs-human": {"build", "merging", "rejected"},
 }
 TERMINAL = {"merged", "rejected"}
+ASKING = {"intake", "spec", "build"}  # stages whose agent may ask for research (docs/research.md)
 # Any unfinished job can move to merged once its PR is merged on GitHub,
 # whether the factory merged it or a person did mid-round.
 WAITING = {"needs-info", "needs-human", "awaiting-merge"}
@@ -671,6 +677,8 @@ def advance(job, stage):
     d = job_dir(job["id"])
     decision = header(d / "intake.md").get("DECISION") if (d / "intake.md").exists() else None
     intake_body = lambda: "\n".join((d / "intake.md").read_text().split("\n\n", 1)[1:]).strip()
+    if old in ASKING and stage != "merged":
+        require(not research_open(job), f"research is open: run `factory-job {research_open(job)} {job['id']}` first")
 
     if stage == "merged":
         require(job_merged(job), "the PR isn't merged" if HOSTED else "the branch isn't merged into the base")
@@ -705,8 +713,11 @@ def advance(job, stage):
             T.label_issue(job["issue"], remove=LABELS["queue"])
         else:
             fetch_base()
-            Path(job["worktree"]).parent.mkdir(parents=True, exist_ok=True)
-            sh(["git", "worktree", "add", "-b", job["branch"], job["worktree"], BASEREF])
+            if Path(job["worktree"]).exists():  # the spec writer had a question for the author, who answered
+                sh(["git", "merge", "--ff-only", BASEREF], cwd=job["worktree"])
+            else:
+                Path(job["worktree"]).parent.mkdir(parents=True, exist_ok=True)
+                sh(["git", "worktree", "add", "-b", job["branch"], job["worktree"], BASEREF])
             link_worktree(job)
             for note in envsetup.prepare(REPO, job["worktree"], job["id"], CONFIG["worktree"]["isolate"]):
                 print(f"{job['id']}: {note}", file=sys.stderr)
@@ -715,9 +726,20 @@ def advance(job, stage):
         require_slot(job["id"])
         k = len(list(d.glob("intake-*.md"))) + 1
         (d / "intake.md").rename(d / f"intake-{k}.md")
+        if (d / "author-questions.md").exists():
+            (d / "author-questions.md").rename(d / f"author-questions-{k}.md")
         job["intake"] = None
         write_issue_md(job)
         T.label_issue(job["issue"], remove=LABELS["needs_info"])
+
+    elif old == "spec" and stage == "needs-info":
+        asked = d / "author-questions.md"
+        require(asked.exists() and asked.read_text().strip(), "author-questions.md doesn't exist: the spec writer writes it")
+        require(research.unanswered(d, job.get("researched", 0)) or not CONFIG["research"]["enabled"],
+                "the author is asked only what research left open: look the facts up first (questions.md)")
+        T.comment_issue(job["issue"], f"### Factory: a question before the spec\n\n{asked.read_text().strip()}")
+        T.record_decision(job["issue"], "NEEDS-INFO")
+        T.label_issue(job["issue"], add=LABELS["needs_info"])
 
     elif old in {"spec", "queued"}:
         require((d / "spec.md").exists(), "spec.md doesn't exist")
@@ -994,7 +1016,9 @@ def cmd_queue():
         elif j["stage"] == "merged":
             other_rows.append(("skip", n, j["id"], j["stage"], "merged"))
         else:
-            running_rows.append(("resume", n, j["id"], j["stage"], f"round {j['round']}"))
+            open_step = research_open(j)
+            running_rows.append(("resume", n, j["id"], j["stage"], f"round {j['round']}"
+                                 + (f"; research is open: factory-job {open_step} {j['id']}" if open_step else "")))
     for n, j in sorted(jobs.items()):
         if n not in open_numbers and j["stage"] not in TERMINAL | WAITING:
             other_rows.append(("skip", n, j["id"], j["stage"], f"issue is closed or no longer labeled {LABELS['queue']}"))
@@ -1325,6 +1349,55 @@ def cmd_reject(job, text):
     print(f"{job['id']}: rejected")
 
 
+def research_open(job):
+    """The `factory-job` command the job's research waits for, or None when none is open."""
+    d = job_dir(job["id"])
+    if job.get("researched", 0) < research.passes(d):
+        return "researched" if (d / f"research-{research.passes(d)}.md").exists() else "research"
+    return "research" if (d / "questions.md").exists() else None
+
+
+def cmd_research(job):
+    d = job_dir(job["id"])
+    if job["stage"] not in ASKING:
+        die(f"{job['id']} is in {job['stage']}: only intake, the spec writer and the builder ask for research")
+    k = research.passes(d)
+    if job.get("researched", 0) < k:  # a session died while the researcher worked: the same pass again
+        print(research.prompt(job["id"], d, k, research.questions((d / f"questions-{k}.md").read_text(), [])))
+        return
+    path = d / "questions.md"
+    if not path.exists():
+        die(f"{path} doesn't exist: the agent that lacks a fact writes it")
+    off = None if CONFIG["research"]["enabled"] else "research.enabled is false in .factory/config.json"
+    if off or k >= research.MAX_PASSES:
+        path.rename(d / "questions-not-asked.md")  # left there, it would hold the job for good
+        die(f"{off or f'this job has had its {research.MAX_PASSES} research passes'}. Resume the agent with: no research, go on "
+            "without it or stop as your instructions say")
+    asked = research.questions(path.read_text(), research.project_names(REPO))
+    path.rename(d / f"questions-{k + 1}.md")
+    print(research.prompt(job["id"], d, k + 1, asked))
+
+
+def cmd_researched(job, failed):
+    d = job_dir(job["id"])
+    k = research.passes(d)
+    if job.get("researched", 0) >= k:
+        die(f"{job['id']}: no research is open")
+    asked = research.questions((d / f"questions-{k}.md").read_text(), [])
+    path = d / f"research-{k}.md"
+    if failed:
+        path.write_text(research.nothing_found(asked))
+    if not path.exists():
+        die(f"{path} doesn't exist: resume the researcher once, then `factory-job researched {job['id']} --failed`")
+    found = research.answers(path.read_text(), len(asked))
+    T.comment_issue(job["issue"], "### Factory: research\n\nFacts looked up for this job, with their sources.\n\n"
+                    + research.for_comment(re.sub(r"\A# .*\n+", "", path.read_text())).strip())
+    job["researched"] = k
+    save(job)
+    who = {"intake": "intake", "spec": "the spec writer"}.get(job["stage"], "the agent that builds")
+    print(f"{job['id']}: research-{k}.md, {sum(found.values())} of {len(found)} answered; {who} goes on")
+
+
 def cmd_tickets(job):
     """The gate needs the PR to close exactly the job's tickets, and reviewers read them in issue.md."""
     if job["stage"] not in {"spec", "build", "needs-human"}:
@@ -1448,6 +1521,10 @@ def main(argv):
             cmd_pr(resolve(args[0]), args[2], sys.stdin.read())
         elif cmd == "feedback" and len(args) == 1:
             cmd_feedback(resolve(args[0]), sys.stdin.read())
+        elif cmd == "research" and len(args) == 1:
+            cmd_research(resolve(args[0]))
+        elif cmd == "researched" and len(args) in (1, 2) and args[1:] in ([], ["--failed"]):
+            cmd_researched(resolve(args[0]), len(args) == 2)
         elif cmd == "reject" and len(args) == 1:
             cmd_reject(resolve(args[0]), sys.stdin.read())
         elif cmd == "tickets" and len(args) == 1:

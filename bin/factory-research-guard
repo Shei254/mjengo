@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""PreToolUse hook that keeps the researcher to its task, for it reads web pages and a page may try to direct it:
+
+- it writes one file, the findings of the pass it was started for (`research-<k>.md` beside `questions-<k>.md` in a job's folder);
+- it sends out neither the project's name nor a job's: its prompt holds the path of that file, which says both.
+
+Every other agent's calls pass untouched. Exit 2 blocks the call and tells the agent why. Only the plugin's own agent is meant: a
+project may have a `researcher` too.
+"""
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+NAME = "mjengo:researcher"
+
+
+def refused_write(path):
+    m = re.fullmatch(r"(/.*/\.factory/jobs/[^/]+)/research-(\d+)\.md", path)
+    if (m and os.path.normpath(path) == path and not os.path.islink(path)
+            and os.path.isfile(f"{m.group(1)}/questions-{m.group(2)}.md")):
+        return None
+    return "You may write your findings to the research file your prompt names, and nothing else."
+
+
+def refused_request(text, cwd):
+    sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+    import common
+    import research
+    repo = common.repo_root(cwd)
+    jobs = [p.name for p in common.jobs_dir(repo).iterdir() if p.is_dir()]
+    if ".factory" in text or research.named_in(text, research.project_names(repo) + jobs):
+        return "Leave the project's and the job's name out: search with the words of the question only."
+    return None
+
+
+def main():
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if not isinstance(event, dict) or event.get("agent_type") != NAME:
+        return 0
+    given = event.get("tool_input") or {}
+    try:
+        if event.get("tool_name") == "Write":
+            why = refused_write(str(given.get("file_path", "")))
+        else:
+            why = refused_request(" ".join(str(v) for v in given.values()), event.get("cwd") or os.getcwd())
+    except Exception as e:  # a guard that can't tell lets nothing out
+        why = f"The factory's guard could not check this call ({e})."
+    if why:
+        print(why, file=sys.stderr)
+        return 2
+    return 0
+
+
+sys.exit(main())

@@ -137,6 +137,8 @@ def hook():
     path = JOBS / job_id / "job.json"
     if not path.exists():
         sys.exit(0)
+    if (JOBS / job_id / "questions.md").exists():
+        sys.exit(0)  # it stopped to ask the researcher, not because it is done
     job = json.loads(path.read_text())
     code, log, _ = run_checks(job["worktree"], ROUND)
     if code != 0:

@@ -10,7 +10,7 @@
       "name": "mjengo",
       "source": "./",
       "description": "A software factory for Claude Code: /factory takes labeled issues through intake, spec, build, gate, review, full run and approval to pull requests ready to merge.",
-      "version": "0.2.3",
+      "version": "0.3.0",
       "license": "GPL-3.0-or-later",
       "keywords": [
         "factory",
