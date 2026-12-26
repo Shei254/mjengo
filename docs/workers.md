@@ -1,6 +1,6 @@
 # Workers: the task queue, the foreman and opencode
 
-**Experimental:** it has built one small job, in the public pilot (see the README), and `/factory init` doesn't offer it. A small job costs more this way, not less: the foreman's splitting and reviewing cost more than the
+**Experimental:** it has built one small job, in the public pilot (see the README). `/factory init` asks about it, and no is the default. A small job costs more this way, not less: the foreman's splitting and reviewing cost more than the
 builder would have. It can only pay off on jobs with much to build.
 
 An add-on, off by default (ADR 0010, ADR 0018). With it on, a **foreman** agent replaces the builder for a job: it splits the
@@ -9,7 +9,13 @@ of this; nothing here starts a worker, opens an account or spends a token on its
 
 ## Turn it on
 
-In `.factory/config.json`:
+`/factory init` asks, and `/factory init workers` asks only this in a project that is already set up. It lists the models your
+opencode offers, with what opencode's own pages say happens to the code they are sent, and asks which to use and which files they must
+never read. A yes writes `ranking.json`, `opencode.json` and `start.sh` into `.factory/workers/`, turns the queue on in
+`.factory/config.json`, and protects that folder from the factory's own branches. Review the files and commit them. Do it while no job
+is building: a running job would switch from the builder to the foreman halfway.
+
+By hand, in `.factory/config.json`:
 
 ```json
 { "workers": { "sources": ["claude", "opencode"] } }
@@ -116,11 +122,21 @@ gate, the reviewers and the approver don't change. When `factory-task fallback` 
 
 ## Running opencode
 
-mjengo never starts opencode. You run a session that keeps the queue's workers busy:
+mjengo never starts opencode. You run a session that keeps the queue's workers busy. With the files `/factory init` wrote, that is
+one command, in tmux when it should outlive the terminal (the session name must be one no other project uses):
+
+```bash
+tmux new -s my-project-workers '.factory/workers/start.sh /path/to/the/plugin'   # /plugin in Claude Code shows the folder
+```
+
+The plugin's folder has its version in its name, so the path changes with an update. To stop, end the session: claims left behind
+go back to the queue when their lease runs out.
+
+By hand:
 
 1. Put the example agents ([examples/opencode-agents.json](../examples/opencode-agents.json)) into your opencode config, with
    your own models, and the same names in `ranking.json`. The permissions in it keep a worker from pushing or reaching
-   GitHub; add the commands your project's Verify lines need. Workers get no tool that can build except what the brief's
+   GitHub, and from reading `.env` files; add your other secret files. Workers get no tool that can build except what the brief's
    Verify table names.
 2. Start a session with those agents, in the project's folder. The commands below are what the reference setup used;
    check `opencode --help` for your version:
@@ -136,6 +152,9 @@ mjengo never starts opencode. You run a session that keeps the queue's workers b
    To keep it running when the terminal closes, put these lines in a script and start that in tmux, with a session name no other
    project uses: `tmux new -s my-project-workers ./start-workers.sh`. Exporting them before `tmux new` is not enough: when a tmux
    server is already running, a new session gets the server's environment, not your terminal's.
+
+   Check that the window's footer names the model you chose. opencode 2.5.1 started with `--prompt` ran on another one, which is
+   why `start.sh` uses `opencode mini --model`.
 
    Without `--standalone` opencode may attach to a background server that never saw the config, so the worker agents are unknown.
 3. Paste this as the session's first message. To stop, end the session: claims left behind go back to the queue when
@@ -196,3 +215,15 @@ Rules:
 ~~~~
 
 Edit the number of slots (4) to match the sum of `max_slots` of your ranking.
+
+## What a worker can reach
+
+The code a worker reads goes to the model's provider, so choose models by what they do with it. `factory-init workers` prints a note
+for each, with the date it was read; opencode's pages ([zen](https://opencode.ai/docs/zen/), [go](https://opencode.ai/docs/go/)) have the
+terms of today.
+
+The rules in `opencode.json` block pushes, GitHub, downloads, `.env` files and the secret files you name, and opencode's file tools
+can't leave the project, except for the task queue's folder (`~/.local/state/mjengo`; add yours when `$MJENGO_STATE` moves it). They
+match names in a command's text. They stop a worker that opens such a file, not a shell command that searches the whole project
+folder, or one written to get around them. A task's own worktree holds no git-ignored files unless `worktree.link` puts them there. Keep
+production secrets out of the project's folder.

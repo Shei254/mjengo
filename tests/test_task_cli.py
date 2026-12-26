@@ -229,7 +229,7 @@ def test_the_job_checks_allow_the_paths_of_its_tasks(load, p):
 
 NEW_FILES = ["lib/taskqueue.py", "bin/factory-task", "agents/foreman.md", "docs/workers.md", "docs/adr/0018-task-queue-in-user-state.md",
              "workers/playbook.md", "workers/playbook-footer.md", "workers/brief-template.md", "workers/opencode-prompt.md",
-             "examples/opencode-agents.json", "examples/ranking.json"]
+             "examples/opencode-agents.json", "examples/ranking.json", "examples/start-workers.sh", "lib/init_workers.py"]
 BANNED = re.compile(r"ruletap|wheels[_ ]and[_ ]rides|\bshei|maweng|devserver|\brt\b|/home/|\.claude-", re.I)
 
 
