@@ -262,12 +262,18 @@ def load_config(repo=None, validate=True):
     return cfg
 
 
+def glob(path, pattern):
+    """fnmatch, where `*` also matches `/`. Brackets are read both ways: `[jt]s` is a j or a t, and `trips/[tripId].tsx` is a file of that name,
+    as web frameworks have them."""
+    return fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path, pattern.replace("[", "[[]"))
+
+
 def path_matches(path, patterns):
-    """fnmatch, where `*` also matches `/`; a pattern ending in `/` matches everything under it."""
+    """`glob`; a pattern ending in `/` matches everything under it."""
     for p in patterns:
         if p.endswith("/") and path.startswith(p):
             return True
-        if fnmatch.fnmatch(path, p):
+        if glob(path, p):
             return True
     return False
 

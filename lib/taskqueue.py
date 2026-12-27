@@ -26,7 +26,6 @@ import shutil
 import subprocess
 import threading
 import time
-from fnmatch import fnmatch
 from pathlib import Path
 
 import checks
@@ -176,7 +175,7 @@ def clean_path(p, protected=()):
 
 
 def literal_prefix(p):
-    m = re.search(r"[*?\[]", p)
+    m = re.search(r"[*?]", p)
     return p[:m.start()] if m else p
 
 
@@ -187,9 +186,9 @@ def overlap(a, b):
     for x, y in ((a, b), (b, a)):
         if x.endswith("/") and y.startswith(x):
             return True
-        if fnmatch(y, x):
+        if common.glob(y, x):
             return True
-    wild = [p for p in (a, b) if re.search(r"[*?\[]", p)]
+    wild = [p for p in (a, b) if re.search(r"[*?]", p)]
     if len(wild) == 2:
         pa, pb = literal_prefix(a), literal_prefix(b)
         return pa.startswith(pb) or pb.startswith(pa)

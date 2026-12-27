@@ -8,7 +8,6 @@ the agent does that, in its own worktree, and this module only
   - and judges a change by the numbers of the jobs merged after it (judge).
 """
 
-import fnmatch
 import json
 import posixpath
 import re
@@ -161,7 +160,7 @@ def refused(cfg, paths, old_ranking=None, new_ranking=None):
             out.append((raw, "not a path inside the project"))
         elif p.startswith(".git/") or p == ".git":
             out.append((raw, "git's own folder"))
-        elif any(fnmatch.fnmatch(p, g) or p == g.rstrip("/") or p.startswith(g.rstrip("/") + "/")
+        elif any(common.glob(p, g) or p == g.rstrip("/") or p.startswith(g.rstrip("/") + "/")
                  for g in cfg["protected_paths"]):
             out.append((raw, "a protected path"))
         elif not p.startswith(EDITABLE):
