@@ -40,7 +40,7 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | `factory-task` | the worker add-on's task queue (experimental; only with `opencode` in `workers.sources`; docs/workers.md): the foreman adds and reviews tasks, workers claim them |
 | `factory-retro` | the retro add-on's inputs, guard and log (experimental; only with `retro.enabled`; docs/retro.md) |
 | `factory-metrics` | per-job numbers |
-| `factory-dashboard` | the read-only dashboard, on `dashboard.port` (8010) |
+| `factory-dashboard` | the dashboard, on `dashboard.port` (8010): where the user watches the jobs and answers their questions |
 
 Every one of them takes `-h` or no arguments for its usage.
 
@@ -111,6 +111,7 @@ the project gitignores (`.factory/config.json` is committed).
 <repo>/.factory/jobs/<job-id>/round-<N>/merge-failed.md  why the merge sent the job back to the builder
 <repo>/.factory/jobs/<job-id>/decision.md                APPROVE or ESCALATE, with the Head the approver read
 <repo>/.factory/jobs/<job-id>/feedback-<k>.md            the user's feedback on an escalated job
+<repo>/.factory/jobs/<job-id>/answers-<k>.md             the user's answers to the approver, when none asks for a change
 <repo>/.factory/worktrees/<job-id>/             the job's worktree, on factory/<job-id>
 ```
 
@@ -169,7 +170,8 @@ yourself and don't add to them.
 
 - `ACCEPT`: run `factory-route <id>`, then `factory-job advance <id> spec` (it comments on the issue and creates the
   worktree). Go to **spec**.
-- `NEEDS-INFO`: `factory-job advance <id> needs-info`. The job parks until the author replies.
+- `NEEDS-INFO`: `factory-job advance <id> needs-info`. The job parks until the author replies. It refuses once when the questions
+  give nothing to choose from: resume the agent with what it says. The same goes for the spec writer's and the approver's questions.
 - `REJECT`: `factory-job advance <id> rejected`.
 
 **spec.** Spawn `spec-writer`, named `spec-<id>`, with `<header>`. When it returns `QUESTIONS: <n>`, research found no answer that the spec
@@ -246,23 +248,26 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
 
 ## /factory run
 
-1. Run `factory-dashboard` in the background once per session if the user wants it (it is read-only); tell them its
-   address on the first run.
-2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `resume` (pick it up from its stage),
+1. Run `factory-dashboard` in the background once per session if the user wants it; tell them its address on the first run, and that
+   they can answer the jobs' questions there. Run `factory-job listen` in the background too. It ends when the user has answered a job on the
+   dashboard: do what **Answers from the dashboard** says, then start it again. Keep one running for the rest of the session, also when no job is
+   left to work on: it is the only way an answer reaches you. When it ends without naming a job, start it again.
+2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `answer` (the user answered it on the dashboard: do these
+   first, see **Answers from the dashboard**), `resume` (pick it up from its stage),
    `plan` (a queued job with no workers behind it: run `factory-job plan <id>`, which marks the writer as started so the
    line stops coming back, spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
    waits as before), `split` (a queued job with workers behind it: spawn its foreman to split only, see "Spawning agents"; then it waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
    author or you, or a queued job waiting for another job's files) or `skip`. The script enforces `concurrency`: every
    job in a running stage holds a place, and only as many `new`, replied `needs-info` and freed `queued` lines as there
    are free places come out as `new` or `resume`; the rest are `hold`.
-3. Start every `resume`, `new`, `plan` and `split` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
+3. Start every `answer`, `resume`, `new`, `plan` and `split` line, nothing else. Don't judge issues yourself: every new issue goes to intake,
    which decides whether it gets built. For a new issue, `factory-job create <n>` prints the job id; start it at
    **intake**.
 4. Each time a job finishes, run `factory-job queue` again and start its `resume` lines you aren't already running
    and its `new` and `plan` lines.
 5. When nothing is queued or running, print `factory-job summary <ids>` for the jobs this run touched, then list what
-   waits on a human: approved jobs to merge (`/factory merge <n>`), PRs to review (merge one to approve it, or give feedback with `/factory`), questions waiting on
-   authors, jobs waiting for files, issues someone changed after they were labeled, and `blocked` issues with their reasons.
+   waits on a human: approved jobs to merge (`/factory merge <n>`), jobs that need a decision and questions waiting on authors (both can be answered on the
+   dashboard, or here), jobs waiting for files, issues someone changed after they were labeled, and `blocked` issues with their reasons.
 
 **Resuming.** State lives in files, so a new session picks up where a dead one stopped. For a `resume` job, run its
 stage's step again: `intake` and `spec` respawn their agent; `queued` runs `factory-job advance <id> build`; `build`
@@ -271,6 +276,19 @@ spawns a new builder told it is resuming; `gate` runs the gate; `review` spawns 
 respawns the approver; `merging` runs `factory-job merge <id>`. When the note says `research is open`, run the command it
 names first and go on from there (**Research**). A `needs-info` job the author has answered shows as
 `resume`: run `factory-job advance <id> intake` and go to **intake**.
+
+**Answers from the dashboard.** The page only keeps the user's answers. For each job that `listen` names or an `answer` line shows, run
+`factory-job answer <id>` and go by what it prints:
+
+- `intake`: the answers are on the issue. Go to **intake**.
+- `feedback-<k>.md, round <N>`: an answer asks for a change. Go to **build** with `The user answered your questions: read feedback-<k>.md and address it,
+  push, and update build.md for round <N>.`
+- `awaiting-merge`: no answer asks for a change, so nothing is built again. It prints the answers: when one asks for a ticket, make it with `factory-issue
+  create`, without the queue label, and give the user its number. Then tell them that `/factory merge <n>` merges the job. Their answers are not that request.
+- `has no answers`: another session was first. Go on.
+- Any other refusal: tell the user what it says.
+
+The answers are the user's own, but they answer those questions and nothing else.
 
 ## /factory merge <n>
 

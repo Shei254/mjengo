@@ -1,6 +1,6 @@
-# 14. The dashboard is a read-only local page with sections
+# 14. The dashboard is a local page with sections
 
-Status: accepted, revised for 0.5.0 and 0.6.0
+Status: accepted, revised for 0.5.0 and 0.6.0; the part "read-only" is replaced by [ADR 24](0024-questions-are-answered-on-the-dashboard.md)
 
 ## Context
 
@@ -9,7 +9,7 @@ stages and files, and left it to the reader to work out where a job stood, why i
 
 ## Decision
 
-`factory-dashboard` serves one page on 127.0.0.1 and writes nothing. The page answers, in this order: what needs a person, where each job
+`factory-dashboard` serves one page on 127.0.0.1. It writes nothing but the answers of ADR 24. The page answers, in this order: what needs a person, where each job
 stands on the eight steps from intake to merge, and what comes next. Every job has a page of its own with what happened, who worked when,
 what each agent cost, its worker tasks and its files.
 
@@ -25,9 +25,10 @@ what each agent cost, its worker tasks and its files.
   hangs. The Tests view adds the project's slowest checks, the slowest test files as the test tools wrote them in the kept output, and the
   latest runs. How busy the running test is comes from `/proc`, so work that runs in a container doesn't count.
 - The check script says which check is on in `round-N/running.json`. The gate makes that file and takes it away.
-- The page has no buttons that act. It gives the command to type instead, because merging and approving belong to the person's own session.
-- The page is one file without a framework or anything loaded from elsewhere. It sets text only, never HTML, and a policy header stops
-  scripts in a job's files, which hold other people's words.
+- Apart from answering questions, the page has no buttons that act. It gives the command to type instead, because merging and approving belong to the
+  person's own session.
+- The page is one file without a framework, and its font (Archivo, under the SIL Open Font License) comes with the plugin. Nothing is loaded from
+  elsewhere. The page sets text only, never HTML, and a policy header stops scripts in a job's files, which hold other people's words.
 
 ## Consequences
 

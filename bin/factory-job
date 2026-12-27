@@ -27,6 +27,10 @@ Usage:
   job host                       the code host in use: github or none
   job pr <job> --title T         open the job's draft PR (the body on stdin); refused with no code host
   job feedback <job>             needs-human or awaiting-merge → build, with your feedback (stdin) as feedback-<k>.md
+  job listen                     wait until a person has answered a job's questions on the dashboard, and name the job. Run it in the
+                                 background: it ends when there is something to do, or when the session that started it is gone
+  job answer <job>               act on those answers. needs-info: they go on the issue and the job to intake. needs-human: to build with
+                                 feedback-<k>.md when one asks for a change, else to awaiting-merge with answers-<k>.md
   job research <job>             an agent wrote questions.md (intake, spec or build): check it, count the pass (2 per job) and print
                                  the researcher's prompt; again, without a new pass, while its findings are open
   job researched <job> [--failed]  the researcher is done: check research-<k>.md, post it on the issue and say who goes on.
@@ -69,6 +73,7 @@ sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file_
 import checks  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
+import questions  # noqa: E402
 import repeats  # noqa: E402
 import research  # noqa: E402
 import taskqueue  # noqa: E402
@@ -105,9 +110,10 @@ TRANSITIONS = {
     "approve": {"merging", "awaiting-merge", "needs-human"},
     "awaiting-merge": {"merging", "build", "rejected"},
     "merging": {"build", "needs-human"},
-    "needs-human": {"build", "merging", "rejected"},
+    "needs-human": {"build", "merging", "awaiting-merge", "rejected"},
 }
 TERMINAL = {"merged", "rejected"}
+LISTEN_SECONDS = 2
 ASKING = {"intake", "spec", "build"}  # stages whose agent may ask for research (docs/research.md)
 # Any unfinished job can move to merged once its PR is merged on GitHub,
 # whether the factory merged it or a person did mid-round.
@@ -381,6 +387,20 @@ def escalate(job, why, head=None):
     branch still holds nothing else: with it a person can still say "merge it"."""
     line = f"Head: {head}\n" if head else ""
     (job_dir(job["id"]) / "decision.md").write_text(f"ESCALATE\n{line}\n## Why\n{why}\n")
+
+
+def ask_well(job, stage):
+    """Send an agent back once when its questions give a person nothing to choose from; the second time they go out as they are. A stop
+    that this script writes itself (escalate) has no agent to send back."""
+    d, old = job_dir(job["id"]), job["stage"]
+    if not ((stage == "needs-info" and old in {"intake", "spec"}) or (stage == "needs-human" and old == "approve" and first_line(d / "decision.md") == "ESCALATE")):
+        return
+    why = questions.nudge(d, stage)
+    mark = f"{stage}-{job['round']}-{len(list(job_dir(job['id']).glob('intake-*.md')))}"
+    if why and job.get("asked_again") != mark:
+        job["asked_again"] = mark
+        save(job)
+        raise Refused(f"the questions are hard to answer: {why} Resume the agent that wrote them with this, then run the same command again.")
 
 
 def git(job, *args, check=True):
@@ -820,6 +840,12 @@ def advance(job, stage):
         if old == "needs-human":
             T.label_issue(job["issue"], remove=LABELS["needs_human"])
 
+    elif stage == "awaiting-merge":  # from needs-human: the answers ask for no change
+        said = sorted(d.glob("answers-*.md"), key=lambda p: p.stat().st_mtime)
+        require(said and said[-1].stat().st_mtime > (d / "decision.md").stat().st_mtime, "use `job answer`: a person answers first")
+        require(branch_matches_approval(job), f"{job['branch']} holds commits the approver didn't read: give feedback instead")
+        T.label_issue(job["issue"], remove=LABELS["needs_human"])
+
     elif old in {"needs-human", "awaiting-merge"}:
         feedback = sorted(d.glob("feedback-*.md"))
         require(feedback and feedback[-1].stat().st_mtime > (d / "decision.md").stat().st_mtime,
@@ -848,6 +874,8 @@ def advance(job, stage):
     if stage in TERMINAL:
         envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
 
+    if old in WAITING:
+        (d / questions.FILE).unlink(missing_ok=True)  # answers to what the job no longer asks
     job["stage"] = stage
     reached(job, stage)
     job["ended"] = now() if stage in TERMINAL | WAITING else None
@@ -961,6 +989,10 @@ def cmd_queue():
             open_step = research_open(j)
             running_rows.append(("resume", n, j["id"], j["stage"], f"round {j['round']}"
                                  + (f"; research is open: factory-job {open_step} {j['id']}" if open_step else "")))
+    ready = {j["id"] for j in answered()}
+    running_rows = [("answer", n, j["id"], j["stage"], f"answered on the dashboard: factory-job answer {j['id']}")
+                    for n, j in sorted(jobs.items()) if j["id"] in ready] + running_rows
+    replied_rows, other_rows = ([r for r in rows if r[2] not in ready] for rows in (replied_rows, other_rows))
     for n, j in sorted(jobs.items()):
         if n not in open_numbers and j["stage"] not in TERMINAL | WAITING:
             other_rows.append(("skip", n, j["id"], j["stage"], f"issue is closed or no longer labeled {LABELS['queue']}"))
@@ -1303,6 +1335,74 @@ def cmd_feedback(job, text):
     print(f"{job['id']}: feedback-{k}.md, round {job['round']}")
 
 
+def answered():
+    """The jobs whose questions a person answered on the dashboard. Read without their locks: `listen` does this for hours."""
+    found = []
+    for path in sorted(JOBS.glob(f"*/{questions.FILE}")):
+        try:
+            j = json.loads((path.parent / "job.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if j["stage"] in WAITING and questions.pending(path.parent, j["stage"]):
+            found.append(j)
+    return found
+
+
+def ancestors():
+    """The processes this one was started by, up to the first. It changes when one of them ends."""
+    chain, pid = [], os.getpid()
+    while pid > 1:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(errors="replace")
+        except OSError:
+            break
+        pid = int(stat[stat.rindex(")") + 2:].split()[1])
+        chain.append(pid)
+    return chain
+
+
+def cmd_listen():
+    """The page can't start Claude. A session that runs this in the background is told when it ends, which is when there are answers."""
+    JOBS.mkdir(parents=True, exist_ok=True)
+    me = ancestors()
+    questions.sit(JOBS)
+    while not (found := answered()):
+        if ancestors() != me:
+            return  # the session is gone, and the page must not say that someone listens
+        time.sleep(LISTEN_SECONDS)
+    questions.sit(JOBS, told=time.time())
+    for j in found:
+        print(f"{j['id']} (#{j['issue']}): answered on the dashboard. Run `factory-job answer {j['id']}`")
+
+
+def cmd_answer(job):
+    d, stage = job_dir(job["id"]), job["stage"]
+    ask, given = questions.asked(d, stage), questions.pending(d, stage)
+    if not given:
+        die(f"{job['id']} ({stage}) has no answers from the dashboard")
+    text, wants = questions.render(ask, given["answers"]), questions.outcome(ask, given["answers"])
+    if wants == "answer":
+        T.comment_issue(job["issue"], text, factory=False)
+        (d / questions.FILE).unlink()  # the issue has them now, and `queue` resumes the job for that comment
+        try:
+            held = T.unapproved(job["issue"], LABELS["queue"])
+            require(not held, held)
+            save(advance(sync(job), "intake"))
+        except Refused as e:
+            print(f"{job['id']}: the answers are on issue #{job['issue']}, but the job still waits: {e}")
+            return
+        print(f"{job['id']}: intake: the answers are on issue #{job['issue']}")
+    elif wants == "change":
+        cmd_feedback(job, text)
+    else:
+        require(branch_matches_approval(job), f"{job['branch']} holds commits the approver didn't read, so it can't go to awaiting-merge: "
+                                              "tell the user, and give feedback instead")
+        k = len(list(d.glob("answers-*.md"))) + 1
+        (d / f"answers-{k}.md").write_text(f"# Answers {k}\n\nFrom @{T.operator()} on the dashboard. None asks for a change.\n\n{text}\n")
+        save(advance(sync(job), "awaiting-merge"))
+        print(f"{job['id']}: awaiting-merge: nothing to change (answers-{k}.md). `/factory merge {job['issue']}` merges it\n\n{text}")
+
+
 def cmd_reject(job, text):
     if job["stage"] not in WAITING:
         die(f"{job['id']} is in {job['stage']}, not needs-info, needs-human or awaiting-merge")
@@ -1470,7 +1570,9 @@ def main(argv):
         elif cmd == "create" and len(args) == 1 and args[0].isdigit():
             cmd_create(args[0])
         elif cmd == "advance" and len(args) == 2:
-            job = advance(sync(resolve(args[0])), args[1])
+            job = sync(resolve(args[0]))
+            ask_well(job, args[1])
+            job = advance(job, args[1])
             save(sync(job))
             print(f"{job['id']}: {job['stage']} (round {job['round']})")
         elif cmd == "full" and len(args) == 1:
@@ -1483,6 +1585,10 @@ def main(argv):
             print(common.code_host_type(CONFIG, REPO))
         elif cmd == "pr" and len(args) == 3 and args[1] == "--title":
             cmd_pr(resolve(args[0]), args[2], sys.stdin.read())
+        elif cmd == "listen" and not args:
+            cmd_listen()
+        elif cmd == "answer" and len(args) == 1:
+            cmd_answer(resolve(args[0]))
         elif cmd == "feedback" and len(args) == 1:
             cmd_feedback(resolve(args[0]), sys.stdin.read())
         elif cmd == "research" and len(args) == 1:

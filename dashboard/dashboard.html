@@ -4,162 +4,207 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Software factory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Cg fill='%23ffb61f'%3E%3Crect x='7' y='4' width='12' height='8' rx='2'/%3E%3Crect y='14' width='12' height='8' rx='2'/%3E%3Crect x='14' y='14' width='12' height='8' rx='2'/%3E%3C/g%3E%3C/svg%3E">
 <style>
+  @font-face { font-family: Archivo; src: url(/fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
   :root {
     color-scheme: light;
-    --page: #eef1f4; --panel: #ffffff; --raised: #f3f6f8; --line: #dce2e8; --rail: #b4bfca;
-    --ink: #15202b; --ink-2: #4b5a68; --ink-3: #647280;
-    --go: #1b66c9; --ok: #0a7a1b; --you: #9a5200; --you-soft: #fff3dc; --you-line: #eec678; --bad: #c22b2c;
+    --page: #eef0f6; --panel: #ffffff; --raised: #f3f5fa; --line: #dde2ed; --rail: #b0bacf;
+    --ink: #131a2e; --ink-2: #465069; --ink-3: #5e6982;
+    --go: #2b50d8; --go-fill: #2f55e0; --go-soft: #e8eeff; --ok: #0c7651; --ok-soft: #dcf2e8; --bad: #c02c38; --bad-soft: #fde8ea;
+    --you: #8a4f00; --hi: #ffb61f; --hi-soft: #fff1d2;
+    --band: #131b36; --band-line: rgb(150 172 255 / .085); --term: #131b36; --brick: #eceff6;
     --agent: #257de0; --worker: #f47230; --test: #00b894;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    --shadow: 0 1px 2px rgb(19 26 46 / .06), 0 10px 28px -16px rgb(19 26 46 / .22);
+    --sans: Archivo, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #0f151c; --panel: #171e27; --raised: #1f2833; --line: #2a3541; --rail: #46545f;
-    --ink: #e8edf2; --ink-2: #a9b6c3; --ink-3: #8b99a7;
-    --go: #62abf8; --ok: #54c765; --you: #f7b84b; --you-soft: #2b2417; --you-line: #6b5423; --bad: #ff8483;
+    --page: #0b101f; --panel: #141b2e; --raised: #1c2540; --line: #28324c; --rail: #465273;
+    --ink: #eaeefb; --ink-2: #abb6d2; --ink-3: #8a96b5;
+    --go: #8ba6ff; --go-fill: #4364e8; --go-soft: #1d2a55; --ok: #56cd9f; --ok-soft: #133430; --bad: #ff8890; --bad-soft: #3b1d2b;
+    --you: #ffc24d; --hi: #ffb61f; --hi-soft: #382b12;
+    --band: #111935; --band-line: rgb(150 172 255 / .07); --term: #0b101f; --brick: #1a2239;
     --agent: #338ced; --worker: #e76624; --test: #00a888;
+    --shadow: 0 1px 2px rgb(0 0 0 / .3);
   } }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --page: #0f151c; --panel: #171e27; --raised: #1f2833; --line: #2a3541; --rail: #46545f;
-    --ink: #e8edf2; --ink-2: #a9b6c3; --ink-3: #8b99a7;
-    --go: #62abf8; --ok: #54c765; --you: #f7b84b; --you-soft: #2b2417; --you-line: #6b5423; --bad: #ff8483;
+    --page: #0b101f; --panel: #141b2e; --raised: #1c2540; --line: #28324c; --rail: #465273;
+    --ink: #eaeefb; --ink-2: #abb6d2; --ink-3: #8a96b5;
+    --go: #8ba6ff; --go-fill: #4364e8; --go-soft: #1d2a55; --ok: #56cd9f; --ok-soft: #133430; --bad: #ff8890; --bad-soft: #3b1d2b;
+    --you: #ffc24d; --hi: #ffb61f; --hi-soft: #382b12;
+    --band: #111935; --band-line: rgb(150 172 255 / .07); --term: #0b101f; --brick: #1a2239;
     --agent: #338ced; --worker: #e76624; --test: #00a888;
+    --shadow: 0 1px 2px rgb(0 0 0 / .3);
   }
   * { box-sizing: border-box; }
-  body { overflow-wrap: anywhere; margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--sans); }
-  a { color: var(--go); text-decoration: none; } a:hover { text-decoration: underline; }
+  body { overflow-wrap: anywhere; margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 var(--sans); }
+  a { color: var(--go); text-decoration: none; } a:hover { text-decoration: underline; text-underline-offset: 3px; }
   h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; } ul, ol { list-style: none; }
-  code { font: .92em var(--mono); background: var(--raised); padding: 0 .3em; border-radius: 3px; overflow-wrap: anywhere; }
-  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; border-radius: 3px; }
+  code { font: .88em var(--mono); background: var(--raised); padding: .1em .35em; border-radius: 4px; overflow-wrap: anywhere; }
+  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; border-radius: 4px; }
   button { font: inherit; color: inherit; cursor: pointer; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .you { color: var(--you); } .run { color: var(--go); } .dim { color: var(--ink-3); }
-  .mono { font-family: var(--mono); font-size: .92em; } .nowrap { white-space: nowrap; }
+  .mono { font-family: var(--mono); font-size: .88em; } .nowrap { white-space: nowrap; }
+  .pill { flex: none; align-self: flex-start; display: inline-block; padding: 1px 10px; border-radius: 99px; background: var(--raised); font-size: 13px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pill.ok { background: var(--ok-soft); } .pill.bad { background: var(--bad-soft); } .pill.you { background: var(--hi-soft); } .pill.run { background: var(--go-soft); }
+  .btn { border: 1px solid var(--rail); border-radius: 8px; background: var(--panel); padding: 7px 16px; font-weight: 600; } .btn:hover { border-color: var(--go); color: var(--go); }
+  .btn.main { background: var(--go-fill); border-color: var(--go-fill); color: #fff; } .btn.main:hover { filter: brightness(1.1); } .btn:disabled { background: var(--raised); border-color: var(--line); color: var(--ink-3); cursor: default; filter: none; }
 
-  .top { display: flex; align-items: center; gap: 8px 28px; flex-wrap: wrap; padding: 12px 28px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  .top h1 { font-size: 16px; font-weight: 650; } .top h1 a { color: inherit; }
-  .top nav { display: flex; gap: 20px; flex: 1 0 auto; white-space: nowrap; }
-  .top nav a { color: var(--ink-2); font-weight: 550; padding: 3px 0; border-bottom: 2px solid transparent; }
-  .top nav a[aria-current] { color: var(--ink); border-color: var(--go); } .top nav a:hover { text-decoration: none; color: var(--ink); }
-  #status { color: var(--ink-3); font-size: 13px; }
-  #theme { background: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; color: var(--ink-2); font-size: 13px; }
-  main { max-width: 1440px; margin: 0 auto; padding: 24px 28px 64px; display: grid; gap: 24px; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
-  .panel > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 14px 20px 0; }
-  .panel h2 { font-size: 15px; font-weight: 650; } .panel > header p { color: var(--ink-3); font-size: 13px; }
-  .in { padding: 12px 20px 18px; }
+  /* the blueprint: the bar at the top and what matters most in each view */
+  .top, .hero { background: var(--band) repeating-linear-gradient(0deg, var(--band-line) 0 1px, transparent 1px 28px); background-image: linear-gradient(var(--band-line) 1px, transparent 1px), linear-gradient(90deg, var(--band-line) 1px, transparent 1px); background-size: 28px 28px;
+    --ink: #ffffff; --ink-2: #c5cfec; --ink-3: #a3b0d6; --go: #a9bdff; --ok: #74deb4; --bad: #ff9ca3; --you: #ffc861; --raised: rgb(255 255 255 / .1); color: var(--ink); }
+  .top { display: flex; align-items: center; gap: 6px 30px; min-height: 56px; padding: 0 max(28px, calc((100% - 1320px) / 2)); }
+  .top h1 { font-size: 16px; font-weight: 700; font-stretch: 108%; } .top h1 a { display: flex; align-items: center; gap: 11px; color: inherit; } .top h1 a:hover { text-decoration: none; } .top h1 svg { width: 26px; height: 19px; flex: none; }
+  .top nav { display: flex; gap: 4px; flex: 1 0 auto; white-space: nowrap; }
+  .top nav a { color: var(--ink-2); font-weight: 600; font-size: 14px; padding: 5px 13px; border-radius: 99px; } .top nav a:hover { color: var(--ink); text-decoration: none; }
+  .top nav a[aria-current] { color: var(--ink); background: rgb(255 255 255 / .13); }
+  .top nav b { display: inline-block; min-width: 19px; margin-left: 7px; padding: 0 5px; border-radius: 99px; background: var(--hi); color: #221600; font-size: 12px; line-height: 19px; text-align: center; }
+  #status { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+  #theme { background: none; border: 1px solid rgb(255 255 255 / .22); border-radius: 99px; padding: 3px 13px; color: var(--ink-2); font-size: 13px; } #theme:hover { color: var(--ink); border-color: rgb(255 255 255 / .5); }
+  main { display: grid; grid-template-columns: minmax(28px, 1fr) minmax(0, 1320px) minmax(28px, 1fr); gap: 28px 0; padding-bottom: 72px; } main > * { grid-column: 2; min-width: 0; }
+  .hero { grid-column: 1 / -1; padding: 28px max(28px, calc((100% - 1320px) / 2)) 34px; } .hero:has(+ .lift) { padding-bottom: 88px; } .hero + .lift { margin-top: -82px; }
+  .hero .head { font-size: clamp(27px, 3.1vw, 38px); line-height: 1.12; font-weight: 700; font-stretch: 112%; letter-spacing: -.012em; text-wrap: balance; } .hero .sub { margin-top: 8px; font-size: 16px; color: var(--ink-2); max-width: 90ch; }
+  .hero h1.head { font-size: clamp(23px, 2.5vw, 31px); max-width: 32em; } .hero .crumb + .head { margin-top: 10px; } .hero .no { color: var(--ink-3); }
+
+  .panel { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow), 0 0 0 1px var(--line); min-width: 0; }
+  .panel > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 18px 24px 0; }
+  h2 { font-size: 18px; font-weight: 700; font-stretch: 106%; letter-spacing: -.005em; } .panel > header p { color: var(--ink-3); font-size: 14px; }
+  .in { padding: 14px 24px 22px; }
   .trouble { color: var(--bad); }
 
   /* what needs a person */
   .calm { color: var(--ink-2); }
-  .needs { background: var(--you-soft); border-color: var(--you-line); }
-  .needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 1px; overflow: hidden; }
-  .need { padding: 14px 20px 16px; box-shadow: 0 0 0 1px var(--you-line); }
-  .need h3 { font-size: 14px; font-weight: 650; } .need h3 a { color: inherit; }
-  .need .what { font-size: 16px; font-weight: 650; color: var(--you); margin-bottom: 2px; }
-  .need .ago { font-size: 13px; font-weight: 400; color: var(--ink-2); white-space: nowrap; }
-  .need ul.why { margin-top: 6px; max-width: 95ch; color: var(--ink-2); } .need ul.why li { padding-left: 14px; text-indent: -14px; } .need ul.why li::before { content: "–"; display: inline-block; width: 14px; text-indent: 0; }
-  .need .check { margin-top: 8px; max-width: 95ch; } .need .check b { font-weight: 650; }
-  .do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
-  .say { display: inline-flex; align-items: stretch; border: 1px solid var(--rail); border-radius: 6px; overflow: hidden; background: var(--panel); }
-  .say span { font: 13px var(--mono); padding: 5px 10px; } .say button { border: 0; border-left: 1px solid var(--rail); background: var(--raised); padding: 0 10px; font-size: 13px; min-width: 66px; }
-  .say button:hover { color: var(--go); }
+  .needs { display: grid; gap: 16px; }
+  .need { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow), 0 0 0 2px var(--hi); min-width: 0; } .need.answered { box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+  .need > header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px 32px; padding: 20px 24px 18px; } .need > header > :first-child { flex: 1 1 420px; min-width: 0; }
+  .flag { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; color: var(--ink-3); } .flag b { display: inline-flex; align-items: center; gap: 6px; padding: 2px 11px 2px 7px; border-radius: 99px; background: var(--hi); color: #221600; font-weight: 700; } .flag svg { width: 15px; height: 15px; }
+  .answered .flag b { background: var(--ok-soft); color: var(--ok); }
+  .need h3 { margin-top: 8px; font-size: 20px; line-height: 1.3; font-weight: 700; } .need h3 a { color: inherit; }
+  .need .more { margin-top: 4px; max-width: 95ch; color: var(--ink-2); font-size: 15px; }
+  .links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; font-size: 14px; }
+  .facing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px 40px; padding: 0 24px 6px; } .facing b { display: block; margin-bottom: 4px; font-weight: 700; }
+  .why { color: var(--ink-2); max-width: 85ch; } .why li { position: relative; padding-left: 18px; } .why li + li { margin-top: 3px; } .why li::before { content: ""; position: absolute; left: 2px; top: .58em; width: 6px; height: 6px; border-radius: 1.5px; background: var(--rail); }
+  .why.look li::before { top: .3em; left: 0; width: 11px; height: 11px; background: none; box-shadow: inset 0 0 0 1.5px var(--you); }
+  .do { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 12px 24px 20px; }
+  .saying { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; white-space: nowrap; }
+  .say { display: inline-flex; align-items: center; border-radius: 8px; background: var(--term); color: #fff; box-shadow: 0 0 0 1px var(--line); } .say span { font: 13.5px var(--mono); padding: 7px 6px 7px 13px; }
+  .say button { border: 0; margin: 4px; border-radius: 5px; background: rgb(255 255 255 / .14); color: #fff; padding: 2px 10px; font-size: 13px; font-weight: 600; min-width: 66px; } .say button:hover { background: rgb(255 255 255 / .26); }
 
-  /* the line of steps */
-  .line, .heads { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
-  .heads { padding: 14px 20px 10px; border-bottom: 1px solid var(--line); }
-  .heads b { display: block; font-weight: 650; font-size: 13px; } .heads span { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.35; padding-right: 10px; }
-  .about { padding: 0 20px 10px; font-size: 13px; color: var(--ink-2); border-bottom: 1px solid var(--line); } .about summary { cursor: pointer; padding: 8px 0 0; color: var(--ink-3); }
-  .about dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; padding: 8px 0 4px; max-width: 100ch; } .about dt { font-weight: 600; color: var(--ink); }
-  .job { padding: 18px 20px 18px; } .job + .job { border-top: 1px solid var(--line); }
-  .job > header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0 24px; }
-  .job h3 { font-size: 15px; font-weight: 650; min-width: 0; } .job h3 a { color: inherit; } .no { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
-  .meta { color: var(--ink-3); font-size: 13px; display: flex; flex-wrap: wrap; gap: 0 14px; }
-  .says { margin-top: 3px; max-width: 110ch; } .says b { font-weight: 600; white-space: nowrap; }
+  /* its questions, answered here one at a time */
+  .ask { border-top: 1px solid var(--line); }
+  .split { display: grid; grid-template-columns: minmax(280px, 11fr) 20fr; }
+  .aside { padding: 14px; background: var(--raised); min-width: 0; } .aside .doc { max-height: 460px; overflow: auto; padding: 6px 10px; max-width: none; font-size: 14px; } .aside .doc > :first-child { margin-top: 0; }
+  .qs { display: grid; gap: 2px; } .qs button { display: flex; gap: 11px; width: 100%; padding: 9px 12px 10px 10px; border: 0; border-radius: 9px; background: none; text-align: left; line-height: 1.35; } .qs button:hover { background: var(--panel); }
+  .qs [aria-current] { background: var(--panel); box-shadow: 0 0 0 1px var(--line), var(--shadow); } .qs .nr { flex: none; width: 23px; height: 23px; border-radius: 6px; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--rail); color: var(--ink-2); }
+  .qs [aria-current] .nr { background: var(--go-fill); box-shadow: none; color: #fff; } .qs .has .nr { background: var(--ok-soft); box-shadow: none; color: var(--ok); } .qs .has[aria-current] .nr { background: var(--ok); color: var(--panel); } .qs .nr svg { width: 14px; height: 14px; }
+  .qs .t { min-width: 0; font-size: 14px; } .qs .t b { font-weight: 600; } .qs [aria-current] .t b { font-weight: 700; } .qs small { display: block; margin-top: 1px; font-size: 13px; color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .aside .btn { margin: 12px 0 0 10px; font-size: 14px; }
+  .one { padding: 20px 26px 22px; min-width: 0; } .one .count { display: block; margin-bottom: 3px; color: var(--ink-3); font-size: 14px; font-weight: 600; }
+  .one fieldset { border: 0; margin: 0; padding: 0; min-width: 0; animation: in .22s ease-out; } @keyframes in { from { opacity: 0; transform: translateX(10px); } }
+  .one legend { padding: 0; font-size: 20px; line-height: 1.3; font-weight: 700; text-wrap: balance; } .one .detail { margin-top: 5px; color: var(--ink-2); max-width: 80ch; } .one .detail .doc { all: unset; display: block; } .picks { display: grid; gap: 8px; margin-top: 14px; max-width: 820px; }
+  .pick { display: flex; gap: 13px; padding: 12px 16px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--rail); cursor: pointer; transition: box-shadow .12s, background .12s; } .pick:hover { box-shadow: inset 0 0 0 1.5px var(--go); }
+  .pick.on { background: var(--go-soft); box-shadow: inset 0 0 0 2px var(--go-fill); } .pick b { font-weight: 650; margin-right: 9px; } .pick small { display: block; font-size: 14px; color: var(--ink-2); }
+  .pick input { appearance: none; flex: none; width: 18px; height: 18px; margin: 2px 0 0; border-radius: 50%; border: 1.5px solid var(--ink-3); background: var(--panel); } .pick input:checked { border: 5.5px solid var(--go-fill); background: #fff; }
+  .tag { display: inline-block; padding: 0 8px; border-radius: 99px; font-size: 12.5px; font-weight: 650; white-space: nowrap; background: var(--raised); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); } .tag.ok { background: var(--ok-soft); color: var(--ok); box-shadow: none; } .tag + .tag { margin-left: 6px; }
+  .ask textarea { display: block; width: 100%; max-width: 820px; margin-top: 10px; padding: 11px 15px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--ink-3); border-radius: 10px; resize: vertical; } .ask textarea:focus { outline: 2px solid var(--go-fill); outline-offset: -1px; }
+  .steps { display: flex; gap: 10px; margin-top: 16px; }
+  .send { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 15px 24px; border-top: 1px solid var(--line); } .send > :first-child { flex: 1 1 320px; } .send p { color: var(--ink-2); } .send .saying { margin-top: 8px; } .send p b { color: var(--ink); } .send .btn.main { padding: 9px 24px; font-size: 16px; }
+  .given { padding: 16px 24px 18px; display: grid; gap: 12px; } .given summary { cursor: pointer; color: var(--go); font-weight: 600; } .given dl { display: grid; gap: 10px; padding-top: 10px; } .given dt { color: var(--ink-2); } .given dd { font-weight: 650; white-space: pre-wrap; } .given .send { padding: 0; border: 0; justify-content: flex-start; } .given .send > :first-child { flex: 0 1 auto; } .given .send .saying { margin-top: 0; }
+
+  /* a job is a course of eight bricks, one for each step */
+  .title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 14px; margin-bottom: 14px; } .title p { color: var(--ink-3); }
+  .about { font-size: 14px; color: var(--ink-2); margin-left: auto; } .about summary { cursor: pointer; color: var(--go); font-weight: 600; } .about[open] { flex-basis: 100%; }
+  .about dl { display: grid; grid-template-columns: max-content max-content 1fr; gap: 5px 20px; padding: 12px 0 4px; } .about dt { font-weight: 700; color: var(--ink); } .about dd:nth-of-type(odd) { color: var(--ink-3); }
+  .jobs { display: grid; gap: 12px; }
+  .job { padding: 18px 24px 20px; } .job > header { padding: 0; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0 24px; }
+  .job h3 { font-size: 17px; font-weight: 700; min-width: 0; } .job h3 a { color: inherit; } .no { color: var(--ink-3); font-weight: 500; margin-right: 8px; font-variant-numeric: tabular-nums; }
+  .meta { color: var(--ink-3); font-size: 14px; display: flex; flex-wrap: wrap; gap: 0 16px; font-variant-numeric: tabular-nums; }
+  .says { margin-top: 3px; max-width: 110ch; color: var(--ink-2); } .says b { font-weight: 650; color: var(--ink); white-space: nowrap; }
   .held { color: var(--ink-2); max-width: 110ch; }
-  .line { margin-top: 14px; }
-  .back { grid-row: 1; position: relative; margin: 0 -10px 0 10px; height: 34px; pointer-events: none; }
-  .back::before { content: ""; position: absolute; inset: 22px 0 3px 0; border: 1.5px solid var(--ink-3); border-bottom: 0; border-radius: 7px 7px 0 0; }
-  .back::after { content: ""; position: absolute; left: -3.75px; bottom: 0; border: 4.5px solid transparent; border-top: 6px solid var(--ink-3); border-bottom: 0; }
-  .back span { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12.5px; color: var(--ink-2); } .back b { font-weight: 650; color: var(--ink); }
-  .cell { grid-row: 2; position: relative; padding: 26px 10px 0 0; min-width: 0; font-size: 13px; line-height: 1.4; }
-  .cell::before { content: ""; position: absolute; top: 9px; left: 22px; right: 2px; height: 2px; background: var(--rail); border-radius: 1px; }
-  .cell:last-child::before { display: none; }
-  .cell.now::before, .cell.todo::before, .cell.you::before, .cell.wait::before, .cell.quiet::before, .cell.stopped::before { background: none; border-top: 2px dotted var(--line); height: 0; }
-  .dot { position: absolute; left: 0; top: 0; width: 20px; height: 20px; } .dot svg { display: block; width: 20px; height: 20px; overflow: visible; }
-  .cell .time { font-weight: 600; } .cell.todo .time { color: var(--ink-3); font-weight: 400; }
-  .cell .notes { color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 0 9px; } .cell .notes .bad { font-weight: 600; } .cell .notes span { overflow-wrap: anywhere; }
-  .cell.now .time { color: var(--go); } .cell.you .time, .cell.quiet .time { color: var(--you); }
-  .spin { transform-origin: 10px 10px; animation: spin 1.6s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  .line { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0 5px; margin-top: 15px; }
+  .brick { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 11px; border-radius: 6px; font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; background: var(--brick); color: var(--ink-3); } .brick b { font-weight: inherit; } .brick svg { flex: none; width: 15px; height: 15px; }
+  .done .brick { background: var(--ok-soft); color: var(--ok); } .stopped .brick { background: var(--bad-soft); color: var(--bad); } .you .brick, .quiet .brick { background: var(--hi); color: #221600; } .wait .brick { color: var(--ink-2); box-shadow: inset 0 0 0 1.5px var(--rail); }
+  .now .brick { color: #fff; background: var(--go-fill) linear-gradient(135deg, rgb(255 255 255 / .13) 25%, transparent 25% 50%, rgb(255 255 255 / .13) 50% 75%, transparent 75%) 0 0 / 30px 30px; animation: lay 1.8s linear infinite; } @keyframes lay { to { background-position: 30px 0; } }
+  .todo .brick { background: none; box-shadow: inset 0 0 0 1.5px var(--line); font-weight: 500; }
+  .cell { grid-row: 2; min-width: 0; font-size: 13.5px; line-height: 1.4; } .cell.you, .cell.wait, .cell.run { color: inherit; } .cell .info { padding: 6px 4px 0 11px; } .cell .time { font-weight: 650; font-variant-numeric: tabular-nums; } .cell .notes { color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 0 9px; } .cell .notes .bad { font-weight: 650; }
+  .back { grid-row: 1; position: relative; margin: 0 -24px 0 18px; height: 36px; pointer-events: none; }
+  .back::before { content: ""; position: absolute; inset: 24px 0 3px 0; border: 1.5px solid var(--rail); border-bottom: 0; border-radius: 7px 7px 0 0; } .back::after { content: ""; position: absolute; left: -4.25px; bottom: 0; border: 5px solid transparent; border-top: 7px solid var(--rail); border-bottom: 0; }
+  .back span { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 13.5px; color: var(--ink-2); } .back b { font-weight: 700; color: var(--ink); }
+  .dot { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--brick); color: var(--ink-3); } .dot svg { width: 14px; height: 14px; } .dot.done { background: var(--ok-soft); color: var(--ok); } .dot.stopped { background: var(--bad-soft); color: var(--bad); } .dot.now { background: var(--go-fill); color: #fff; } .dot.you { background: var(--hi); color: #221600; }
+  .spin { transform-origin: 8px 8px; animation: spin 1.4s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin, .now .brick, .one fieldset { animation: none; } .pick { transition: none; } }
   .here { display: none; }
 
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; } .grid > div { display: grid; gap: 24px; min-width: 0; }
-  .rows > li { padding: 9px 0; border-top: 1px solid var(--line); } .rows > li:first-child { border-top: 0; padding-top: 0; } .rows > li:last-child { padding-bottom: 0; }
-  .rows .two { display: flex; justify-content: space-between; gap: 16px; } .rows .two > :first-child { min-width: 0; } .rows small { display: block; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
-  .rows small.you, .held.you { color: var(--you); font-weight: 600; } .rows small.bad { color: var(--bad); } .more { margin-top: 12px; font-size: 13px; }
-  .meter { position: relative; height: 8px; margin: 6px 0 5px; background: var(--raised); border-radius: 4px; } .meter i { display: block; height: 8px; min-width: 2px; border-radius: 4px; background: var(--test); } .meter.slow i { background: var(--you); }
-  .meter b { position: absolute; top: -3px; height: 14px; width: 2px; background: var(--ink); box-shadow: 0 0 0 1px var(--panel); }
-  .scroll { overflow-x: auto; } td .meter { margin: 6px 0 0; min-width: 90px; } td.name { min-width: 220px; overflow-wrap: anywhere; } td.wide { width: 32%; }
+  .rows > li { padding: 11px 0; border-top: 1px solid var(--line); } .rows > li:first-child { border-top: 0; padding-top: 2px; } .rows > li:last-child { padding-bottom: 0; }
+  .rows .two { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; } .rows .two > :first-child { min-width: 0; } .rows .no { margin-right: 6px; } .rows small { display: block; font-size: 13.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+  .rows small.you, .held.you { color: var(--you); font-weight: 600; } .rows small.bad { color: var(--bad); } .panel .more { margin-top: 14px; font-size: 14px; font-weight: 600; }
+  .meter { position: relative; height: 10px; margin: 8px 0 7px; background: var(--brick); border-radius: 3px; } .meter i { display: block; height: 10px; min-width: 3px; border-radius: 3px; background: var(--test); } .meter.slow i { background: var(--hi); }
+  .meter b { position: absolute; top: -3px; height: 16px; width: 2px; background: var(--ink); box-shadow: 0 0 0 1.5px var(--panel); }
+  .scroll { overflow-x: auto; } td .meter { margin: 6px 0 0; min-width: 90px; } td.name { min-width: 220px; overflow-wrap: anywhere; font-weight: 600; } td.name .dim { font-weight: 400; } td.wide { width: 32%; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 8px 16px 8px 0; border-top: 1px solid var(--line); vertical-align: top; } thead th { border-top: 0; padding-top: 0; }
-  td { overflow-wrap: normal; } th { color: var(--ink-3); font-weight: 500; font-size: 13px; white-space: nowrap; } td.r, th.r { text-align: right; white-space: nowrap; } td:last-child, th:last-child { padding-right: 0; }
-  .figures { display: flex; flex-wrap: wrap; gap: 12px 48px; padding: 16px 20px 18px; } .figures b { display: block; font-size: 26px; line-height: 1.2; font-weight: 600; } .figures span { color: var(--ink-3); font-size: 13px; }
+  th, td { text-align: left; padding: 10px 18px 10px 0; border-top: 1px solid var(--line); vertical-align: top; } thead th { border-top: 0; padding-top: 0; }
+  td { overflow-wrap: normal; } th { color: var(--ink-3); font-weight: 600; font-size: 13.5px; white-space: nowrap; } td.r, th.r { text-align: right; white-space: nowrap; } td:last-child, th:last-child { padding-right: 0; }
+  .figures { display: flex; flex-wrap: wrap; gap: 14px 56px; } .figures b { display: block; font-size: clamp(27px, 3.1vw, 38px); line-height: 1.12; font-weight: 700; font-stretch: 112%; letter-spacing: -.012em; } .figures span { display: block; margin-top: 4px; color: var(--ink-2); font-size: 15px; }
 
   /* one job */
-  .crumb { font-size: 13px; } .big h1 { font-size: 21px; line-height: 1.3; font-weight: 650; } .big .meta { margin-top: 4px; }
-  .big .says { font-size: 16px; margin-top: 10px; }
-  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 24px; align-items: start; } .side { display: grid; gap: 24px; }
-  .story > li { display: grid; grid-template-columns: 52px 20px minmax(0, 1fr); gap: 0 12px; padding-bottom: 20px; position: relative; }
-  .story > li.round { display: block; padding: 2px 0 14px 84px; font-weight: 650; } .story > li.round span { font-weight: 400; color: var(--ink-2); }
-  .story > li:not(.round):not(:last-child)::before { content: ""; position: absolute; left: 73px; top: 22px; bottom: 0; width: 2px; background: var(--line); }
-  .story time { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; } .story .dot { position: relative; }
-  .story h3 { font-size: 14px; font-weight: 650; display: inline; } .story .meta { display: inline-flex; margin-left: 10px; }
-  .points { margin-top: 3px; color: var(--ink-2); max-width: 88ch; } .points > li { margin-top: 3px; padding-left: 14px; position: relative; } .points > li::before { content: "–"; position: absolute; left: 0; color: var(--ink-3); }
-  .points > li.t-ok::before { content: "✓"; color: var(--ok); } .points > li.t-bad::before { content: "✕"; color: var(--bad); } .points > li.t-run::before { content: "…"; color: var(--go); }
-  .asked { margin: 4px 0 6px; } .asked li + li { margin-top: 8px; } .asked li { background: var(--raised); border-radius: 6px; padding: 8px 12px; color: var(--ink); }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 13px; }
-  .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; } .facts dt { color: var(--ink-3); } .facts dd { overflow-wrap: anywhere; }
-  .costs td { border: 0; padding: 4px 12px 4px 0; } .costs .barcell { width: 34%; vertical-align: middle; } .costs i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--agent); min-width: 2px; }
-  .files { columns: 2; column-gap: 20px; font-size: 13px; } .files li { break-inside: avoid; overflow-wrap: anywhere; padding: 1px 0; }
+  .crumb { font-size: 14px; font-weight: 600; color: var(--ink-3); } .hero .meta { margin-top: 12px; font-size: 15px; } .hero .says { font-size: 16px; margin-top: 8px; } .hero .held { margin-top: 4px; }
+  .job.whole { padding: 22px 24px 24px; } .job.whole .line { margin-top: 0; } .job.whole .here { margin: 0 0 9px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 24px; align-items: start; } .side { display: grid; gap: 24px; }
+  .story > li { display: grid; grid-template-columns: 46px 24px minmax(0, 1fr); gap: 0 14px; padding-bottom: 24px; position: relative; } .story > li:last-child { padding-bottom: 0; }
+  .story > li.round { display: block; padding: 0 0 20px 98px; } .story > li.round span { display: inline-block; padding: 2px 13px; border-radius: 99px; background: var(--ink); color: var(--panel); font-size: 13.5px; font-weight: 700; }
+  .story > li:not(:last-child)::before { content: ""; position: absolute; left: 71px; top: 28px; bottom: 4px; width: 2px; border-radius: 2px; background: var(--line); } .story > li.round::before { display: none; }
+  .story time { color: var(--ink-3); font-size: 14px; line-height: 24px; font-variant-numeric: tabular-nums; }
+  .story h3 { font-size: 16px; line-height: 24px; font-weight: 700; display: inline; } .story .meta { display: inline-flex; margin-left: 12px; }
+  .points { margin-top: 4px; color: var(--ink-2); max-width: 85ch; } .points > li { margin-top: 4px; padding-left: 20px; position: relative; } .points > li::before { content: ""; position: absolute; left: 3px; top: .58em; width: 6px; height: 6px; border-radius: 1.5px; background: var(--rail); }
+  .points > li[class^="t-"]::before { width: auto; height: auto; background: none; top: 0; left: 0; font-weight: 700; } .points > li.t-ok::before { content: "✓"; color: var(--ok); } .points > li.t-bad::before { content: "✕"; color: var(--bad); } .points > li.t-run::before { content: "…"; color: var(--go); }
+  .asked { margin: 6px 0 8px; } .asked li + li { margin-top: 8px; } .asked li { background: var(--raised); border-radius: 9px; padding: 11px 15px; color: var(--ink); font-size: 14.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .chips a { padding: 1px 10px; border-radius: 6px; background: var(--raised); font-size: 13.5px; font-weight: 600; } .chips a:hover { background: var(--go-soft); text-decoration: none; }
+  .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; } .facts dt { color: var(--ink-3); } .facts dd { overflow-wrap: anywhere; } .facts dd:not(.mono) { font-weight: 600; }
+  .costs td { border: 0; padding: 5px 12px 5px 0; } .costs .barcell { width: 34%; vertical-align: middle; } .costs i { display: block; height: 10px; border-radius: 3px; background: var(--agent); min-width: 3px; }
+  .files { columns: 2; column-gap: 20px; font-size: 14px; } .files li { break-inside: avoid; overflow-wrap: anywhere; padding: 2px 0; }
 
   /* who worked when */
-  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--ink-2); } .legend i { display: inline-block; width: 12px; height: 10px; border-radius: 3px; margin-right: 6px; }
-  .gantt { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 16px; font-size: 13px; } .gantt .name { line-height: 26px; color: var(--ink-2); white-space: nowrap; }
-  .lane { position: relative; height: 26px; border-top: 1px solid var(--line); } .bar { position: absolute; top: 3px; height: 19px; padding: 0; border: 0; background: none; min-width: 4px; }
-  .bar::before { content: ""; position: absolute; inset: 4px 1px 4px 0; border-radius: 3px; background: var(--c); } .bar:hover::before, .bar:focus-visible::before { filter: brightness(1.15); inset: 2px 1px 2px 0; } .bar.bad::before { outline: 2px solid var(--bad); outline-offset: 1px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-left: auto; font-size: 14px; } .panel > header .legend { color: var(--ink-2); } .legend i { display: inline-block; width: 13px; height: 11px; border-radius: 3px; margin-right: 7px; }
+  .gantt { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 18px; font-size: 14px; } .gantt .name { line-height: 32px; color: var(--ink-2); white-space: nowrap; }
+  .lane { position: relative; height: 32px; border-top: 1px solid var(--line); } .bar { position: absolute; top: 4px; height: 23px; padding: 0; border: 0; background: none; min-width: 4px; }
+  .bar::before { content: ""; position: absolute; inset: 3px 1px 3px 0; border-radius: 4px; background: var(--c); } .bar:hover::before, .bar:focus-visible::before { filter: brightness(1.12); inset: 1px 1px 1px 0; } .bar.bad::before { outline: 2px solid var(--bad); outline-offset: 1px; }
   .k-agent { --c: var(--agent); } .k-worker { --c: var(--worker); } .k-test { --c: var(--test); } .legend .k-agent, .legend .k-worker, .legend .k-test { background: var(--c); }
-  .ticks { position: relative; height: 24px; border-top: 1px solid var(--rail); } .ticks span { position: absolute; top: 4px; transform: translateX(-50%); color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; } .ticks span.first { transform: none; } .ticks span.last { transform: translateX(-100%); }
+  .ticks { position: relative; height: 24px; border-top: 1px solid var(--rail); } .ticks span { position: absolute; top: 5px; white-space: nowrap; transform: translateX(-50%); color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; } .ticks span.first { transform: none; } .ticks span.last { transform: translateX(-100%); }
   .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--line) 0 1.5px, transparent 1.5px 6px); }
-  #tip { position: fixed; z-index: 9; pointer-events: none; max-width: 340px; background: var(--ink); color: var(--panel); border-radius: 6px; padding: 7px 11px; font-size: 13px; line-height: 1.4; } #tip b { display: block; font-weight: 650; }
+  #tip { position: fixed; z-index: 9; pointer-events: none; max-width: 340px; background: var(--term); color: #fff; border-radius: 8px; padding: 9px 13px; font-size: 14px; line-height: 1.4; box-shadow: 0 0 0 1px rgb(255 255 255 / .16), 0 12px 28px -8px rgb(0 0 0 / .5); } #tip b { display: block; font-weight: 700; }
 
-  dialog { width: min(980px, 94vw); height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); } dialog::backdrop { background: rgb(8 14 20 / .55); }
-  dialog > header { position: sticky; top: 0; display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); } dialog h2 { flex: 1; font: 600 14px var(--mono); overflow-wrap: anywhere; }
-  dialog button { background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 3px 12px; }
-  .doc { padding: 18px 24px 40px; max-width: 86ch; } .doc > * + * { margin-top: 10px; } .doc h3 { font-size: 18px; } .doc h4 { font-size: 15px; margin-top: 22px; } .doc h5, .doc h6 { font-size: 14px; margin: 16px 0 0; }
+  dialog { width: min(980px, 94vw); height: 90vh; padding: 0; border: 0; border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 30px 80px -20px rgb(8 12 26 / .6); } dialog::backdrop { background: rgb(8 12 26 / .6); }
+  dialog > header { position: sticky; top: 0; display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); } dialog h2 { flex: 1; font: 600 14.5px var(--mono); overflow-wrap: anywhere; } dialog > header a { font-size: 14px; font-weight: 600; }
+  .doc { padding: 20px 28px 44px; max-width: 86ch; } .doc > * + * { margin-top: 10px; } .doc h3 { font-size: 20px; font-weight: 700; } .doc h4 { font-size: 16.5px; font-weight: 700; margin-top: 24px; } .doc h5, .doc h6 { font-size: 15px; margin: 16px 0 0; }
   .doc ul, .doc ol { padding-left: 22px; } .doc ul { list-style: disc; } .doc ol { list-style: decimal; } .doc li + li { margin-top: 4px; } .doc blockquote { margin: 0; padding-left: 14px; border-left: 2px solid var(--rail); color: var(--ink-2); }
-  .doc .keys { display: flex; flex-wrap: wrap; gap: 6px 20px; } .doc .keys b { font-weight: 650; }
-  pre { margin: 0; padding: 12px 14px; background: var(--raised); border-radius: 6px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } pre.log { background: none; padding: 16px 20px; }
+  .doc .keys { display: flex; flex-wrap: wrap; gap: 6px 20px; } .doc .keys b { font-weight: 700; }
+  pre { margin: 0; padding: 13px 15px; background: var(--raised); border-radius: 9px; font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } pre.log { background: none; padding: 18px 24px; }
 
   @media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 900px) {
-    main { padding: 16px 12px 48px; gap: 16px; } .top { padding: 10px 14px; } .in, .need, .job { padding-left: 14px; padding-right: 14px; } .panel > header { padding: 12px 14px 0; }
-    .heads, .back, .cell .info { display: none; } .cell { padding: 20px 0 0; } .here { display: block; margin-top: 8px; font-size: 13px; color: var(--ink-2); } .grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } .about { padding: 0 14px 10px; } .files { columns: 1; } th, td { padding-right: 10px; }
-    .story > li { grid-template-columns: 42px 20px minmax(0, 1fr); gap: 0 8px; } .story > li.round { padding-left: 70px; } .story > li:not(.round):not(:last-child)::before { left: 59px; }
+    main { grid-template-columns: 14px minmax(0, 1fr) 14px; gap: 20px 0; } .top { flex-wrap: wrap; padding: 9px 14px; } .top nav { order: 3; flex: 1 1 auto; margin-left: -10px; } .top h1 { flex: 1 0 60%; } #status { order: 4; } .hero { padding: 18px 14px 24px; } .hero:has(+ .lift) { padding-bottom: 72px; } .hero + .lift { margin-top: -64px; }
+    .panel > header, .need > header { padding: 16px 16px 0; } .need > header { padding-bottom: 14px; } .in { padding: 12px 16px 18px; } .job, .job.whole { padding: 16px; } .job > header { padding: 0; } .facing { padding: 0 16px 4px; } .do { padding: 12px 16px 18px; } .given { padding: 14px 16px 16px; } .need h3 { font-size: 18px; }
+    .back, .cell .info, .brick b { display: none; } .brick { justify-content: center; padding: 0; height: 28px; } .line { gap: 0 3px; } .here { display: block; margin: 10px 0 -5px; font-size: 14px; color: var(--ink-2); }
+    .grid { grid-template-columns: minmax(0, 1fr); gap: 20px; } .grid > div, .side { gap: 20px; } .files { columns: 1; } th, td { padding-right: 12px; } .about dl { grid-template-columns: max-content 1fr; } .about dd:nth-of-type(even) { grid-column: 1 / -1; padding-bottom: 8px; } .legend { margin-left: 0; }
+    .split { grid-template-columns: minmax(0, 1fr); } .one { padding: 16px; } .send { padding: 14px 16px; } .send .btn.main { width: 100%; } .aside { padding: 10px 12px; } .qs { display: flex; flex-wrap: wrap; gap: 4px; } .qs button { padding: 5px; } .qs .t { display: none; } .qs .nr { width: 30px; height: 30px; } .aside .btn { margin: 8px 0 2px 4px; }
+    .story > li { grid-template-columns: 42px 24px minmax(0, 1fr); gap: 0 10px; } .story > li.round { padding-left: 86px; } .story > li:not(:last-child)::before { left: 63px; } .story .meta { display: flex; margin-left: 0; }
   }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header class="top">
-  <h1><a href="#/" id="project">Software factory</a></h1>
-  <nav aria-label="Views"><a href="#/" data-view="now">Now</a><a href="#/tests" data-view="tests">Tests</a><a href="#/finished" data-view="finished">Finished</a></nav>
+  <h1><a href="#/"><svg viewBox="0 0 26 19" aria-hidden="true"><g fill="#ffb61f"><rect x="7" width="12" height="8.5" rx="2"/><rect y="10.5" width="12" height="8.5" rx="2"/><rect x="14" y="10.5" width="12" height="8.5" rx="2"/></g></svg><span id="project">Software factory</span></a></h1>
+  <nav aria-label="Views"><a href="#/" data-view="now">Now<b id="waiting" hidden></b></a><a href="#/tests" data-view="tests">Tests</a><a href="#/finished" data-view="finished">Finished</a></nav>
   <p id="status" role="status">Connecting…</p>
   <button id="theme" type="button">Theme</button>
 </header>
 <main id="view"></main>
-<dialog id="file" aria-labelledby="file-name"><header><h2 id="file-name"></h2><a id="file-raw" target="_blank">As it is</a><button type="button" id="file-close">Close</button></header><div id="file-body"></div></dialog>
+<dialog id="file" aria-labelledby="file-name"><header><h2 id="file-name"></h2><a id="file-raw" target="_blank">As it is</a><button type="button" class="btn" id="file-close">Close</button></header><div id="file-body"></div></dialog>
 <script>
 const $ = (id) => document.getElementById(id)
 
@@ -180,6 +225,8 @@ function morph(old, now) {
   const was = [...old.childNodes], next = [...now.childNodes]
   next.forEach((n, i) => (was[i] ? morph(was[i], n) : old.append(n)))
   was.slice(next.length).forEach((n) => n.remove())
+  if (old.nodeName === 'INPUT') old.checked = now.hasAttribute('checked') // a field a person has touched no longer follows its attribute
+  if (old.nodeName === 'TEXTAREA' && old.value !== now.value) old.value = now.value
 }
 const show = (kids) => { const main = document.createElement('main'); main.id = 'view'; main.append(...kids.flat(9).filter(Boolean)); morph($('view'), main) }
 
@@ -256,23 +303,19 @@ function markdown(text) {
 }
 
 // ---- pieces ------------------------------------------------------------------------------------------------------
-const MARK = {
-  done: () => [h('circle', { cx: 10, cy: 10, r: 8.5, fill: 'none', stroke: 'var(--ok)', 'stroke-width': 1.8 }), h('path', { d: 'M6 10.3l2.8 2.8L14.2 7.4', fill: 'none', stroke: 'var(--ok)', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })],
-  now: () => [h('circle', { cx: 10, cy: 10, r: 8, fill: 'none', stroke: 'var(--line)', 'stroke-width': 3 }), h('path', { class: 'spin', d: 'M10 2a8 8 0 0 1 8 8', fill: 'none', stroke: 'var(--go)', 'stroke-width': 3, 'stroke-linecap': 'round' }), h('circle', { cx: 10, cy: 10, r: 3, fill: 'var(--go)' })],
-  you: () => [h('rect', { x: 2.5, y: 2.5, width: 15, height: 15, rx: 2.5, transform: 'rotate(45 10 10)', fill: 'var(--you)' }), h('path', { d: 'M10 5.6v5.2M10 13.9v.1', stroke: 'var(--panel)', 'stroke-width': 2.2, 'stroke-linecap': 'round' })],
-  wait: () => [h('circle', { cx: 10, cy: 10, r: 8.5, fill: 'none', stroke: 'var(--ink-3)', 'stroke-width': 1.8 }), h('path', { d: 'M7.8 7v6M12.2 7v6', stroke: 'var(--ink-3)', 'stroke-width': 2, 'stroke-linecap': 'round' })],
-  stopped: () => [h('circle', { cx: 10, cy: 10, r: 8.5, fill: 'none', stroke: 'var(--bad)', 'stroke-width': 1.8 }), h('path', { d: 'M7 7l6 6M13 7l-6 6', stroke: 'var(--bad)', 'stroke-width': 2, 'stroke-linecap': 'round' })],
-  todo: () => [h('circle', { cx: 10, cy: 10, r: 4.5, fill: 'var(--panel)', stroke: 'var(--rail)', 'stroke-width': 1.6 })],
+const GLYPH = { // drawn in the colour of the text around them
+  done: ['M3.5 8.6l3 3 6-6.6'], you: ['M8 3v6', 'M8 12.6v.1'], wait: ['M5.8 4v8', 'M10.2 4v8'], stopped: ['M4.5 4.5l7 7', 'M11.5 4.5l-7 7'], todo: [], now: [],
 }
-MARK.quiet = MARK.you
-const dot = (state) => h('span', { class: 'dot' }, h('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' }, MARK[state]()))
+GLYPH.quiet = GLYPH.you
+const glyph = (state) => (state === 'todo' ? null : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+  state === 'now' ? [h('circle', { cx: 8, cy: 8, r: 5.6, opacity: .35 }), h('path', { class: 'spin', d: 'M8 2.4a5.6 5.6 0 0 1 5.6 5.6' })] : GLYPH[state].map((d) => h('path', { d }))))
+const dot = (state) => h('span', { class: 'dot ' + state }, glyph(state))
 const STATE = { done: 'done', now: 'under way', you: 'waits for you', wait: 'waiting', quiet: 'no sign of work', stopped: 'stopped here', todo: 'not yet' }
 const SIGN = { ok: ' ✓', bad: ' ✕', run: ' …', you: '', '': '' }
 const jobUrl = (id) => '#/job/' + encodeURIComponent(id)
-const say = (d) => h('span', { class: 'nowrap' }, d.label && h('span', { class: 'dim' }, d.label + ': '), h('span', { class: 'say' }, h('span', null, d.say), h('button', { type: 'button', 'data-copy': d.say, 'aria-label': 'Copy ' + d.say }, 'Copy')))
+const say = (d) => h('span', { class: 'saying' }, d.label && h('span', { class: 'dim' }, d.label + ': '), h('span', { class: 'say' }, h('span', null, d.say), h('button', { type: 'button', 'data-copy': d.say, 'aria-label': 'Copy ' + d.say }, 'Copy')))
 
-const heads = (steps) => h('div', { class: 'heads' }, steps.map((s) => h('div', { title: s.what }, h('b', null, s.name), h('span', null, s.who))))
-const about = (steps) => h('details', { class: 'about' }, h('summary', null, 'What each step does'), h('dl', null, steps.map((s) => [h('dt', null, s.name), h('dd', null, s.what)])))
+const about = (steps) => h('details', { class: 'about' }, h('summary', null, 'What each step does'), h('dl', null, steps.map((s) => [h('dt', null, s.name), h('dd', null, s.who), h('dd', null, s.what)])))
 
 function line(j, steps) {
   const at = steps.findIndex((s) => s.key === j.column), from = j.back ? steps.findIndex((s) => s.key === j.back.from) : -1
@@ -280,61 +323,198 @@ function line(j, steps) {
     h('p', { class: 'here' }, 'Step ' + (at + 1) + ' of ' + steps.length + ': ' + steps[at].name + (j.back ? '. Round ' + j.round + ' of ' + j.round_limit + ': ' + j.back.text : '')),
     h('div', { class: 'line' },
       j.back && h('div', { class: 'back', style: 'grid-column: 3 / ' + (from + 1) }, h('span', null, h('b', null, 'Round ' + j.round + ' of ' + j.round_limit), ': ' + j.back.text)),
-      j.cells.map((c, i) => h('div', { class: 'cell ' + c.state, style: 'grid-column: ' + (i + 1) }, dot(c.state),
-        h('div', { class: 'info', 'aria-label': steps[i].name + ': ' + STATE[c.state] },
+      j.cells.map((c, i) => h('div', { class: 'cell ' + c.state, style: 'grid-column: ' + (i + 1), title: steps[i].what }, h('div', { class: 'brick', role: 'img', 'aria-label': steps[i].name + ': ' + STATE[c.state] }, glyph(c.state), h('b', null, steps[i].name)),
+        h('div', { class: 'info' },
           c.seconds != null && h('div', { class: 'time' }, span(c.seconds)),
           h('div', { class: 'notes' }, c.notes.map(([t, tone]) => h('span', { class: tone === 'risk' ? 'bad' : tone || null }, t + (SIGN[tone] || '')))))))),
   ]
 }
+// The dark band at the top of a view: what matters most there, in one line.
+const hero = (...kids) => h('header', { class: 'hero' }, kids)
 const facts = (j) => [j.risk && h('span', { class: j.risk === 'high' ? 'bad' : null }, cap(j.risk) + ' risk'), j.pr && h('span', null, link(j.pr_url, 'Pull request #' + j.pr)), h('span', { title: 'What its Claude agents would cost at API prices. Workers are billed by opencode.' }, usd(j.cost)), h('span', { title: 'Time agents, workers and tests were at it' }, span(j.worked) + ' of work')]
 const live = (j) => !['merged', 'rejected'].includes(j.stage)
 const working = (j) => live(j) && !j.needs && j.stage !== 'queued'
 const nowText = (j, at) => h('p', { class: 'says' }, inline(j.text), ' ', working(j) && j.since && h('b', null, span(at - j.since) + ' so far'), working(j) && j.usual && h('span', { class: 'dim' }, ' (a full run usually takes ' + span(j.usual) + ')'))
 
+const hasRun = (what, s) => what + (/s$/.test(what) ? ' have' : ' has') + ' run for ' + span(s)
 // What to say when a job's own test takes longer than it does as a rule, or has stopped working.
 const slowTest = (s, j) => (Array.isArray(s.tests) ? s.tests : []).filter((e) => e.job === j.id && e.running).map((e) => [
-  e.slow && h('p', { class: 'held you' }, 'Slow: ' + e.what + ' has run for ' + span(s.at - e.since) + ' and usually takes ' + lap(e.usual.usual) + '.'),
+  e.slow && h('p', { class: 'held you' }, 'Slow: ' + hasRun(e.what, s.at - e.since) + '. Usually: ' + lap(e.usual.usual) + '.'),
   idle(e) && h('p', { class: 'held you' }, idle(e))])
 const idle = (e) => e.load && e.load.idle >= 180 && 'This test run has hardly used the processor for ' + span(e.load.idle) + '. It may hang, or wait for something that runs elsewhere, such as a container.'
 function jobBlock(j, steps, at, s) {
-  if (j.error) return h('article', { class: 'job', 'data-key': j.id }, h('h3', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'trouble' }, 'This job could not be read (' + j.error + '). Its stage is ' + j.stage + '.'))
-  return h('article', { class: 'job', 'data-key': j.id },
+  if (j.error) return h('article', { class: 'panel job', 'data-key': j.id }, h('h3', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'trouble' }, 'This job could not be read (' + j.error + '). Its stage is ' + j.stage + '.'))
+  return h('article', { class: 'panel job', 'data-key': j.id },
     h('header', null, h('h3', null, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title)), h('p', { class: 'meta' }, facts(j))),
     nowText(j, at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), line(j, steps))
 }
 
-function need(j, at) {
-  const n = j.needs, waits = ['awaiting-merge', 'needs-human', 'needs-info'].includes(j.stage) && j.since
-  return h('article', { class: 'need', 'data-key': j.id },
-    h('p', { class: 'what' }, n.what, waits && h('span', { class: 'ago' }, ' Waiting ' + span(at - j.since) + '.')), h('h3', null, h('a', { href: j.id ? jobUrl(j.id) : null }, h('span', { class: 'no' }, '#' + j.issue), j.title)),
-    n.why.length > 0 && h('ul', { class: 'why' }, n.why.map((w) => h('li', null, inline(w)))),
-    n.check.length > 0 && h('div', { class: 'check' }, h('b', null, 'The factory could not check this. Look at it yourself first:'), h('ul', { class: 'why' }, n.check.map((w) => h('li', null, inline(w))))),
-    h('div', { class: 'do' }, n.do.map((d) => (d.say ? say(d) : link(d.open, d.label))), n.file && h('a', { href: fileUrl(j.id, n.file) }, 'Read ' + n.file)))
+// ---- the questions of a waiting job. What is typed stays in drafts, which a refresh of the page draws again and a reload keeps.
+let drafts = {}
+try { drafts = JSON.parse(sessionStorage.getItem('factory-drafts')) || {} } catch {}
+const said = {} // what the server said when answers could not be sent, by question
+const askKey = (j) => j.id + ' ' + j.needs.ask.id
+const draftOf = (key) => drafts[key] || (drafts[key] = {})
+const keepDrafts = () => { try { sessionStorage.setItem('factory-drafts', JSON.stringify(drafts)) } catch {} }
+const own = (q, d) => !q.own || (d && d.pick === 'own') // the answer to this question is in the person's own words
+const answerTo = (q, d) => (!d ? null : own(q, d) ? ((d.text || '').trim() ? { n: q.n, text: d.text } : null) : typeof d.pick === 'number' ? { n: q.n, option: d.pick } : null)
+const advised = (q) => q.options.findIndex((o) => o.recommended)
+
+function follows(a, answers) { // what the answers so far will do
+  if (a.stage === 'needs-info') return ['Your answers go on the issue as a comment from you, and ', h('b', null, 'the job goes on'), '.']
+  const change = a.questions.some((q, i) => answers[i] && (answers[i].text != null || q.options[answers[i].option].change))
+  return !a.mergeable || change ? ['The job ', h('b', null, 'goes back to be built'), ' with your answers.'] : answers.every(Boolean) ? ['Nothing is built again: the job is then ', h('b', null, 'ready for you to merge'), '.'] : 'What happens next depends on your answers.'
 }
+function words(props, text) { const el = h('textarea', props); el.value = text || ''; return el } // set as its value: text under a field being typed in upsets it
+const plain = (t) => t.replace(/[`*]/g, '')
+const shownAt = (a, draft) => { const k = a.questions.findIndex((q) => !answerTo(q, draft[q.n])); return draft.at != null ? draft.at : Math.max(k, 0) } // the question that is open: where the person is, else the first without an answer
+function asks(j, s, ways) {
+  const a = j.needs.ask, key = askKey(j), draft = drafts[key] || {}, answers = a.questions.map((q) => answerTo(q, draft[q.n])), left = answers.filter((x) => !x).length
+  if (a.given && !draft.edit) return given(j, a, key, s.listening || {})
+  const recs = a.questions.filter((q, i) => advised(q) >= 0 && !answers[i]).length, many = a.questions.length > 1, at = shownAt(a, draft), q = a.questions[at], d = draft[q.n] || {}, name = key + ' ' + q.n
+  const pick = (value, text, o) => h('label', { class: 'pick' + (d.pick === value ? ' on' : '') }, h('input', { type: 'radio', name, value, 'data-n': q.n, checked: d.pick === value }),
+    h('span', null, h('b', null, inline(text)), o.recommended && h('span', { class: 'tag ok' }, 'Recommended'), o.change && h('span', { class: 'tag' }, 'Needs a change'), o.why && h('small', null, inline(cap(o.why)))))
+  const chosen = (q, x) => (x.text != null ? x.text : plain(q.options[x.option].text))
+  return h('div', { class: 'ask' + (many || a.text ? ' split' : ''), 'data-key': key },
+    (many || a.text) && h('div', { class: 'aside' }, a.text && h('div', { class: 'doc' }, markdown(a.text)),
+      many && h('ol', { class: 'qs' }, a.questions.map((q, i) => h('li', null, h('button', { type: 'button', class: answers[i] ? 'has' : null, 'data-act': 'go', 'data-to': i, 'aria-current': i === at ? 'step' : null, 'aria-label': 'Question ' + q.n + ': ' + plain(q.title) + (answers[i] ? ' Answered.' : '') },
+        h('span', { class: 'nr' }, answers[i] ? glyph('done') : q.n), h('span', { class: 't' }, h('b', null, plain(q.title)), answers[i] && h('small', null, chosen(q, answers[i]))))))),
+      many && recs > 0 && h('button', { type: 'button', class: 'btn', 'data-act': 'advised' }, recs > 1 ? 'Take the ' + recs + ' recommendations' : 'Take the recommendation')),
+    h('div', { class: 'one' }, h('fieldset', { 'data-key': name },
+      h('legend', null, many && h('span', { class: 'count' }, 'Question ' + (at + 1) + ' of ' + a.questions.length), inline(q.title)),
+      q.detail && h('div', { class: 'detail' }, h('div', { class: 'doc' }, markdown(q.detail))),
+      q.options.length > 0 && h('div', { class: 'picks' }, q.options.map((o, i) => pick(i, o.text, o)), q.own && pick('own', q.own, {})),
+      own(q, d) && words({ rows: 3, 'data-n': q.n, 'aria-label': 'Your own words: ' + plain(q.title), placeholder: q.check ? 'What is wrong?' : a.stage === 'needs-info' ? 'Your answer' : 'Say what to change' }, d.text)),
+      many && h('div', { class: 'steps', 'data-key': 'steps' }, h('button', { type: 'button', class: 'btn', 'data-act': 'go', 'data-to': at - 1, disabled: at === 0 }, 'Back'), h('button', { type: 'button', class: 'btn', 'data-act': 'go', 'data-to': at + 1, disabled: at === a.questions.length - 1 }, 'Next'))),
+    h('div', { class: 'send', 'data-key': 'send' },
+      h('div', null, h('p', { role: 'status' }, said[key] && said[key] !== 'sending' ? h('span', { class: 'bad' }, said[key]) : [left > 0 && many && h('b', null, plural(left, 'question') + ' left. '), follows(a, answers)]), ways.map(say)),
+      a.given && h('button', { type: 'button', class: 'btn', 'data-act': 'keep' }, 'Leave them as they were'),
+      h('button', { type: 'button', class: 'btn main', 'data-act': 'send', disabled: left > 0 || said[key] === 'sending' }, many ? 'Send answers' : 'Send')))
+}
+function given(j, a, key, claude) {
+  const told = claude.told && claude.told >= a.given.at
+  return h('div', { class: 'ask given', 'data-key': key + ' given' },
+    h('div', { class: 'send', 'data-key': 'given' },
+      h('p', null, claude.now ? 'Claude is picking them up.' : told ? 'Claude was told at ' + clock(claude.told) + ' and goes on when it is free. If nothing happens, type this in Claude:' : 'Your answers are kept here. No Claude session is waiting for them, so type this in Claude:'),
+      !claude.now && say({ say: '/factory run' }), h('button', { type: 'button', class: 'btn', 'data-act': 'edit' }, 'Change them')),
+    h('details', null, h('summary', null, a.questions.length > 1 ? 'What you answered' : 'Your answer'), h('dl', null, a.questions.map((q, i) => { const x = a.given.answers[i]; return h('div', null, a.questions.length > 1 && h('dt', null, q.n + '. ', inline(q.title)), h('dd', null, x.text != null ? x.text : inline(q.options[x.option].text))) }))))
+}
+async function sendAnswers(j) {
+  const a = j.needs.ask, key = askKey(j)
+  said[key] = 'sending'
+  draw()
+  try {
+    const res = await fetch('/api/job/' + encodeURIComponent(j.id) + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asked: a.id, answers: a.questions.map((q) => answerTo(q, draftOf(key)[q.n])) }) })
+    said[key] = res.ok ? null : await res.text()
+    if (res.ok) {
+      const list = waitingFor(state).filter((x) => x.needs.ask && !settled(x)), below = list[list.findIndex((x) => x.id === j.id) + 1]
+      openAsk = below ? below.id : 'none' // never one above: that would push away what was just answered
+      delete draftOf(key).edit
+      delete draftOf(key).at
+    }
+  } catch { said[key] = 'Not sent: the dashboard server did not answer.' }
+  keepDrafts()
+  await load()
+}
+const asker = (el) => { // the job whose question holds this element
+  const box = el.closest && el.closest('.ask')
+  return box && [job, ...(state && Array.isArray(state.jobs) ? state.jobs : [])].find((j) => j && j.needs && j.needs.ask && box.dataset.key.startsWith(askKey(j)))
+}
+let pointed = 0 // when a pointer last went down: a choice made with the keyboard's arrows must not turn the page
+document.addEventListener('pointerdown', () => { pointed = Date.now() })
+document.addEventListener('keydown', () => { pointed = 0 })
+function onward(j, n) { // to the next question without an answer, once the choice has been seen
+  const a = j.needs.ask, key = askKey(j), at = a.questions.findIndex((q) => q.n === n)
+  setTimeout(() => {
+    const draft = draftOf(key), open = (i) => !answerTo(a.questions[i], draft[a.questions[i].n]), order = [...a.questions.keys()].slice(at + 1).concat([...a.questions.keys()].slice(0, at)), next = order.find(open)
+    if (next == null || shownAt(a, { ...draft, at: draft.at ?? at }) !== at) return
+    draft.at = next
+    keepDrafts()
+    draw()
+  }, 280)
+}
+document.addEventListener('input', (e) => {
+  const j = e.target.dataset.n && asker(e.target)
+  if (!j) return
+  const draft = draftOf(askKey(j)), d = draft[e.target.dataset.n] || (draft[e.target.dataset.n] = {})
+  if (draft.at == null) draft.at = j.needs.ask.questions.findIndex((q) => q.n === Number(e.target.dataset.n)) // stay here while the answer is being given
+  if (e.target.type === 'radio') d.pick = e.target.value === 'own' ? 'own' : Number(e.target.value)
+  else d.text = e.target.value
+  delete said[askKey(j)]
+  keepDrafts()
+  draw()
+  if (e.target.type !== 'radio') return
+  if (d.pick === 'own') e.target.closest('fieldset').querySelector('textarea').focus()
+  else if (Date.now() - pointed < 1500) onward(j, Number(e.target.dataset.n))
+})
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-act]'), j = b && asker(b)
+  if (!j) return
+  const a = j.needs.ask, key = askKey(j), draft = draftOf(key)
+  if (b.dataset.act === 'send') return sendAnswers(j)
+  if (b.dataset.act === 'advised') { for (const q of a.questions) if (advised(q) >= 0 && !answerTo(q, draft[q.n])) draft[q.n] = { ...draft[q.n], pick: advised(q) }; delete draft.at }
+  if (b.dataset.act === 'go') draft.at = Number(b.dataset.to)
+  if (b.dataset.act === 'keep') delete draft.edit
+  if (b.dataset.act === 'edit') { drafts[key] = { edit: true }; a.questions.forEach((q, i) => { const x = a.given.answers[i]; drafts[key][q.n] = x.text != null ? { pick: 'own', text: x.text } : { pick: x.option } }) }
+  keepDrafts()
+  draw()
+  if (b.dataset.act === 'go' && !e.detail) { const field = $('view').querySelector('.ask[data-key="' + CSS.escape(key) + '"] fieldset :is(input:checked, textarea, input)'); if (field) field.focus() } // by keyboard: go on in the question itself
+})
+
+const FLAG = { 'awaiting-merge': 'Ready to merge', 'needs-human': 'Needs your decision', 'needs-info': 'Has a question for you' }
+let openAsk = null // on the overview one job's questions are open at a time: this one's, or the first
+// What a job needs from a person. shut: only its name and a button, because another job's questions are open.
+// On the job's own page (alone) the title is at the top already.
+function need(j, at, s, shut, alone) {
+  const n = j.needs, a = n.ask, answered = a && a.given, since = !answered && FLAG[j.stage] && j.since, editing = a && (drafts[askKey(j)] || {}).edit
+  const ways = n.do.filter((d) => d.say && !answered), links = [...n.do.filter((d) => !d.say).map((d) => link(d.open, d.label)), n.file && h('a', { href: fileUrl(j.id, n.file) }, 'Read ' + n.file)]
+  const why = n.why.length > 0 && h('ul', { class: 'why' }, n.why.map((w) => h('li', null, inline(w))))
+  const check = n.check.length > 0 && h('div', null, h('b', null, 'The factory could not check this. Look at it yourself first:'), h('ul', { class: 'why look' }, n.check.map((w) => h('li', null, inline(w)))))
+  return h('article', { class: 'need' + (answered && !editing ? ' answered' : ''), 'data-key': j.id || 'issue ' + j.issue },
+    h('header', null, h('div', null,
+      h('p', { class: 'flag' }, h('b', null, glyph(answered ? 'done' : 'you'), answered ? 'You answered' : FLAG[j.stage] || (j.id ? 'No sign of work' : 'Changed by someone else')), since && 'Waiting ' + span(at - since)),
+      !alone && h('h3', null, h('a', { href: j.id ? jobUrl(j.id) : null }, h('span', { class: 'no' }, '#' + j.issue), j.title)),
+      !a && n.what !== "Approved. Merge it when you're ready." && h('p', { class: 'more' }, n.what), a && !shut && !answered && n.why.map((w) => h('p', { class: 'more' }, inline(w)))),
+      h('p', { class: 'links' }, links, shut && h('button', { type: 'button', class: 'btn main', 'data-open': j.id }, a.questions.length > 1 ? 'Answer ' + a.questions.length + ' questions' : 'Answer'))),
+    a ? !shut && [check && h('div', { class: 'facing' }, check, h('p')), asks(j, s, ways)] : (why || check) && h('div', { class: 'facing' }, why, check),
+    !a && ways.length > 0 && h('div', { class: 'do' }, ways.map(say)))
+}
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-open]'); if (b) { openAsk = b.dataset.open; draw() } })
 
 const panel = (title, sub, ...body) => h('section', { class: 'panel' }, h('header', null, h('h2', null, title), sub && h('p', null, sub)), h('div', { class: 'in' }, body))
 const trouble = (part, what) => part && part.error && h('p', { class: 'trouble' }, what + ' could not be read: ' + part.error)
 
 // ---- the overview ------------------------------------------------------------------------------------------------
-function overview(s) {
-  const jobs = Array.isArray(s.jobs) ? s.jobs : [], going = jobs.filter(live), next = Array.isArray(s.next) ? s.next : []
+const waitingFor = (s) => { // everything that needs a person: what takes one command first, then the questions
+  const jobs = Array.isArray(s.jobs) ? s.jobs : [], next = Array.isArray(s.next) ? s.next : []
   const held = next.filter((i) => i.state === 'you').map((i) => ({ issue: i.issue, title: i.title, needs: { what: 'Someone changed this issue after it was labelled.', why: [i.why], check: [], do: [{ say: '/factory ok ' + i.issue, label: 'Once you have read it' }] } }))
-  const needs = [...jobs.filter((j) => j.needs), ...held]
+  return [...jobs.filter((j) => j.needs && !j.needs.ask), ...held, ...jobs.filter((j) => j.needs && j.needs.ask)]
+}
+const settled = (j) => j.needs.ask && j.needs.ask.given // answered: nothing more to do for the person
+function headline(s) {
+  const n = waitingFor(s).filter((j) => !settled(j)).length, test = (Array.isArray(s.tests) ? s.tests : []).find((e) => e.running && e.job), of = test && jobOf(s, test.job)
+  const say = s.busy ? plural(s.busy, 'job') + (s.busy === 1 ? ' is' : ' are') + ' being worked on, ' + s.places + ' can be at once.' : 'No job is being worked on.'
+  return hero(h('p', { class: 'head' }, n ? plural(n, 'job') + (n === 1 ? ' needs you' : ' need you') : 'Nothing needs you right now'),
+    h('p', { class: 'sub' }, say, of && ' On #' + of.issue + ', ' + hasRun(test.what, s.at - test.since) + '.'), trouble(s.jobs, 'The jobs'))
+}
+function overview(s) {
+  const jobs = Array.isArray(s.jobs) ? s.jobs : [], going = jobs.filter(live), needs = waitingFor(s), asking = needs.filter((j) => j.needs.ask && !settled(j))
+  const open = openAsk === 'none' ? null : (asking.find((j) => j.id === openAsk) || asking[0] || {}).id
   const done = jobs.filter((j) => !live(j)).sort((a, b) => (b.ended || 0) - (a.ended || 0)).slice(0, 4)
   return [
-    trouble(s.jobs, 'The jobs'),
-    needs.length ? h('section', { class: 'panel needs', 'aria-label': 'Needs you' }, needs.map((j) => need(j, s.at))) : jobs.length > 0 && h('p', { class: 'calm' }, 'Nothing needs you right now.'),
-    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Workflow'), h('p', null, s.busy + ' of ' + plural(s.places, 'place') + ' busy')), heads(s.steps), about(s.steps),
-      going.length ? going.map((j) => jobBlock(j, s.steps, s.at, s)) : h('p', { class: 'job dim' }, jobs.length ? 'No job is under way. Type /factory run in Claude to start what is up next.' : 'No jobs yet. Put the ' + s.label + ' label on an issue, then type /factory run in Claude.')),
+    headline(s),
+    needs.length > 0 && h('section', { class: 'needs lift', 'aria-label': 'Needs you' }, needs.map((j) => need(j, s.at, s, j.needs.ask && !settled(j) && j.id !== open))),
+    h('section', { class: needs.length ? null : 'lift' }, needs.length > 0 && h('header', { class: 'title' }, h('h2', null, 'Workflow'), h('p', null, 'From the issue to the merge'), about(s.steps)),
+      h('div', { class: 'jobs' }, going.length ? going.map((j) => jobBlock(j, s.steps, s.at, s)) : h('p', { class: 'panel job' }, jobs.length ? 'No job is under way. Type /factory run in Claude to start what is up next.' : 'No jobs yet. Put the ' + s.label + ' label on an issue, then type /factory run in Claude.'))),
     h('div', { class: 'grid' }, h('div', null, tests(s), workers(s)), h('div', null, upNext(s),
-      done.length > 0 && panel('Finished lately', h('a', { href: '#/finished' }, 'See all'), h('ul', { class: 'rows' }, done.map((j) => h('li', null, h('div', { class: 'two' }, h('a', { href: jobUrl(j.id) }, '#' + j.issue + ' ' + j.title), outcome(j)), h('small', null, j.stage === 'rejected' ? inline(j.text.replace(/^Rejected: /, '')) : (j.ended ? when(j.ended) + ' · ' : '') + usd(j.cost)))))))),
+      done.length > 0 && panel('Finished lately', h('a', { href: '#/finished' }, 'See all'), h('ul', { class: 'rows' }, done.map((j) => h('li', null, h('div', { class: 'two' }, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title), outcome(j)), h('small', null, j.stage === 'rejected' ? inline(j.text.replace(/^Rejected: /, '')) : (j.ended ? when(j.ended) + ' · ' : '') + usd(j.cost)))))))),
   ]
 }
-const outcome = (j) => (j.stage === 'merged' ? h('span', { class: 'ok nowrap' }, 'Merged ✓') : h('span', { class: 'bad nowrap' }, 'Rejected ✕'))
+const outcome = (j) => (j.stage === 'merged' ? h('span', { class: 'pill ok' }, 'Merged') : h('span', { class: 'pill bad' }, 'Rejected'))
 function upNext(s) {
   const n = s.next, rows = Array.isArray(n) ? n.filter((i) => i.state !== 'you') : []
   return panel('Up next', 'Labelled ' + s.label + ', not started', trouble(n, 'The issues'), n.loading ? h('p', { class: 'dim' }, 'Asking the issue tracker…') : !n.error && !rows.length ? h('p', { class: 'dim' }, 'No labelled issue is waiting.') :
-    h('ul', { class: 'rows' }, rows.map((i) => h('li', null, h('div', null, h('span', { class: 'no' }, '#' + i.issue), i.title), h('small', null, i.state === 'blocked' ? cap(i.why) : s.busy < s.places ? 'Ready: the next /factory run starts it' : 'Ready: starts when a place is free')))))
+    h('ul', { class: 'rows' }, rows.map((i) => h('li', null, h('div', { class: 'two' }, h('span', null, h('span', { class: 'no' }, '#' + i.issue), i.title), h('span', { class: 'pill ' + (i.state === 'blocked' ? 'dim' : 'run') }, i.state === 'blocked' ? 'blocked' : 'ready')), h('small', null, i.state === 'blocked' ? cap(i.why) : s.busy < s.places ? 'The next /factory run starts it' : 'Starts when a place is free')))))
 }
 const jobOf = (s, id) => (Array.isArray(s.jobs) ? s.jobs : []).find((j) => j.id === id)
 const jobLink = (s, id) => { const j = jobOf(s, id); return h('a', { href: jobUrl(id) }, 'Job ' + (j ? '#' + j.issue : id)) }
@@ -345,8 +525,8 @@ function testRun(s, e, full) {
   const about = [e.what, u && 'usually ' + lap(u.usual), full && e.running && load.cpu != null && 'uses ' + (load.cpu / 100).toFixed(1) + ' processor cores and ' + (load.memory / 2 ** 30).toFixed(1) + ' GB, most of it ' + load.busiest]
   return h('li', null,
     h('div', { class: 'two' }, h('span', null, e.job ? jobLink(s, e.job) : e.kind === 'ci' ? 'CI run of ' + e.project : 'Another run in ' + e.project),
-      h('span', { class: (e.slow ? 'you' : e.running ? 'run' : 'dim') + ' nowrap' }, (e.running ? 'running ' : 'waiting ') + span(took))),
-    full && e.running && u && h('div', { class: 'meter' + (e.slow ? ' slow' : ''), role: 'img', 'aria-label': span(took) + ' of the usual ' + span(u.usual) },
+      h('span', { class: 'pill ' + (e.slow ? 'you' : e.running ? 'run' : 'dim') }, (e.running ? 'running ' : 'waiting ') + span(took))),
+    e.running && u && h('div', { class: 'meter' + (e.slow ? ' slow' : ''), role: 'img', 'aria-label': span(took) + ' of the usual ' + span(u.usual) },
       h('i', { style: 'width: ' + (over ? 100 : 100 * took / u.usual) + '%' }), over && h('b', { style: 'left: ' + 100 * u.usual / took + '%', 'data-tip': 'Usually done here, after ' + span(u.usual) })),
     h('small', null, about.filter(Boolean).join(' · ')),
     e.slow && h('small', { class: 'you' }, 'Slow: it took ' + lap(u.longest) + ' at most in its last ' + u.runs + ' runs.'),
@@ -363,7 +543,7 @@ function taskRow(s, t, usual) {
   const j = jobOf(s, t.job), waits = [...t.after, ...(t.waits_for || [])]
   const [text, tone] = t.state === 'claimed' ? ['building ' + span(t.started ? s.at - t.started : 0), t.slow ? 'you' : 'run'] : t.state === 'done' ? ['waits for the foreman ' + span(t.ended ? s.at - t.ended : 0), 'dim']
     : t.state === 'blocked' ? ['blocked', 'bad'] : ['waiting ' + span(s.at - (t.since || t.created)), 'dim']
-  return h('li', null, h('div', { class: 'two' }, h('span', null, t.title), h('span', { class: tone + ' nowrap' }, text)),
+  return h('li', null, h('div', { class: 'two' }, h('span', null, t.title), h('span', { class: 'pill ' + tone }, text)),
     h('small', null, [t.state !== 'ready' && t.worker, t.state !== 'ready' && t.model, j && 'for #' + j.issue, t.tries > 1 && 'try ' + t.tries, t.test_waits && 'its test waits in the test queue',
       t.state === 'ready' && (waits.length ? 'after ' + waits.join('; ') : 'free for the next worker'), t.state === 'claimed' && usual && 'usually ' + span(usual.usual)].filter(Boolean).join(' · ')),
     t.slow && h('small', { class: 'you' }, 'Slow: no task took longer than ' + span(usual.longest) + ' lately.'), t.state === 'blocked' && t.failure && h('small', { class: 'bad' }, t.failure))
@@ -384,15 +564,18 @@ const models = (w) => w.models.length > 0 && h('div', { class: 'scroll', style: 
 const bar = (part, slow) => h('div', { class: 'meter' + (slow ? ' slow' : '') }, h('i', { style: 'width: ' + Math.min(100, 100 * part) + '%' }))
 function testsPage(s, t) {
   const q = Array.isArray(s.tests) ? s.tests : [], w = s.workers && !s.workers.error ? s.workers : null
-  const now = h('div', { class: 'grid' },
+  const on = q.find((e) => e.running), waits = q.filter((e) => !e.running).length
+  const top = hero(h('p', { class: 'head' }, on ? hasRun(cap(on.what), s.at - on.since) : 'No tests are running'),
+    h('p', { class: 'sub' }, on && on.usual ? 'Usually ' + lap(on.usual.usual) + '. ' : '', waits ? plural(waits, 'run') + (waits === 1 ? ' waits' : ' wait') + ' for the machine.' : 'Nothing waits for the machine.'))
+  const now = h('div', { class: 'grid lift' },
     panel('Running and waiting', 'One heavy test run at a time on this machine', trouble(s.tests, 'The test queue'), q.length ? h('ul', { class: 'rows' }, q.map((e) => testRun(s, e, true))) : h('p', { class: 'dim' }, 'Free: no tests are running.')),
     w ? panel('Worker tasks', 'Small pieces of a job, built by models in opencode', w.tasks.length ? h('ul', { class: 'rows' }, w.tasks.map((x) => taskRow(s, x, w.usual))) : h('p', { class: 'dim' }, 'No task is waiting or being built.')) : null)
-  if (!t) return [now, h('p', { class: 'calm' }, 'Reading what ran before…')]
-  if (t.error) return [now, h('p', { class: 'trouble' }, 'What ran before could not be read: ' + t.error)]
+  if (!t) return [top, now, h('p', { class: 'calm' }, 'Reading what ran before…')]
+  if (t.error) return [top, now, h('p', { class: 'trouble' }, 'What ran before could not be read: ' + t.error)]
   const files = Array.isArray(t.files) ? t.files : [], most = Math.max(...t.commands.map((c) => c.usual), 1)
   const short = (name) => { const cut = Math.max(name.lastIndexOf('/'), /^[\w.$]+$/.test(name) && !/\.[jt]sx?$|\.py$/.test(name) ? name.lastIndexOf('.') : -1) + 1; return [h('span', null, name.slice(cut)), cut > 0 && h('div', { class: 'dim' }, name.slice(0, cut - 1))] }
   const th = (text, r) => h('th', { class: r ? 'r' : null }, text)
-  return [now,
+  return [top, now,
     h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Slowest checks of this project'), h('p', null, 'Time they ran, without their wait in the queue')), h('div', { class: 'in scroll' },
       !t.commands.length ? h('p', { class: 'dim' }, 'Nothing has run yet.') : h('table', null, h('thead', null, h('tr', null, th('Check'), th('Usually'), th(''), th('Longest', 1), th('Last time', 1), th('Usual wait', 1), th('Runs', 1), th('Failed', 1))),
         h('tbody', null, t.commands.map((c) => h('tr', { 'data-key': c.what }, h('td', { class: 'name' }, c.what), h('td', { class: 'nowrap' }, lap(c.usual)), h('td', { class: 'wide' }, bar(c.usual / most)), h('td', { class: 'r' }, lap(c.longest)),
@@ -404,21 +587,21 @@ function testsPage(s, t) {
     h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Latest runs on this machine'), t.shares.length > 0 && h('p', null, 'Last 24 hours: ' + t.shares.slice(0, 4).map((x) => x.project + ' ' + span(x.seconds) + ' in ' + plural(x.runs, 'run')).join(', '))), h('div', { class: 'in scroll' },
       !t.latest.length ? h('p', { class: 'dim' }, 'Nothing has run yet.') : h('table', null, h('thead', null, h('tr', null, th('Started'), th('What'), th('For'), th('Waited', 1), th('Ran', 1), th('Usually', 1), th('Result'))),
         h('tbody', null, t.latest.map((r) => h('tr', { 'data-key': r.started + r.what }, h('td', { class: 'nowrap' }, when(r.started)), h('td', { class: 'name' }, r.what), h('td', null, r.job ? jobLink(s, r.job) : r.project), h('td', { class: 'r' }, r.waited ? span(r.waited) : ''),
-          h('td', { class: 'r' + (r.slow ? ' you' : '') }, lap(r.seconds) + (r.slow ? ', slow' : '')), h('td', { class: 'r dim' }, r.usual ? lap(r.usual) : ''), h('td', { class: 'nowrap ' + (r.exit ? 'bad' : 'ok') }, r.exit === 75 ? 'Never ran' : r.exit ? 'Failed ✕' : 'Passed ✓'))))))),
+          h('td', { class: 'r' + (r.slow ? ' you' : '') }, lap(r.seconds) + (r.slow ? ', slow' : '')), h('td', { class: 'r dim' }, r.usual ? lap(r.usual) : ''), h('td', null, h('span', { class: 'pill ' + (r.exit === 75 ? 'dim' : r.exit ? 'bad' : 'ok') }, r.exit === 75 ? 'Never ran' : r.exit ? 'Failed' : 'Passed')))))))),
   ]
 }
 
 // ---- finished ------------------------------------------------------------------------------------------------------
 function finished(s) {
   const all = (Array.isArray(s.jobs) ? s.jobs : []).filter((j) => !live(j) && !j.error).sort((a, b) => (b.ended || 0) - (a.ended || 0)), merged = all.filter((j) => j.stage === 'merged')
-  if (!all.length) return [h('p', { class: 'calm' }, 'No job has finished yet.')]
+  if (!all.length) return [hero(h('p', { class: 'head' }, 'No job has finished yet'))]
   const priced = merged.filter((j) => j.cost != null), mean = (l, f) => l.reduce((a, j) => a + f(j), 0) / l.length
   const figure = (n, t) => h('div', null, h('b', null, n), h('span', null, t))
   return [
-    h('section', { class: 'panel figures', 'aria-label': 'Totals' }, figure(merged.length, 'merged'), figure(all.length - merged.length, 'rejected'),
+    hero(h('div', { class: 'figures', 'aria-label': 'Totals' }, figure(merged.length, 'merged'), figure(all.length - merged.length, 'rejected'),
       priced.length > 0 && figure(usd(mean(priced, (j) => j.cost)), 'Claude cost per merged job'), merged.length > 0 && figure(span(mean(merged, (j) => j.worked)), 'of work per merged job'),
-      merged.length > 0 && figure(merged.filter((j) => j.round === 1).length + ' of ' + merged.length, 'merged after one round')),
-    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Finished jobs')), h('div', { class: 'in scroll' }, h('table', null,
+      merged.length > 0 && figure(merged.filter((j) => j.round === 1).length + ' of ' + merged.length, 'merged after one round'))),
+    h('section', { class: 'panel lift' }, h('header', null, h('h2', null, 'Finished jobs')), h('div', { class: 'in scroll' }, h('table', null,
       h('thead', null, h('tr', null, h('th', null, 'Job'), h('th', null, 'Outcome'), ['Rounds', 'Work', 'Waited for you', 'Cost', 'Ended'].map((t) => h('th', { class: 'r' }, t)))),
       h('tbody', null, all.map((j) => h('tr', null, h('td', null, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title), j.stage === 'rejected' && h('small', { class: 'dim', style: 'display: block' }, inline(j.text.replace(/^Rejected: /, '')))),
         h('td', null, outcome(j)), h('td', { class: 'r' }, j.round || ''), h('td', { class: 'r' }, span(j.worked)), h('td', { class: 'r' }, j.waited ? span(j.waited) : ''), h('td', { class: 'r' }, usd(j.cost)), h('td', { class: 'r' }, j.ended ? when(j.ended) : ''))))))),
@@ -433,7 +616,7 @@ function story(j) {
   const out = []
   let round = 0
   for (const e of j.events) {
-    if (e.round > 1 && e.round !== round) out.push(h('li', { class: 'round' }, 'Round ' + e.round))
+    if (e.round > 1 && e.round !== round) out.push(h('li', { class: 'round' }, h('span', null, 'Round ' + e.round)))
     round = Math.max(round, e.round)
     const state = !e.to && live(j) ? (j.needs ? 'you' : e.step === 'queued' ? 'wait' : 'now') : e.tone === 'bad' ? 'stopped' : 'done'
     out.push(h('li', null, h('time', null, clock(e.from)), dot(state), h('div', null,
@@ -469,12 +652,12 @@ function gantt(j) {
 }
 
 function jobPage(j, s) {
-  if (!j) return [h('p', { class: 'calm' }, 'Reading the job…')]
+  if (!j) return [hero(h('p', { class: 'sub' }, 'Reading the job…'))]
   const cost = Math.max(...j.agents.map((a) => a.cost), 0.01)
   return [
-    h('p', { class: 'crumb' }, h('a', { href: live(j) ? '#/' : '#/finished' }, live(j) ? 'Now' : 'Finished'), ' / ', j.id),
-    j.needs && h('section', { class: 'panel needs' }, need(j, j.at)),
-    h('section', { class: 'panel' }, h('div', { class: 'job big' }, h('h1', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'meta' }, facts(j)), nowText(j, j.at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j)), h('div', { style: 'border-top: 1px solid var(--line)' }), heads(s.steps), h('div', { class: 'job' }, line(j, s.steps))),
+    hero(h('p', { class: 'crumb' }, h('a', { href: live(j) ? '#/' : '#/finished' }, live(j) ? 'Now' : 'Finished'), ' / ', j.id), h('h1', { class: 'head' }, h('span', { class: 'no' }, '#' + j.issue), j.title), nowText(j, j.at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), h('p', { class: 'meta' }, facts(j))),
+    h('section', { class: 'panel job whole lift', 'aria-label': 'Its steps' }, line(j, s.steps)),
+    j.needs && h('section', { class: 'needs' }, need(j, j.at, s, false, true)),
     h('div', { class: 'cols' },
       panel('What happened', null, story(j)),
       h('div', { class: 'side' },
@@ -503,12 +686,14 @@ function draw() {
   document.querySelectorAll('nav a').forEach((a) => (a.dataset.view === r.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')))
   if (failed) $('status').textContent = failed
   if (!state) return
-  const needs = Array.isArray(state.jobs) ? state.jobs.filter((j) => j.needs).length + (Array.isArray(state.next) ? state.next.filter((i) => i.state === 'you').length : 0) : 0
+  const needs = waitingFor(state).filter((j) => !settled(j)).length
+  $('waiting').textContent = needs
+  $('waiting').hidden = !needs
   $('project').textContent = state.project + ' factory'
   document.title = (needs ? '(' + needs + ') ' : '') + state.project + ' factory'
   if (!failed) $('status').textContent = 'Updated ' + new Date(state.at * 1000).toLocaleTimeString([], { hour12: false })
   if (!getSelection().isCollapsed && $('view').contains(getSelection().anchorNode)) return // someone is copying text
-  show(r.view === 'finished' ? finished(state) : r.view === 'tests' ? testsPage(state, ran) : r.view === 'job' ? (job && job.missing ? [h('p', { class: 'calm' }, 'There is no job ' + r.id + '.')] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
+  show(r.view === 'finished' ? finished(state) : r.view === 'tests' ? testsPage(state, ran) : r.view === 'job' ? (job && job.missing ? [hero(h('p', { class: 'head' }, 'There is no job ' + r.id))] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
 }
 async function load() {
   const r = route()

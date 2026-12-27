@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0 (2026-12-27)
+
+**Added**
+
+- You can answer a job's questions on the dashboard, one after the other. Each has its choices, the one the agent recommends and why, and a box for your own words; one
+  button sends all the answers of a job. The page says beforehand what your answers will do.
+- A Claude session that runs the factory notices the answers and goes on by itself (`factory-job listen`). Without one, they wait for the next `/factory run`.
+- Agents write their questions with choices and a recommendation, and are sent back once when they don't. Jobs that stopped before this version show their text with one box for
+  the answer.
+
+**Changed**
+
+- The dashboard has a new design. Each view starts with what matters most in it, each job is a row of eight bricks that shows at a glance what is done, what is under way and
+  what waits for you, and it has its own typeface, so it looks the same on every machine.
+- When your answers to a stopped job ask for no change, it goes straight to "ready to merge". Before, every reply started a new build round. Merging is still a command
+  you type.
+- The dashboard is no longer read-only. It takes answers only from its own page, and keeps them in the job's folder; it changes nothing else.
+
+**Fixed**
+
+- A path with square brackets, such as `app/trips/[tripId].tsx`, was read as a pattern, so a worker's task that was allowed to change that file was refused when it did.
+  `protected_paths` and the other path settings had the same problem.
+
 ## 0.6.0 (2026-12-27)
 
 **Added**

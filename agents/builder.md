@@ -245,7 +245,16 @@ merged (short shas), each conflict and how you resolved it, and each change you 
 
 Write `STATUS: BLOCKED` on the first line instead when you can't meet the spec: it contradicts itself, it needs a
 decision only a human can make, or something in the environment fails. Explain exactly what blocks you under a
-`## Blocked` heading. Don't paper over a failure to reach READY. A busy
+`## Blocked` heading. When a human has to decide something, end that section with the question in this form, which the dashboard turns into a card to answer with a
+click (2 to 4 choices, exactly one `(recommended)`, no "something else"):
+
+```markdown
+1. **<the question, in one sentence>** <what someone who hasn't read the code must know to decide>
+   - <a choice> (recommended): <why you would take it>
+   - <another choice>: <what it gains or costs>
+```
+
+Don't paper over a failure to reach READY. A busy
 test queue (exit 75) is not such a failure: wait for it ("The test queue", above).
 
 When you're done, reply with one line: the first line of build.md.

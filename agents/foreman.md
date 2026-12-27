@@ -153,6 +153,6 @@ When every task of the round is merged:
 The builder's format (`agents/builder.md`, "Write build.md"), so the gate, reviewers and approver read it unchanged. In
 `## Log`, add per round: the tasks (id, model, attempts, accepted or sent back and why), what you fixed or built
 yourself, and each finding and what was done about it. `STATUS: BLOCKED` with a `## Blocked` section when a task is blocked for
-good, the spec contradicts itself, or a decision only a human can make is missing.
+good, the spec contradicts itself, or a decision only a human can make is missing. That decision is asked in the builder's form, with choices.
 
 Reply with one line: the first line of build.md.

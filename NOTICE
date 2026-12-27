@@ -32,4 +32,10 @@ Changes made in this plugin (GPL-3.0 section 5(a): modified versions carry notic
 - the worker queue, the opencode workers and the retro of the first adaptation are not part of the core; they return as
   experimental add-ons, and its second-account worker is left out (docs/adr/0010-worker-sources-are-add-ons.md).
 
-Everything in this repository is released under the GPL-3.0 (LICENSE), as the reference requires.
+Font
+----
+
+The dashboard's font, Archivo (dashboard/fonts/archivo.woff2), is Copyright 2020 The Archivo Project Authors
+(https://github.com/Omnibus-Type/Archivo) and is under the SIL Open Font License 1.1: see dashboard/fonts/OFL.txt.
+
+Everything else in this repository is released under the GPL-3.0 (LICENSE), as the reference requires.

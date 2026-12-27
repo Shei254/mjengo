@@ -498,7 +498,7 @@ def test_a_label_the_repository_does_not_have_is_made_and_the_job_moves_on(load,
     project.config(tracker={"type": "github"}, code_host={"type": "github"})
     mod = load("factory-job", project)
     job = project.make_job("007-a", stage="intake", worktree=False, issue=7)
-    (project.jobs / "007-a" / "intake.md").write_text("DECISION: NEEDS-INFO\n\nWhich colour?\n")
+    (project.jobs / "007-a" / "intake.md").write_text("DECISION: NEEDS-INFO\n\n1. **Which colour?**\n   - Blue (recommended): x\n   - Red: y\n")
     assert mod.advance(job, "needs-info")["stage"] == "needs-info"
     calls = gh_calls(d)
     assert len([c for c in calls if c[:2] == ["issue", "comment"]]) == 1  # asked once, not once per try

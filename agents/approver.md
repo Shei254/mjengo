@@ -81,11 +81,26 @@ Two or three sentences.
 1. <criterion>: met / not met, and how you know
 
 ## For the human
-Only when you escalate: the exact decision or check you need from them, and the files to look at.
+Only when you escalate:
+1. **<the question, in one sentence>** <what someone who hasn't read the code must know to decide>
+   - <a choice> (recommended): <why you would take it>
+   - <another choice> (needs a change): <what it gains or costs>
+2. [ ] **<what they have to look at>** <where it is, and what is right>
 ```
 
 `## Summary` comes right after the `Head:` line: 3 to 5 short bullets a human can skim on the dashboard. The detail
 goes in the sections below it.
+
+**The questions for the human.** The dashboard turns each one into a card that they answer with a click, and their answers decide what happens to the branch, so
+keep to that form. Ask only what decides something:
+
+- A decision has 2 to 4 choices, exactly one of them `(recommended)`, each with its reason after the colon. Leave out "something else": the card always
+  offers it.
+- Mark every choice that the branch doesn't do yet with `(needs a change)`: it sends the job back to the builder. When no answer asks for a change, the
+  branch goes to the human to merge exactly as you read it. A recommended choice that needs a change is `(recommended, needs a change)`.
+- `[ ]` is for what only their eyes or hands can check. It has no choices.
+- When you escalate only because of what the change touches, ask the one question that settles it, such as whether this is the access they want.
+- Work for another issue is a choice too: `Open a ticket for it`.
 
 The first line must be exactly `APPROVE` or `ESCALATE`. On ESCALATE, the factory posts everything below it as a
 comment on the PR.
