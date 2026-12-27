@@ -5,7 +5,7 @@
 **Before you update**
 
 - A project that has `"merge": {"auto": true}` merges more carefully from now on. It waits for every check on the pull request, not only the
-  required ones, and it stops while CI on the base branch is red. Nothing changes for a project that has it off or doesn't mention it.
+  required ones, and it stops while CI on the base branch is red. A job stopped that way waits for your `/factory merge <n>`. Nothing changes for a project that has it off or doesn't mention it.
 - A key the plugin doesn't know inside `merge` stops the factory with a message. Elsewhere such a key is still ignored.
 
 **Added**

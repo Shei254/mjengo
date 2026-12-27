@@ -226,6 +226,7 @@ reviewer has finished:
     branch), the reason it prints in brackets, and that `/factory merge <n>` merges it. Never run that for them. With
     `merge.auto` on, the reason is a held path, CI on the base that is red or can't be read, or a check on the PR that was cancelled or didn't
     finish. Red CI on the base stops every automatic merge until it is green again, so say that first.
+    The jobs it stopped still wait for the user after that.
   - with `merge.auto`, or once the user asked for the merge, it catches the branch up with the base, runs the suites again,
     pushes, waits for the PR's checks (every one with `merge.auto`, the required ones when the user asked) and merges, ending in
     `merged`. Merges take turns, so it may wait for another job's. It can still end at `awaiting-merge` as above.

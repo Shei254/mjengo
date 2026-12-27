@@ -1122,8 +1122,8 @@ def red_base():
         red = read_host(lambda: H.red_runs(BASE, BASEREF))
     except Refused as e:
         return f"CI on {BASE} could not be read: {e}"
-    return (f"CI on {BASE} is red (" + ", ".join(f"{r['name']}: {r['link']}" for r in red) + "), and nothing merges by itself until it passes "
-            "or the workflow is switched off") if red else None
+    return (f"CI on {BASE} was red when it was ready to merge (" + ", ".join(f"{r['name']}: {r['link']}" for r in red)
+            + "), and it waits for you even once CI is green again") if red else None
 
 
 def tell_awaiting(job):

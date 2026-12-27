@@ -237,7 +237,7 @@ CI_RED = [{"name": "CI", "link": "https://ci/9"}]
 def test_nothing_merges_by_itself_on_a_red_base(make, project):
     mod = make(auto=True, host=Host(project, red=[CI_RED]))
     mod.cmd_merge(mod.load("001-a"))
-    assert waits(project, "CI on main is red (CI: https://ci/9)") and mod.H.merges() == [] and mod.H.polls == 0
+    assert waits(project, "CI on main was red when it was ready to merge (CI: https://ci/9)") and mod.H.merges() == [] and mod.H.polls == 0
     mod.cmd_merge(mod.load("001-a"), asked=True)  # the person may merge the very fix
     assert project.job("001-a")["stage"] == "merged"
 
@@ -245,7 +245,7 @@ def test_nothing_merges_by_itself_on_a_red_base(make, project):
 def test_a_base_that_turns_red_during_the_wait_stops_the_merge(make, project):
     mod = make(auto=True, host=Host(project, red=[[], CI_RED]))
     mod.cmd_merge(mod.load("001-a"))
-    assert waits(project, "is red") and mod.H.merges() == [] and mod.H.polls > 0
+    assert waits(project, "was red") and mod.H.merges() == [] and mod.H.polls > 0
     assert [s["step"] for s in project.job("001-a")["steps"]][-2:] == ["merging", "awaiting-merge"]
 
 
@@ -282,7 +282,7 @@ def test_a_persons_request_ends_with_the_merge_it_was_for(make, project):
     job["stage"] = "approve"  # built again, and approved again
     mod.save(mod.advance(job, "merging"))
     mod.cmd_merge(mod.load("001-a"))
-    assert waits(project, "is red") and mod.H.merges() == []
+    assert waits(project, "was red") and mod.H.merges() == []
 
 
 @pytest.mark.parametrize("stage", ["approve", "merging"])

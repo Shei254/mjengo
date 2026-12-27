@@ -76,6 +76,7 @@ It leaves the merge to a person, at `awaiting-merge` and with the reason on the 
 - CI on the base is red: for some workflow, the last finished GitHub Actions run for a push to the base failed. Runs that are still going or were
   cancelled don't count, except a failed one that is being run again. Neither does a workflow that is switched off, that the base no longer has, or that doesn't run for a
   push. A base whose CI can't be read counts as red. CI that reports to GitHub in another way isn't seen.
+  A job stopped this way doesn't go on by itself once CI is green again: you merge it.
 - a check that nobody requires was cancelled, or didn't finish within `merge.checks_minutes`, or GitHub calls the PR unstable without showing which check is to blame.
 
 ```json
