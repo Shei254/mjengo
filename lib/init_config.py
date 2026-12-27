@@ -30,6 +30,8 @@ def config_from_answers(a):
             cfg[key] = a[key]
     if isinstance(a.get("merge_auto"), bool):
         cfg["merge"] = {"auto": a["merge_auto"]}  # recorded either way: the question was asked
+    if a.get("held_paths"):  # kept with auto-merge off too, for the day it is turned on
+        cfg.setdefault("merge", {})["held_paths"] = list(a["held_paths"])
     if a.get("tracker") and a["tracker"] != "github":
         cfg["tracker"] = {"type": a["tracker"]}
     if a.get("code_host") in ("github", "none"):
@@ -98,6 +100,13 @@ def update_gitignore(repo):
         sep = "" if not text or text.endswith("\n") else "\n"
         path.write_text(text + sep + "\n".join(add) + "\n")
     return add
+
+
+def held_without_files(repo, cfg):
+    """The held paths that match no tracked file: a slip, or a folder that is still to come."""
+    files = common.run(["git", "ls-files", "-z"], cwd=repo).stdout.split("\0")
+    alone = lambda p: common.held_patterns({"merge": {"held_paths": [p]}})[1:]
+    return [p for p in (cfg.get("merge") or {}).get("held_paths", []) if not any(f and common.path_matches(f, alone(p)) for f in files)]
 
 
 def create_labels(repo, labels):

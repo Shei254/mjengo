@@ -20,11 +20,13 @@ import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import common
 from common import ConfigError, Refused, run
 
 MARKER = "<!-- factory -->"
+RED = {"failure", "timed_out", "startup_failure"}  # how a CI run on the base ends when something is wrong
 
 TREE_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
   number parent{number title url}
@@ -224,6 +226,14 @@ class CodeHost:
 
     def required_checks(self, number):
         """The PR's required checks that have reported, as [{name, bucket: pass|fail|pending|skipping|cancel, link}]."""
+        raise NotImplementedError
+
+    def pr_checks(self, number):
+        """Every check of the PR that has reported, required or not, in the same form."""
+        raise NotImplementedError
+
+    def red_runs(self, base, ref):
+        """The CI workflows whose last finished run on `base` failed, as [{name, link}]. `ref` is the base in this repository."""
         raise NotImplementedError
 
     def pr_merge(self, number, method, head):
@@ -429,13 +439,33 @@ class GitHubHost(_Gh, CodeHost):
         return self.gh_json("pr", "view", str(number), "--json", "state,headRefOid,mergeStateStatus,reviewDecision")
 
     def required_checks(self, number):
-        res = run(["gh", "pr", "checks", str(number), "--required", "--json", "name,bucket,link"], cwd=self.repo, check=False)
+        return self._checks(number, "--required")
+
+    def pr_checks(self, number):
+        return self._checks(number)
+
+    def _checks(self, number, *only):
+        res = run(["gh", "pr", "checks", str(number), *only, "--json", "name,bucket,link"], cwd=self.repo, check=False)
         if res.returncode != 0 and re.search(r"no (required )?checks reported", res.stderr + res.stdout):
             return []
         try:
             return json.loads(res.stdout)
         except ValueError:
             raise Refused(f"can't read the checks of PR #{number}: {(res.stderr or res.stdout).strip()}")
+
+    def red_runs(self, base, ref):
+        url = f"repos/{{owner}}/{{repo}}/actions/runs?branch={quote(base, safe='')}&event=push&per_page=100"
+        try:
+            runs = self.gh_json("api", url)["workflow_runs"]
+        except (ValueError, KeyError, TypeError):
+            raise Refused("GitHub gave an answer that isn't a list of runs")
+        last = {}  # a run still going, or cancelled by the push after it, says nothing: the one before it still counts
+        for r in sorted(runs, key=lambda r: r["run_number"]):
+            if r["conclusion"] in RED | {"success"}:
+                last[r["path"]] = r
+        # The last run of a workflow the base no longer has would stay red for ever.
+        there = lambda path: run(["git", "cat-file", "-e", f"{ref}:{path.split('@')[0]}"], cwd=self.repo, check=False).returncode == 0
+        return [{"name": r["name"], "link": r["html_url"]} for path, r in sorted(last.items()) if r["conclusion"] in RED and there(path)]
 
     def pr_merge(self, number, method, head):
         self.gh("pr", "merge", str(number), f"--{method}", "--match-head-commit", head)
@@ -464,7 +494,10 @@ class LocalHost(CodeHost):
         raise Refused("this project has no code host, so there are no pull requests")
 
     open_prs_for_branch = pr_open = pr_state = pr_body = pr_is_draft = pr_ready = pr_close = comment_pr = _no_prs
-    pr_gate = required_checks = pr_merge = _no_prs
+    pr_gate = required_checks = pr_checks = pr_merge = _no_prs
+
+    def red_runs(self, base, ref):
+        return []  # nothing runs CI on a local base
 
     def git(self, *args, cwd=None, check=True):
         return run(["git", *args], cwd=cwd or self.repo, check=check)

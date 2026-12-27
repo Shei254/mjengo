@@ -39,6 +39,13 @@ waits until that job ends.
 files.
 _Avoid_: ready, which is a **Worker task** that can be claimed, or a PR that is not a draft
 
+**Auto-merge**: the factory merging an approved **Job** without asking a person. Each project chooses it.
+_Avoid_: using it for GitHub's own auto-merge, which mjengo never uses
+
+**Held path**: a path whose changes always wait for a person's merge, even with **Auto-merge** on and whatever the approver decided.
+New files under it count too.
+_Avoid_: protected path, which is one a job may not change at all
+
 **Round**: one build → gate → review pass of a job. A job has at most `max_rounds`; a catch-up with the base that needs
 new code, or feedback after an escalation, starts another.
 

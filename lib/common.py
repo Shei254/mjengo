@@ -8,6 +8,7 @@ import copy
 import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -41,7 +42,7 @@ PRICES = {
 DEFAULTS = {
     "base_branch": "main",
     "merge_method": "merge",
-    "merge": {"auto": False, "checks_minutes": 60},
+    "merge": {"auto": False, "held_paths": [], "checks_minutes": 60},
     "concurrency": 2,
     "max_rounds": 3,
     "max_tickets": 5,
@@ -178,6 +179,12 @@ def problems(cfg):
     want(isinstance(m, dict) and isinstance(m.get("auto"), bool), "merge.auto must be true or false")
     want(isinstance(m, dict) and isinstance(m.get("checks_minutes"), (int, float)) and not isinstance(m["checks_minutes"], bool)
          and m["checks_minutes"] > 0, "merge.checks_minutes must be a number of minutes above 0")
+    held = m.get("held_paths") if isinstance(m, dict) else None
+    want(isinstance(held, list) and all(isinstance(p, str) and p.strip() for p in held),
+         "merge.held_paths must be a list of globs, such as \"db/migrations/\"")
+    # Unlike elsewhere, an unknown key stops the factory here: a misspelled held_paths would let every change merge by itself.
+    for key in sorted(set(m) - set(DEFAULTS["merge"])) if isinstance(m, dict) else ():
+        want(False, f"merge.{key} is not a setting; merge takes {', '.join(DEFAULTS['merge'])}")
     for key in ("concurrency", "max_rounds", "max_tickets"):
         want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
     want(cfg["tracker"].get("type") in TRACKERS,
@@ -269,13 +276,20 @@ def glob(path, pattern):
 
 
 def path_matches(path, patterns):
-    """`glob`; a pattern ending in `/` matches everything under it."""
+    """`glob`; a pattern ending in `/` matches everything under it, also when it holds a `*`."""
     for p in patterns:
-        if p.endswith("/") and path.startswith(p):
+        if p.endswith("/") and (path.startswith(p) or glob(path, p + "*")):
             return True
         if glob(path, p):
             return True
     return False
+
+
+def held_patterns(cfg):
+    """What `merge.held_paths` holds, for `path_matches`. A folder counts with or without its slash, and `./x` or `/x` is `x`: a pattern
+    that silently holds nothing would let the change it was written for merge unseen. The settings file, where the list is, always counts."""
+    clean = [re.sub(r"^(\./|/)+", "", p.strip()) for p in cfg["merge"]["held_paths"]]
+    return [".factory/config.json", *(q for p in clean if p for q in (p, p.rstrip("/") + "/"))]
 
 
 def origin_url(repo):

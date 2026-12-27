@@ -2,7 +2,12 @@
   "base_branch": "main",
   "merge_method": "merge",
   "merge": {
-    "auto": false
+    "auto": false,
+    "held_paths": [
+      ".github/workflows/",
+      "db/migrations/",
+      "src/auth/"
+    ]
   },
   "concurrency": 2,
   "max_rounds": 3,

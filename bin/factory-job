@@ -16,12 +16,14 @@ Usage:
                                  needs-human
   job full <job>                 every review PASS → sync with the base branch, run every suite, and go to
                                  approve; back to build when the sync or a suite fails and rounds are left
-  job merge <job> [--asked]      after APPROVE. With merge.auto: sync with the base branch, gate, wait for the PR's required
-                                 checks, merge the PR (with no code host: merge the branch into the local base); back to
-                                 build when the sync, its gate or a required check fails and rounds are left. That round is
-                                 reviewed again: the builder wrote code to fit. Without merge.auto the job goes to
-                                 awaiting-merge instead. A person's own "merge it" is --asked: it does the same from
-                                 awaiting-merge, or from needs-human when decision.md names the commit that was read
+  job merge <job> [--asked]      after APPROVE. With merge.auto: sync with the base branch, gate, wait for every check of the PR,
+                                 merge the PR (with no code host: merge the branch into the local base); back to
+                                 build when the sync, its gate or a check fails and rounds are left. That round is
+                                 reviewed again: the builder wrote code to fit. The job goes to awaiting-merge instead
+                                 without merge.auto, when it changes a path of merge.held_paths, or while the last finished
+                                 CI run on the base is red. A person's own "merge it" is --asked: it does the same from
+                                 awaiting-merge, or from needs-human when decision.md names the commit that was read, and
+                                 waits only for the checks the repository requires
   job ok <job>                   a person read what someone who can't label issues wrote after the queue label was added:
                                  add the label again, which approves the text as it is now
   job host                       the code host in use: github or none
@@ -109,7 +111,7 @@ TRANSITIONS = {
     "review": {"approve", "build", "needs-human"},
     "approve": {"merging", "awaiting-merge", "needs-human"},
     "awaiting-merge": {"merging", "build", "rejected"},
-    "merging": {"build", "needs-human"},
+    "merging": {"build", "needs-human", "awaiting-merge"},
     "needs-human": {"build", "merging", "awaiting-merge", "rejected"},
 }
 TERMINAL = {"merged", "rejected"}
@@ -124,6 +126,7 @@ PARKED = {"queued"}
 # what is built on them meanwhile would conflict with it.
 BUILDING = {"build", "gate", "review", "approve", "awaiting-merge", "merging"}
 AUTO_MERGE = CONFIG["merge"]["auto"]
+HELD_PATHS = common.held_patterns(CONFIG)
 CONCURRENCY = CONFIG["concurrency"]
 MAX_TICKETS = CONFIG["max_tickets"]
 
@@ -821,18 +824,14 @@ def advance(job, stage):
         if stage != "needs-human":
             require(approved_head(job), "decision.md has no `Head: <sha>` line: the approver must name the commit it read")
         if stage == "merging":
-            require(AUTO_MERGE, "merge.auto is off, so a person merges: `factory-job merge` takes the job to awaiting-merge")
+            why = held(job)
+            require(not why, f"{why}, so a person merges: `factory-job merge` takes the job to awaiting-merge")
         elif stage == "awaiting-merge":
-            body = (f"### Factory: approved, waiting for a person to merge\n\n"
-                    f"{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}\n\n"
-                    f"To merge it, run `/factory merge {job['issue']}`: it catches the branch up with {BASE}, runs every suite "
-                    f"and merges exactly that commit.")
-            if job["pr"]:
-                if H.pr_is_draft(job["pr"]):
-                    H.pr_ready(job["pr"])
-                H.comment_pr(job["pr"], body + " Merging it here works too, without that last run.")
-            else:
-                T.comment_issue(job["issue"], body)
+            tell_awaiting(job)
+
+    elif old == "merging" and stage == "awaiting-merge":  # the factory's own merge stopped short
+        require(job.get("held_because"), "only `factory-job merge` stops a merge, and it says why")
+        tell_awaiting(job)
 
     elif stage == "merging":  # from awaiting-merge or needs-human: a person said so
         require(approved_head(job), "decision.md names no commit the approver read, so nothing says what would be merged: "
@@ -876,6 +875,7 @@ def advance(job, stage):
 
     if old in WAITING:
         (d / questions.FILE).unlink(missing_ok=True)  # answers to what the job no longer asks
+        job.pop("held_because", None)
     job["stage"] = stage
     reached(job, stage)
     job["ended"] = now() if stage in TERMINAL | WAITING else None
@@ -977,7 +977,8 @@ def cmd_queue():
                 queued_rows.append(("resume", n, j["id"], j["stage"], "its files are free"))
         elif j["stage"] == "awaiting-merge":
             other_rows.append(("wait", n, j["id"], j["stage"], f"approved: /factory merge {n}"
-                               + (f", or merge PR #{j['pr']}" if j["pr"] else "")))
+                               + (f", or merge PR #{j['pr']}" if j["pr"] else "")
+                               + (f" (not merged by itself: {j['held_because']})" if j.get("held_because") else "")))
         elif j["stage"] == "needs-human":
             other_rows.append(("wait", n, j["id"], j["stage"], f"merge PR #{j['pr']}, or give feedback"
                                if j["pr"] else "give feedback"))
@@ -1080,6 +1081,7 @@ POLL_SECONDS = 15
 MERGED_POLLS = 4
 SETTLE_SECONDS = 120  # how long GitHub gets to start or restart a check before "blocked" is taken as its last word
 OUTAGE_SECONDS = 300  # how long GitHub may be out of reach during a wait before a person hears of it
+QUIET_SECONDS = 60  # how long every check must stay finished: GitHub shows one only once it starts, or once those before it end
 
 
 def read_host(read):
@@ -1094,47 +1096,88 @@ def read_host(read):
         time.sleep(POLL_SECONDS)
 
 
-def wait_for_host(job, head):
-    """Wait until GitHub would merge the PR at `head`, the commit the suites passed on: its required checks are its own
-    to run. Returns (answer, why):
+def held(job):
+    """Why this project's settings leave the job's merge to a person, or None. New files count, and both names of a renamed one."""
+    if not AUTO_MERGE:
+        return "merge.auto is off"
+    changed = git(job, "diff", "--no-renames", "--name-only", "-z", f"{BASEREF}...HEAD").stdout.split("\0")
+    hits = [f for f in changed if f and common.path_matches(f, HELD_PATHS)]
+    more = f" and {len(hits) - 3} more" if len(hits) > 3 else ""
+    return f"it changes held paths ({', '.join(hits[:3])}{more})" if hits else None
 
-    go       it may merge (nothing is required, or everything required passed)
+
+def red_base():
+    """Why nothing merges by itself on top of the base as it is now, or None. A base whose CI can't be read counts as red."""
+    try:
+        red = read_host(lambda: H.red_runs(BASE, BASEREF))
+    except Refused as e:
+        return f"CI on {BASE} could not be read: {e}"
+    return f"CI on {BASE} is red (" + ", ".join(f"{r['name']}: {r['link']}" for r in red) + ")" if red else None
+
+
+def tell_awaiting(job):
+    """Say on the PR, or on the issue when there is none, that a person merges this job, and why when merge.auto is on."""
+    why = f"The factory didn't merge it by itself: {job['held_because']}.\n\n" if job.get("held_because") else ""
+    body = (f"### Factory: approved, waiting for a person to merge\n\n{why}"
+            f"{(job_dir(job['id']) / 'decision.md').read_text().split(chr(10), 1)[1].strip()}\n\n"
+            f"To merge it, run `/factory merge {job['issue']}`: it catches the branch up with {BASE}, runs every suite "
+            f"and merges exactly that commit.")
+    if job["pr"]:
+        if H.pr_is_draft(job["pr"]):
+            H.pr_ready(job["pr"])
+        H.comment_pr(job["pr"], body + " Merging it here works too, without that last run.")
+    else:
+        T.comment_issue(job["issue"], body)
+
+
+def wait_for_host(job, head, every=False):
+    """Wait until GitHub would merge the PR at `head`, the commit the suites passed on: its checks are its own to run. A person's
+    merge waits for the required ones; with `every`, the factory's own merge waits for all of them. Returns (answer, why):
+
+    go       it may merge (everything it waits for passed, or there is nothing)
     merged   a person merged it meanwhile
     moved    the base moved: catch up again
-    red      a required check failed: the builder's to fix
-    person   a review is required, a check was cancelled, the PR was closed, or `merge.checks_minutes` ran out
+    red      a check it waits for failed: the builder's to fix
+    person   a review is required, a required check was cancelled, the PR was closed, or `merge.checks_minutes` ran out
+    held     GitHub would merge it, but a check nobody requires was cancelled or never finished: a person may still merge it
     """
     minutes = CONFIG["merge"]["checks_minutes"]
     deadline = time.monotonic() + minutes * 60
-    stuck_since, seen = None, "GitHub has not shown the pushed commit on the PR yet"
+    stuck_since, passed_since, seen = None, None, "GitHub has not shown the pushed commit on the PR yet"
     while True:
         s = read_host(lambda: H.pr_gate(job["pr"]))
         if s["state"] != "OPEN":
             return ("merged", "") if s["state"] == "MERGED" else ("person", f"PR #{job['pr']} was closed without merging.")
-        stuck = None
+        stuck, passed, free = None, False, False
         if s["headRefOid"] == head:  # just after the push GitHub may still answer for the commit before it
             status = s["mergeStateStatus"]
-            if status in {"CLEAN", "UNSTABLE", "HAS_HOOKS"}:  # UNSTABLE: only checks nobody requires are red or running
+            free = status in {"CLEAN", "UNSTABLE", "HAS_HOOKS"}  # UNSTABLE: only checks nobody requires are red or running
+            if free and not every:
                 return "go", ""
             if status in {"BEHIND", "DIRTY"}:
                 return "moved", ""
             seen = f"GitHub says the PR is {status.lower()}"
-            if status == "BLOCKED":
-                checks = read_host(lambda: H.required_checks(job["pr"]))
-                named = lambda bucket: [c for c in checks if c["bucket"] == bucket]
+            if free or status == "BLOCKED":
+                found = read_host(lambda: H.pr_checks(job["pr"]) if free else H.required_checks(job["pr"]))
+                named = lambda bucket: [c for c in found if c["bucket"] == bucket]
                 if named("fail"):
                     return "red", "\n".join(f"- {c['name']}: {c['link']}" for c in named("fail"))
                 running = [c["name"] for c in named("pending")]
                 seen = f"still running: {', '.join(running)}" if running else "a required check has not reported yet"
                 if not running and named("cancel"):
-                    stuck = f"A required check was cancelled: {', '.join(c['name'] for c in named('cancel'))}."
+                    stuck = f"A {'' if free else 'required '}check was cancelled: {', '.join(c['name'] for c in named('cancel'))}."
+                elif not running and free:
+                    passed = True
                 elif not running and s["reviewDecision"] in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}:
                     stuck = "The repository requires a person's review of the PR before it merges."
-        stuck_since = (stuck_since or time.monotonic()) if stuck else None
+        passed_since = None if not passed else time.monotonic() if passed_since is None else passed_since
+        if passed and time.monotonic() - passed_since >= QUIET_SECONDS:
+            return "go", ""
+        stuck_since = None if not stuck else time.monotonic() if stuck_since is None else stuck_since
         if stuck and time.monotonic() - stuck_since >= SETTLE_SECONDS:
-            return "person", stuck
-        if time.monotonic() >= deadline:
-            return "person", f"The PR could not merge within {minutes:g} minutes (merge.checks_minutes): {seen}."
+            return "held" if free else "person", stuck
+        if time.monotonic() >= deadline and not passed:
+            return "held" if free else "person", f"The PR could not merge within {minutes:g} minutes (merge.checks_minutes): {seen}."
         time.sleep(POLL_SECONDS)
 
 
@@ -1209,6 +1252,12 @@ def cmd_merge(job, asked=False):
         save(advance(sync(job), "needs-human"))
         print(f"{job['id']}: needs-human: {why.splitlines()[0]}")
 
+    def hold(why):
+        """Nothing is wrong with the job, but the factory may not merge it by itself: a person still can."""
+        job["held_because"] = why
+        save(advance(sync(job), "awaiting-merge"))
+        print(f"{job['id']}: awaiting-merge: a person merges it ({why})")
+
     def rebuild(why):
         """The base moved under the branch: the builder's to fix while rounds are left."""
         if job["round"] >= job["round_limit"]:
@@ -1220,16 +1269,33 @@ def cmd_merge(job, asked=False):
     job_id = job["id"]
     if job["stage"] in {"awaiting-merge", "needs-human"}:
         require(asked, f"{job_id} waits for a person at {job['stage']}: merge it only when they ask for it, with --asked")
+        job["merge_asked"] = True  # kept: a merge cut short goes on later without --asked
         save(advance(job, "merging"))
-    elif job["stage"] == "approve" and (AUTO_MERGE or first_line(job_dir(job_id) / "decision.md") != "APPROVE"):
-        save(advance(job, "merging"))
+    elif job["stage"] == "approve":
+        job["merge_asked"] = False
+        if first_line(job_dir(job_id) / "decision.md") != "APPROVE":
+            advance(job, "merging")  # refuses, and says what decision.md starts with
+    auto = not job.get("merge_asked", not AUTO_MERGE)  # a job from before 0.8.0 doesn't say: with merge.auto off a person asked
     if not branch_matches_approval(job):
         return fail(f"{job['branch']} doesn't match what the approver read (decision.md says Head: "
                     f"{approved_head(job)}). Commits after it were never reviewed, or the Head line is missing.")
-    if job["stage"] == "approve":
-        save(sync(advance(job, "awaiting-merge")))
-        print(f"{job_id}: awaiting-merge: a person merges it (merge.auto is off)")
-        return
+    if auto:
+        why = held(job)
+        if not why:
+            save(job)
+            unlock(job_id)  # GitHub may be slow to answer
+            why = red_base()
+            job, stage = load(job_id), job["stage"]
+            if job["stage"] != stage:
+                die(f"{job_id} moved to {job['stage']} while CI on {BASE} was read")
+        if why and (AUTO_MERGE or job["stage"] == "merging"):
+            return hold(why)
+        if why:
+            save(sync(advance(job, "awaiting-merge")))
+            print(f"{job_id}: awaiting-merge: a person merges it ({why})")
+            return
+        if job["stage"] == "approve":
+            advance(job, "merging")
     save(job)
     with merge_turn(job):
         for attempt in range(1, CONFIG["sync"]["max_attempts"] + 1):
@@ -1254,7 +1320,9 @@ def cmd_merge(job, asked=False):
                 if H.pr_is_draft(job["pr"]):
                     H.pr_ready(job["pr"])
                 unlock(job_id)  # the wait can be long, and `queue` reads every job
-                answer, why = wait_for_host(job, tested)
+                answer, why = wait_for_host(job, tested, every=auto)
+                if answer == "go" and auto and (red := red_base()):  # another merge may have broken it during the wait
+                    answer, why = "held", red
             except Refused as e:
                 if job_id not in _locks:
                     job = load(job_id)
@@ -1264,8 +1332,10 @@ def cmd_merge(job, asked=False):
                 die(f"{job_id} moved to {job['stage']} while GitHub's checks ran")
             if answer == "merged":
                 return landed()
+            if answer == "held":
+                return hold(why)
             if answer == "red":
-                return rebuild(f"Required checks of PR #{job['pr']} failed on GitHub, on {tested[:7]}:\n\n{why}")
+                return rebuild(f"{'Checks' if auto else 'Required checks'} of PR #{job['pr']} failed on GitHub, on {tested[:7]}:\n\n{why}")
             if answer == "person":
                 return fail(why)
             if answer == "go" and holds_base(job):

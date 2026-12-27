@@ -1,4 +1,4 @@
-"""Who merges an approved job, and what a merge waits for on GitHub (ADR 0021)."""
+"""Who merges an approved job, and what a merge waits for on GitHub (ADR 0025)."""
 
 import json
 from pathlib import Path
@@ -13,11 +13,25 @@ from test_state_machine import FakeTracker, approval, commit
 
 
 class Host(FakeTracker):
-    """GitHub's answers about one PR, one per poll; the last one stays."""
+    """GitHub's answers about one PR, one per poll; the last one stays. checks: the required ones; every: what each look at all of
+    them finds; red: what each look at the base's CI finds. Their last one stays too."""
 
-    def __init__(self, project, *answers, checks=()):
+    def __init__(self, project, *answers, checks=(), every=(), red=()):
         super().__init__(draft=True)
         self.repo, self.answers, self.checks, self.polls = project.path, list(answers) or [{}], list(checks), 0
+        self.every, self.red = list(every) or [[]], list(red) or [[]]
+
+    @staticmethod
+    def _next(answers):
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        return answer() if callable(answer) else answer
+
+    def pr_checks(self, n):
+        return self._next(self.every)
+
+    def red_runs(self, base, ref):
+        assert (base, ref) == ("main", "origin/main")
+        return self._next(self.red)
 
     def pr_gate(self, n):
         self.polls += 1
@@ -35,8 +49,9 @@ class Host(FakeTracker):
 def make(load, project, monkeypatch):
     """make(auto, stage, host) → the job module with a clock that only sleeping moves, and an approved job."""
 
-    def _make(auto, stage="approve", host=None, hosted=True, **config):
-        project.config(concurrency=1, code_host={"type": "github" if hosted else "none"}, merge={"auto": auto, "checks_minutes": 10},
+    def _make(auto, stage="approve", host=None, hosted=True, held=(), **config):
+        project.config(concurrency=1, code_host={"type": "github" if hosted else "none"},
+                       merge={"auto": auto, "checks_minutes": 10, "held_paths": list(held)},
                        tracker={"type": "github" if hosted else "markdown"},
                        checks={"full": {"commands": [{"name": "ok", "command": "true"}]}}, **config)
         mod = load("factory-job", project)
@@ -152,10 +167,122 @@ def test_init_records_the_answer_either_way():
     assert "merge" not in init_config.config_from_answers({})
 
 
-@pytest.mark.parametrize("merge, message", [({"auto": "yes"}, "merge.auto"), ({"checks_minutes": 0}, "checks_minutes")])
+@pytest.mark.parametrize("merge, message", [
+    ({"auto": "yes"}, "merge.auto"), ({"checks_minutes": 0}, "checks_minutes"), ({"held_paths": "db/"}, "held_paths must be a list"),
+    ({"held_paths": [""]}, "held_paths must be a list"), ({"auto": True, "held_path": ["db/"]}, "merge.held_path is not a setting")])
 def test_merge_settings_that_cannot_work_are_refused(merge, message):
     (problem,) = common.problems(common.merge_config({"merge": merge}))
     assert message in problem
+
+
+# ---- what the factory never merges by itself -------------------------------------------------------------
+
+
+def waits(project, why):
+    """The job waits for a person, and job.json says why."""
+    job = project.job("001-a")
+    return job["stage"] == "awaiting-merge" and why in job["held_because"]
+
+
+@pytest.mark.parametrize("pattern", ["work.txt", "*.txt", "wor*"])
+def test_a_held_path_waits_for_a_person_although_the_approver_said_yes(make, project, pattern):
+    mod = make(auto=True, held=["db/", pattern])
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "it changes held paths (work.txt)") and mod.H.merges() == []
+    (comment,) = [c for c in mod.H.calls if c[0] == "comment_pr"]
+    assert "didn't merge it by itself: it changes held paths (work.txt)" in comment[1][1]
+    with pytest.raises(mod.Refused, match="only when they ask"):
+        mod.cmd_merge(mod.load("001-a"))
+    mod.cmd_merge(mod.load("001-a"), asked=True)
+    job = project.job("001-a")
+    assert job["stage"] == "merged" and len(mod.H.merges()) == 1 and "held_because" not in job
+
+
+def test_a_plain_advance_does_not_get_past_a_held_path(make):
+    mod = make(auto=True, held=["work.txt"])
+    with pytest.raises(mod.Refused, match="held paths"):
+        mod.advance(mod.load("001-a"), "merging")
+
+
+def test_new_moved_and_deleted_files_are_held_and_what_the_base_brought_is_not(make, project):
+    mod = make(auto=True, held=["db/migration/", "é.txt"])
+    wt = project.job("001-a")["worktree"]
+    project.push_to_main("db/migration/V1.sql")
+    git(wt, "fetch", "-q", "origin")
+    git(wt, "merge", "-q", "--no-edit", "origin/main")
+    assert mod.held(mod.load("001-a")) is None
+    git(wt, "mv", "db/migration/V1.sql", "V1.sql")
+    git(wt, "commit", "-q", "-m", "move")
+    assert "db/migration/V1.sql" in mod.held(mod.load("001-a"))
+    git(wt, "reset", "-q", "--hard", "HEAD~1")
+    commit(wt, "é.txt")
+    assert "é.txt" in mod.held(mod.load("001-a"))
+    for n in range(2, 7):
+        commit(wt, f"db/migration/V{n}.sql")
+    assert "and 3 more" in mod.held(mod.load("001-a"))
+
+
+def test_without_a_code_host_held_paths_wait_too(make, project):
+    tracker.MarkdownTracker(project.path).create_issue("Work", "b", ["factory"])
+    mod = make(auto=True, hosted=False, held=["work.txt"])
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "held paths") and not (project.path / "work.txt").exists()
+
+
+CI_RED = [{"name": "CI", "link": "https://ci/9"}]
+
+
+def test_nothing_merges_by_itself_on_a_red_base(make, project):
+    mod = make(auto=True, host=Host(project, red=[CI_RED]))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "CI on main is red (CI: https://ci/9)") and mod.H.merges() == [] and mod.H.polls == 0
+    mod.cmd_merge(mod.load("001-a"), asked=True)  # the person may merge the very fix
+    assert project.job("001-a")["stage"] == "merged"
+
+
+def test_a_base_that_turns_red_during_the_wait_stops_the_merge(make, project):
+    mod = make(auto=True, host=Host(project, red=[[], CI_RED]))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "is red") and mod.H.merges() == [] and mod.H.polls > 0
+    assert [s["step"] for s in project.job("001-a")["steps"]][-2:] == ["merging", "awaiting-merge"]
+
+
+def test_a_base_whose_ci_cannot_be_read_counts_as_red(make, project):
+    def lose():
+        raise common.Refused("HTTP 403")
+
+    mod = make(auto=True, host=Host(project, red=[lose]))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "CI on main could not be read: HTTP 403") and mod.H.merges() == []
+
+
+def test_a_persons_merge_cut_short_goes_on_as_theirs(make, project):
+    mod = make(auto=True, held=["work.txt"], host=Host(project, red=[CI_RED]))
+    mod.cmd_merge(mod.load("001-a"))
+    job = mod.load("001-a")
+    job["merge_asked"] = True
+    mod.save(mod.advance(job, "merging"))  # they asked, and then the session ended
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "merged"
+
+
+def test_a_merge_cut_short_waits_when_the_project_turned_auto_merge_off_meanwhile(make, project):
+    mod = make(auto=False, stage="merging")
+    job = mod.load("001-a")
+    job["merge_asked"] = False
+    mod.save(job)
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "merge.auto is off") and mod.H.merges() == []
+
+
+def test_the_queue_says_why_an_approved_job_was_not_merged(make, project, capsys):
+    mod = make(auto=True, held=["work.txt"])
+    mod.cmd_merge(mod.load("001-a"))
+    mod.H.list_queue = lambda label: [{"number": 1, "title": "Work"}]
+    mod.H.in_flight_prs = lambda: []
+    capsys.readouterr()
+    mod.cmd_queue()
+    assert "not merged by itself: it changes held paths (work.txt)" in capsys.readouterr().out
 
 
 # ---- what a merge waits for on GitHub --------------------------------------------------------------------
@@ -171,7 +298,8 @@ def test_a_merge_waits_until_the_required_checks_pass(make, project):
     host = Host(project, {"headRefOid": "0" * 40}, {"mergeStateStatus": "UNKNOWN"}, BLOCKED, BLOCKED, {}, checks=[check("pending")])
     mod = make(auto=True, host=host)
     mod.cmd_merge(mod.load("001-a"))
-    assert project.job("001-a")["stage"] == "merged" and host.polls == 5 and mod.clock[0] == 4 * mod.POLL_SECONDS
+    quiet = mod.QUIET_SECONDS // mod.POLL_SECONDS
+    assert project.job("001-a")["stage"] == "merged" and host.polls == 5 + quiet and mod.clock[0] == (4 + quiet) * mod.POLL_SECONDS
 
 
 def test_a_required_check_that_has_not_started_is_waited_for(make, project):
@@ -181,11 +309,35 @@ def test_a_required_check_that_has_not_started_is_waited_for(make, project):
     assert project.job("001-a")["stage"] == "merged"
 
 
-def test_checks_nobody_requires_never_hold_a_merge(make, project):
-    host = Host(project, {"mergeStateStatus": "UNSTABLE"})
+def test_checks_nobody_requires_never_hold_a_persons_merge(make, project):
+    host = Host(project, {"mergeStateStatus": "UNSTABLE"}, every=[[check("fail")]])
+    mod = make(auto=False, stage="awaiting-merge", host=host)
+    mod.cmd_merge(mod.load("001-a"), asked=True)
+    assert project.job("001-a")["stage"] == "merged" and host.polls == 1
+
+
+def test_the_factorys_own_merge_waits_for_checks_nobody_requires(make, project):
+    late = [[], [check("pass", "a"), check("pending", "b")], [check("pass", "a"), check("skipping", "b")]]
+    host = Host(project, {"mergeStateStatus": "UNSTABLE"}, every=late)  # the first look comes before GitHub shows any
     mod = make(auto=True, host=host)
     mod.cmd_merge(mod.load("001-a"))
-    assert project.job("001-a")["stage"] == "merged" and host.polls == 1
+    assert project.job("001-a")["stage"] == "merged" and mod.clock[0] == 2 * mod.POLL_SECONDS + mod.QUIET_SECONDS
+
+
+def test_a_red_check_nobody_requires_goes_back_to_the_builder(make, project):
+    mod = make(auto=True, host=Host(project, {"mergeStateStatus": "UNSTABLE"}, every=[[check("pending")], [check("fail", "e2e")]]))
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "build" and mod.H.merges() == []
+    assert "- e2e: https://ci/1" in (project.jobs / "001-a" / "round-1" / "merge-failed.md").read_text()
+
+
+@pytest.mark.parametrize("bucket, why", [("cancel", "A check was cancelled: test"), ("pending", "still running: test")])
+def test_a_check_nobody_requires_that_gives_no_answer_leaves_the_merge_to_a_person(make, project, bucket, why):
+    mod = make(auto=True, host=Host(project, every=[[check(bucket)]]))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, why) and mod.H.merges() == []
+    mod.cmd_merge(mod.load("001-a"), asked=True)
+    assert project.job("001-a")["stage"] == "merged"
 
 
 def test_a_red_required_check_goes_back_to_the_builder(make, project):
@@ -232,7 +384,8 @@ def test_a_base_that_moves_while_the_checks_run_is_caught_up_with_and_tested_aga
     mod = make(auto=True, host=Host(project, move))
     mod.cmd_merge(mod.load("001-a"))
     ((_, _, _, head),) = mod.H.merges()
-    assert "moved.txt" in git(project.path, "ls-tree", "--name-only", head).split() and mod.H.polls == 2
+    assert "moved.txt" in git(project.path, "ls-tree", "--name-only", head).split()
+    assert mod.H.polls == 2 * (1 + mod.QUIET_SECONDS // mod.POLL_SECONDS)
 
 
 def test_a_base_that_moves_every_time_goes_to_a_person(make, project):
@@ -304,7 +457,7 @@ def test_other_commands_can_read_the_job_during_the_wait(make, project):
 
     mod = make(auto=True, host=Host(project, look))
     mod.cmd_merge(mod.load("001-a"))
-    assert seen == [0] and project.job("001-a")["stage"] == "merged"
+    assert seen and not any(seen) and project.job("001-a")["stage"] == "merged"
 
 
 def test_a_merge_named_by_its_issue_number_holds_no_other_job(make, project):
@@ -327,3 +480,36 @@ def test_required_checks_reads_what_gh_says(project, monkeypatch):
     monkeypatch.setattr(tracker, "run", lambda *a, **k: R(1, err="HTTP 502"))
     with pytest.raises(common.Refused, match="502"):
         host.required_checks(5)
+
+
+def run_of(path, n, conclusion, name="CI"):
+    return {"path": path, "run_number": n, "conclusion": conclusion, "status": "completed" if conclusion else "queued",
+            "name": name, "html_url": f"https://ci/{n}"}
+
+
+CI = ".github/workflows/ci.yml"
+
+
+@pytest.mark.parametrize("runs, red", [
+    ([], []),
+    ([run_of(CI, 3, "success"), run_of(CI, 2, "failure")], []),
+    ([run_of(CI, 2, "success"), run_of(CI, 3, "failure")], ["https://ci/3"]),
+    ([run_of(CI, 5, None), run_of(CI, 4, "cancelled"), run_of(CI, 3, "timed_out")], ["https://ci/3"]),  # nothing has said it is fixed
+    ([run_of(CI, 5, None), run_of(CI, 4, "success")], []),  # a run still going pauses nothing
+    ([run_of(CI, 9, "success"), run_of("dynamic/pages", 3, "failure"), run_of(".github/workflows/gone.yml", 3, "failure")], []),
+])
+def test_the_base_is_red_when_the_last_finished_run_of_a_workflow_it_has_failed(project, monkeypatch, runs, red):
+    project.push_to_main(CI)
+    git(project.path, "fetch", "-q", "origin")
+    host = tracker.GitHubHost(project.path)
+    asked = []
+    monkeypatch.setattr(host, "gh_json", lambda *a: asked.append(a) or {"workflow_runs": runs})
+    assert [r["link"] for r in host.red_runs("release/1", "origin/main")] == red
+    assert "branch=release%2F1&event=push" in asked[0][1]
+
+
+def test_an_answer_that_is_no_list_of_runs_is_refused(project, monkeypatch):
+    host = tracker.GitHubHost(project.path)
+    monkeypatch.setattr(host, "gh_json", lambda *a: {"message": "Not Found"})
+    with pytest.raises(common.Refused, match="list of runs"):
+        host.red_runs("main", "origin/main")

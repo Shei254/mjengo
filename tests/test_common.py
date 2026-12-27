@@ -77,6 +77,15 @@ def test_path_matches_star_crosses_slashes_and_trailing_slash_means_under():
     assert common.path_matches("a/b/c.txt", ["a/"])
     assert not common.path_matches("b/c.txt", ["a/", "a/*"])
     assert common.path_matches(".factory/config.json", [".factory/config.json"])
+    assert common.path_matches("services/a/src/db/migration/V1.sql", ["services/*/db/migration/"])
+    assert not common.path_matches("services/a/db/migrations.sql", ["services/*/db/migration/"])
+
+
+@pytest.mark.parametrize("pattern", ["services/pricing", "services/pricing/", "./services/pricing/", "/services/pricing", " services/pricing/ ", "services/pri*"])
+def test_a_held_folder_is_held_however_it_is_written(pattern):
+    held = common.held_patterns(common.merge_config({"merge": {"held_paths": [pattern]}}))
+    assert common.path_matches("services/pricing/src/Quote.java", held) and common.path_matches(".factory/config.json", held)
+    assert not common.path_matches("services/dispatch/a.java", held)
 
 
 def test_brackets_name_a_file_and_still_work_as_a_pattern():

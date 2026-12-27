@@ -323,6 +323,36 @@ def base_branch(repo):
     return (cur or "main"), [f"current branch {cur}" if cur else "no branch found: default"]
 
 
+# Folders and files whose changes a person should see before they merge: what can't be taken back, or costs most when wrong.
+HOLD = [
+    ("database migrations", r"migrations?|migrate"),
+    ("access and identity", r"auth|authn|authz|authentication|authorization|oauth|identity|iam|security|permissions?|sessions?|accounts?"),
+    ("money", r"payments?|billing|pricing|payouts?|checkout|invoic(e|es|ing)|wallets?"),
+    ("deploy and hosting", r"deploy(ment)?s?|infra(structure)?|terraform|k8s|kubernetes|helm|ansible|docker"),
+]
+HOLD_FILES = r"(Dockerfile.*|(docker-)?compose.*\.ya?ml|fly\.toml|vercel\.json|netlify\.toml|render\.ya?ml|firestore\.rules|storage\.rules)"
+NOT_CODE = r"tests?|__tests__|spec|e2e|fixtures?|mocks?|docs?|examples?|node_modules|vendor|dist|build"
+
+
+def held_paths(repo):
+    """[(glob, why)] of what auto-merge should leave to a person, from the names of the tracked folders and files. A name proves
+    little, so `/factory init` shows the list and the user corrects it."""
+    found = {}
+    for f in git_out(repo, "-c", "core.quotePath=false", "ls-files").splitlines():
+        parts = f.split("/")
+        if any(re.fullmatch(NOT_CODE, d, re.I) or (d.startswith(".") and d != ".github") for d in parts[:-1]):
+            continue
+        if f.startswith(".github/workflows/"):
+            found[".github/workflows/"] = "CI and what it deploys"
+            continue
+        why = next(((i, w) for i, d in enumerate(parts[:-1]) for w, name in HOLD if re.fullmatch(name, d, re.I)), None)
+        if why:
+            found.setdefault("/".join(parts[:why[0] + 1]) + "/", why[1])
+        elif re.fullmatch(HOLD_FILES, parts[-1]):
+            found[f] = "deploy and hosting"
+    return sorted(found.items())
+
+
 def screenshot_tool(repo, stacks):
     """(tool, command) for a screenshot tool the project already has: Playwright, the Storybook test-runner, Cypress.
     The command is a proposal the user confirms; nothing here runs it."""
@@ -424,12 +454,14 @@ def detect(repo):
              and (repo / s["dir"] / "node_modules").is_dir()]
     known_hosts = known_host_names()
     cpus = os.cpu_count() or 2
+    hold = held_paths(repo)
     proposal = {
         "base_branch": base, "label": "factory", "tracker": tracker, "code_host": code_host,
         "checks": commands, "targets": [{k: t[k] for k in ("name", "match", "command")} for t in targets],
         "screens": {"has_screens": has_screens, "command": shot, "reference": reference},
         "runner": "local", "hosts": known_hosts, "isolate": isolate,
-        "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3, "merge_auto": False,
+        "concurrency": 1 if cpus <= 2 else 2, "max_rounds": 3, "merge_auto": True,
+        "held_paths": [path for path, _ in hold],
         "context_files": context or ["AGENTS.md", "CLAUDE.md"], "worktree_link": links, "companions": False,
     }
     evidence["runner"] = ["local is the default: bash in the worktree behind the machine-wide test queue",
@@ -439,7 +471,9 @@ def detect(repo):
     evidence["concurrency"] = [f"{cpus} CPUs here"]
     evidence["companions"] = ["off until you say yes: the companion plugin is optional (docs/companions.md)"]
     evidence["max_rounds"] = ["the plugin's default"]
-    evidence["merge_auto"] = ["off until you say yes: an approved job waits for you to merge it"]
+    evidence["merge_auto"] = ["the factory merges what every suite, reviewer and check passes; what changes a held path waits for you"]
+    evidence["held_paths"] = [f"{path}: {why}" for path, why in hold] or [
+        "nothing found by name: ask which folders hold access, money, personal data, migrations and deploys"]
     evidence["worktree_link"] = [f"{l} exists" for l in links] or ["no dependency folders to link"]
     return {"proposal": proposal, "evidence": evidence,
             "stacks": [{"kind": s["kind"], "dir": s["dir"] or ".", "evidence": s["evidence"]} for s in stacks],
