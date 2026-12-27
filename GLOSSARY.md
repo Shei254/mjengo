@@ -62,8 +62,14 @@ _Avoid_: external user, contributor
 **Orchestrator**: the Claude Code session that runs the `factory` skill: it takes triggers, spawns the agents and calls the
 scripts. It is not the host scheduler, which only hands out slots on hosts.
 
-**Observability platform**: where a person sees what happened inside the jobs. mjengo's is the read-only dashboard
+**Observability platform**: where a person sees what happened inside the jobs. mjengo's is the dashboard
 (`factory-dashboard`) and the job folder's files.
+
+**Question**: what a waiting job asks a person, with choices of which one is recommended, or something only a person can look at. The approver's
+choices also say whether they need a change to the branch.
+
+**Answers**: what a person chose or wrote on the dashboard for all the **Questions** of a job at once. They send the job on, but never merge it.
+_Avoid_: approval; feedback (which is what a person tells the factory to change)
 
 **Spec**: the issue's tickets as one buildable document, `spec.md`, ending with the list of files the job changes. Also a
 parent issue of at most `max_tickets` tickets that is labeled for the factory.

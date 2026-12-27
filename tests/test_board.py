@@ -180,9 +180,25 @@ def test_an_approved_job_says_what_the_factory_could_not_check_and_how_to_merge(
 def test_a_stopped_job_offers_the_merge_only_when_the_approver_left_a_commit(job):
     steps = [("approve", 1, 0), ("needs-human", 1, 5)]
     n = job("needs-human", steps, {"decision.md": "ESCALATE\n\n## Why\nToo risky.\n\nAsk legal.\n"}, round=1).needs()
-    assert n["why"] == ["Too risky.", "Ask legal."] and [d.get("say") for d in n["do"]] == ["/factory #1: "]
+    assert n["ask"]["text"] == "## Why\nToo risky.\n\nAsk legal." and n["why"] == n["do"] == [] and not n["ask"]["mergeable"]
     n = job("needs-human", steps, {"decision.md": "ESCALATE\nHead: abcdef1\n\n## Why\nToo risky.\n"}, round=1).needs()
-    assert [d.get("say") for d in n["do"]] == ["/factory merge 1", "/factory #1: "]
+    assert [d.get("say") for d in n["do"]] == ["/factory merge 1"] and n["ask"]["mergeable"]
+
+
+def test_a_stopped_job_shows_why_and_then_its_questions(job):
+    text = "ESCALATE\nHead: abcdef1\n\n## Why\nIt touches sign-in.\n\n## For the human\n1. **Is this the access you want?**\n   - Yes (recommended): as the ticket says.\n   - Staff only (needs a change).\n"
+    files = {"decision.md": text, "build.md": "STATUS: READY\n\n## Acceptance criteria\n1. [ ] on a phone\n"}
+    n = job("needs-human", [("needs-human", 1, 5)], files, round=1).needs()
+    assert n["why"] == ["It touches sign-in."] and n["check"] == ["on a phone"] and n["ask"]["questions"][0]["title"] == "Is this the access you want?"
+    files["decision.md"] = text + "2. [ ] **Look at it on a phone.**\n"  # the approver asks for it itself
+    assert job("needs-human", [("needs-human", 1, 5)], files, round=1).needs()["check"] == []
+
+
+def test_after_answers_without_a_change_only_the_merge_is_left(job):
+    files = {"decision.md": "ESCALATE\nHead: abcdef1\n\n## Summary\n- Good.\n", "build.md": "STATUS: READY\n\n## Acceptance criteria\n1. [ ] on a phone\n"}
+    j = job("awaiting-merge", [("needs-human", 1, 5), ("awaiting-merge", 1, 9)], files, round=1)
+    assert j.needs()["what"].startswith("Your answers ask for no change.") and j.needs()["check"] == [] and j.needs()["do"] == [{"say": "/factory merge 1"}]
+    assert j.sentence().startswith("Your answers ask for no change.")
 
 
 def test_a_reason_is_shown_whole_with_its_paragraphs_and_steps():
@@ -191,10 +207,10 @@ def test_a_reason_is_shown_whole_with_its_paragraphs_and_steps():
     assert board.blocks("") == [] and board.blocks("- a\n- b") == ["a", "b"]
 
 
-def test_a_question_is_shown_with_the_issue_to_answer_on(job):
+def test_a_question_is_shown_with_its_issue(job):
     files = {"intake.md": "DECISION: NEEDS-INFO\n\n## Questions\n1. Which one?\n"}
     n = job("needs-info", [("needs-info", 0, 0)], files, issue_url="https://example.com/1").needs()
-    assert n["why"] == ["Which one?"] and n["do"][0] == {"open": "https://example.com/1", "label": "Issue #1"}
+    assert [q["title"] for q in n["ask"]["questions"]] == ["Which one?"] and n["do"] == [{"open": "https://example.com/1", "label": "Issue #1"}]
 
 
 # ---- the job's page ------------------------------------------------------------------------------------------------

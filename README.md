@@ -24,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.6.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.7.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
@@ -94,10 +94,14 @@ The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factor
 
 ### Watch it
 
-`factory-dashboard` serves a read-only page on http://127.0.0.1:8010 (`dashboard.port` changes the port). It shows what needs you, where
+`factory-dashboard` serves a page on http://127.0.0.1:8010 (`dashboard.port` changes the port). It shows what needs you, where
 each job stands, and what is up next. A job's own page tells what happened in it, who worked when and what it cost.
 
-![The dashboard: three jobs that need a person, and each job on the line of steps from intake to merge](docs/dashboard.png)
+![The dashboard: a job to merge, a job whose three questions are answered on the page, and each job as a row of eight steps from intake to merge](docs/dashboard.png)
+
+When a job has a question, you answer it there: each has its choices, the one the agent recommends and why, and a box for your own words. If a Claude
+session is running the factory, it picks the answers up by itself. Otherwise they wait for your next `/factory run`. When your answers change nothing, the job is
+ready to merge without another build. The merge itself stays a command that you type: `/factory merge <n>`.
 
 The Tests view shows what runs and waits on this machine, marks a run that is slow against its own history or may hang, and lists the
 slowest checks and test files.

@@ -79,6 +79,12 @@ def test_path_matches_star_crosses_slashes_and_trailing_slash_means_under():
     assert common.path_matches(".factory/config.json", [".factory/config.json"])
 
 
+def test_brackets_name_a_file_and_still_work_as_a_pattern():
+    assert common.path_matches("app/trips/[tripId].tsx", ["app/trips/[tripId].tsx"])
+    assert common.path_matches("app/[shop]/[id]/page.tsx", ["app/[shop]/*"]) and common.path_matches("a/x.ts", ["a/*.[jt]s"])
+    assert not common.path_matches("app/trips/[other].tsx", ["app/trips/[tripId].tsx"])
+
+
 def test_git_helper_sanity(project):
     assert git(project.path, "rev-parse", "--abbrev-ref", "HEAD") == "main"
     assert json.loads(json.dumps(common.DEFAULTS))["max_rounds"] == 3

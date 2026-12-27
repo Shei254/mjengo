@@ -116,7 +116,7 @@ def test_an_outsiders_answer_waits_for_a_person_and_then_the_job_goes_on(github,
     mod.cmd_create("7")
     (job,) = mod.all_jobs()
     capsys.readouterr()
-    (project.jobs / job["id"] / "intake.md").write_text("DECISION: NEEDS-INFO\n\nWhich?\n")
+    (project.jobs / job["id"] / "intake.md").write_text("DECISION: NEEDS-INFO\n\n1. **Which?**\n   - Blue (recommended): x\n   - Red: y\n")
     mod.save(mod.advance(job, "needs-info"))
     state = json.loads((d / "state.json").read_text())
     state["issue"]["comments"] = [
@@ -133,7 +133,7 @@ def test_an_outsiders_answer_waits_for_a_person_and_then_the_job_goes_on(github,
     edits = [c[3:] for c in gh_calls(d) if c[:2] == ["issue", "edit"]][-2:]
     assert edits == [["--remove-label", "factory"], ["--add-label", "factory"]]
     assert "approved as it is now" in capsys.readouterr().out
-    (project.jobs / job["id"] / "intake.md").write_text("DECISION: NEEDS-INFO\n\nWhich?\n")
+    (project.jobs / job["id"] / "intake.md").write_text("DECISION: NEEDS-INFO\n\n1. **Which?**\n   - Blue (recommended): x\n   - Red: y\n")
     mod.save(mod.advance(mod.load(job["id"]), "intake"))
     text = (project.jobs / job["id"] / "issue.md").read_text()
     assert "### @alice" in text and "The blue one." in text and "### factory" in text and text.count("### factory") == 1

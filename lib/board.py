@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import common
+import questions
 import repeats
 
 STEPS = ["intake", "spec", "build", "gate", "review", "full", "approve", "merge"]
@@ -401,7 +402,7 @@ class Job:
         if step == "approve":
             return "The approver is reading the whole change against the spec."
         if step == "awaiting-merge":
-            return "Approved. It waits for you to merge it."
+            return "Your answers ask for no change. It waits for you to merge it." if self.settled() else "Approved. It waits for you to merge it."
         if step == "merging":
             run = self.running_checks()
             done = self._progress(run) if run else ""
@@ -460,25 +461,37 @@ class Job:
         """Acceptance criteria build.md leaves open: what the factory could not check itself."""
         return [i[3:].strip() for i in items(section(self.text("build.md"), "Acceptance criteria")) if i.startswith("[ ]")]
 
+    def settled(self):
+        """True when the approver asked, and a person's answers on the dashboard sent the job on to its merge."""
+        return self.stage == "awaiting-merge" and self.text("decision.md").startswith("ESCALATE")
+
+    def ask(self):
+        """What the page can take an answer to (questions.asked), with "given": the answers that wait for the factory, or None."""
+        ask = questions.asked(self.dir, self.stage)
+        return {**ask, "given": questions.pending(self.dir, self.stage)} if ask else None
+
     def needs(self):
-        """{"what", "why": [text], "file": where the rest of it is, "check": [text], "do": [{"say"} or {"open", "label"}]}, or None when
-        it needs nobody."""
+        """{"what", "why": [text], "file": where the rest of it is, "check": [text], "do": [{"say"} or {"open", "label"}], "ask"}, or None
+        when it needs nobody."""
         link = {"open": self.data["pr_url"], "label": f"Pull request #{self.data['pr']}"} if self.data.get("pr") else None
         issue = {"open": self.data["issue_url"], "label": f"Issue #{self.issue}"} if self.data.get("issue_url") else None
         if self.stage == "awaiting-merge":
-            return {"what": "Approved. Merge it when you're ready.", "why": items(section(self.text("decision.md"), "Summary"))[:3],
-                    "file": "decision.md", "check": self.unchecked(), "do": [d for d in ({"say": f"/factory merge {self.issue}"}, link) if d]}
+            settled = self.settled()
+            return {"what": "Your answers ask for no change. Merge it when you're ready." if settled else "Approved. Merge it when you're ready.",
+                    "why": items(section(self.text("decision.md"), "Summary"))[:3],
+                    "file": "decision.md", "check": [] if settled else self.unchecked(), "do": [d for d in ({"say": f"/factory merge {self.issue}"}, link) if d]}
         if self.stage == "needs-human":
-            text = self.text("decision.md")
-            why = section(text, "Why") or "\n".join(text.splitlines()[1:])
-            can = [{"say": f"/factory merge {self.issue}"}] if re.search(r"^Head:\s*[0-9a-f]{7,}", text, re.M) else []
-            return {"what": "It needs your decision.", "why": blocks(why)[:5], "file": "decision.md" if text else None,
-                    "check": self.unchecked() if can else [], "do": [*can, {"say": f"/factory #{self.issue}: ", "label": "Tell it what to change"},
-                                                                      *([link] if link else [])]}
+            text, ask = self.text("decision.md"), self.ask()
+            can = [{"say": f"/factory merge {self.issue}", "label": "Or merge it as it is"}] if ask and ask["mergeable"] else []
+            looks = ask and any(q["check"] for q in ask["questions"])  # then its own questions say what to look at
+            return {"what": "It needs your decision.", "file": "decision.md" if text else None, "ask": ask,
+                    "why": blocks(section(text, "Why"))[:5] if section(text, "For the human") else [],  # without that section the question holds the reason
+                    "check": self.unchecked() if can and not looks else [],
+                    "do": [*can, *([] if ask else [{"say": f"/factory #{self.issue}: ", "label": "Tell it what to change"}]), *([link] if link else [])]}
         if self.stage == "needs-info":
-            asked = self.text("author-questions.md") or section(self.text("intake.md"), "Questions")
-            return {"what": "It asked a question. Answer on the issue.", "why": items(asked) or [asked.strip()], "check": [],
-                    "do": [d for d in (issue, {"say": "/factory run", "label": "Then go on"}) if d]}
+            ask = self.ask()
+            return {"what": "It asked a question.", "why": [], "check": [], "ask": ask,
+                    "do": [d for d in (issue, None if ask else {"say": "/factory run", "label": "Then go on"}) if d]}
         if self.quiet():
             return {"what": f"No sign of work since {clock(self.last_sign())}.", "check": [],
                     "why": ["If the Claude session that runs the factory was closed, this job waits for a new one."],
@@ -717,7 +730,7 @@ class Job:
         return {"title": "Waited for you to merge" if v["to"] else "Waits for you to merge"}
 
     def _told_needs_human(self, v):
-        return {"title": "Waited for your decision" if v["to"] else "Waits for your decision", "files": self._have("decision.md")}
+        return {"title": "Waited for your decision" if v["to"] else "Waits for your decision", "files": self._have("decision.md", *sorted(p.name for p in self.dir.glob("answers-*.md")))}
 
     def _told_needs_info(self, v):
         return {"title": "Waited for an answer on the issue" if v["to"] else "Waits for an answer on the issue"}

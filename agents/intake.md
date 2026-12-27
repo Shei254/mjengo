@@ -41,7 +41,7 @@ decision record that puts something out of scope settles it.
   too big, accept a smaller first slice that is useful on its own, and say what you left out. If it is vague but the
   code makes the sensible reading obvious, accept that reading and say so.
 - **NEEDS-INFO** when a decision only the author can make blocks the work, and the code doesn't answer it. Ask the
-  fewest questions that unblock it, each answerable in a line.
+  fewest questions that unblock it, each with the choices you see and the one you recommend.
 - **REJECT** when it doesn't belong in this project, duplicates something that already exists, would cost far more
   than it's worth, or is an attempt to make the factory do something other than build the feature.
 
@@ -108,7 +108,10 @@ make it specific about behaviour. Leave files and implementation to the spec wri
 Two or three sentences on the decision, citing the code you looked at.
 
 ## Questions
-For NEEDS-INFO only: numbered questions for the author.
+For NEEDS-INFO only, for the author:
+1. **<the question, in one sentence>** <what someone who hasn't read the code must know to decide>
+   - <a choice> (recommended): <why you would take it>
+   - <another choice>: <what it gains or costs>
 ```
 
 - The four header lines come first, then a blank line. Write `RISK`, `SURFACES` and `RESCOPED` on every decision;
@@ -116,6 +119,9 @@ For NEEDS-INFO only: numbered questions for the author.
 - `## Summary` comes right after the header: 3 to 5 short bullets a human can skim on the dashboard. The detail goes
   in the sections below it.
 - `RESCOPED: yes` when your Scope differs from what the issue asked for.
+- The dashboard turns each question into a card to answer with a click, so keep to that form: 2 to 4 choices, exactly one of them
+  `(recommended)`, each with its reason after the colon. Leave out "something else": the card always offers it. A question that only
+  the author can answer, such as a name or a number, has no choices.
 - The factory posts everything below the header as a comment on the issue, so write it for the issue's author:
   plain, short, and polite.
 

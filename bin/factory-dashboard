@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The factory's dashboard server: serves dashboard.html, the job folders, /api/state and /api/job/<id> (read-only).
+"""The factory's dashboard server: serves dashboard.html, the job folders, /api/state and /api/job/<id>, and takes a person's answers.
 
 Usage:
   factory-dashboard [--port N]      N defaults to dashboard.port in .factory/config.json (8010)
@@ -13,6 +13,9 @@ and kept for a few seconds:
             background and kept for two minutes
 One broken section never blanks the page. /api/job/<id> is one job's history, agents, worker tasks and files. /api/tests is what the
 Tests view adds: the project's slowest commands and test files, and the latest runs on this machine (lib/testruns.py).
+
+The one thing the page can change: POST /api/job/<id>/answer keeps the answers to a waiting job's questions as answers.json in its folder
+(lib/questions.py). The server runs nothing for them; `factory-job answer` acts on them, in the person's own Claude session.
 Never sent: tokens, keys, or what agents wrote to each other. The job folders' files are served as they are.
 """
 
@@ -20,6 +23,7 @@ import argparse
 import html
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -32,6 +36,7 @@ PLUGIN = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().p
 sys.path.insert(0, str(PLUGIN / "lib"))
 import board  # noqa: E402
 import common  # noqa: E402
+import questions  # noqa: E402
 import taskqueue  # noqa: E402
 import testqueue  # noqa: E402
 import testruns  # noqa: E402
@@ -222,6 +227,7 @@ def state():
     jobs = values["jobs"] if isinstance(values.get("jobs"), list) else []
     busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} for j in jobs)
     return {"at": time.time(), "project": REPO.name, "label": CONFIG["labels"]["queue"], "places": CONFIG["concurrency"], "busy": busy,
+            "listening": questions.listening(JOBS),
             "steps": board.steps(CONFIG, common.code_host_type(CONFIG, REPO) == "github"), **values}
 
 
@@ -230,13 +236,32 @@ def job_detail(job_id):
     return {"at": time.time(), **view(jobs[job_id], jobs).detail()} if job_id in jobs else None
 
 
+def keep_answers(job_id, body):
+    """(HTTP status, what to tell the person). Answers to a question the job no longer asks are refused, not kept for later."""
+    job = read_jobs().get(job_id)
+    if not job:
+        return 404, "There is no such job."
+    ask = questions.asked(JOBS / job_id, job["stage"])
+    if not ask or body.get("asked") != ask["id"]:
+        return 409, "The job has moved on, and no longer asks this."
+    try:
+        questions.save(JOBS / job_id, ask, body.get("answers"))
+    except common.Refused as e:
+        return 400, f"Not sent: {e}."
+    SECTIONS["jobs"].at = 0  # the page asks again at once
+    return 200, "Kept."
+
+
 # ---- http ---------------------------------------------------------------------------------------------------------
 
 TYPES = {".html": "text/html", ".json": "application/json", ".md": "text/markdown", ".jsonl": "text/plain",
          ".log": "text/plain", ".txt": "text/plain"}
 # The page is one file and talks to this server only. A job's files hold other people's text: nothing in them may run.
-PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 FILE_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
+
+
+MAX_BODY = 200_000
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -256,13 +281,39 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def asked_here(self):
+        """False for a page on another origin that rebinds its name to this address to read the job files."""
+        return (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]") in ("127.0.0.1", "localhost", "::1")
+
+    def do_POST(self):
+        # Only the page itself may answer. A browser names the page that asks in Origin and lets no page change it: another site has its own, and a
+        # job's file, which is served sandboxed, has "null". JSON makes the browser ask first, and this server never says yes to another origin.
+        if not self.asked_here() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+            return self.send(403, "forbidden", "text/plain")
+        found = re.fullmatch(r"/api/job/([^/]+)/answer", unquote(urlparse(self.path).path))
+        if not found:
+            return self.send(404, "not found", "text/plain")
+        if (self.headers.get("Content-Type") or "").partition(";")[0].strip() != "application/json":
+            return self.send(415, "send JSON", "text/plain")
+        length = self.headers.get("Content-Length") or ""
+        if not length.isdigit() or int(length) > MAX_BODY:
+            return self.send(413, "too long", "text/plain")
+        try:
+            body = json.loads(self.rfile.read(int(length)))
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return self.send(400, "not an answer", "text/plain")
+        self.send(*keep_answers(found.group(1), body), "text/plain")
+
     def do_GET(self):
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
-        if host not in ("127.0.0.1", "localhost", "::1"):  # a page on another origin can't read job files by rebinding
+        if not self.asked_here():
             return self.send(403, b"forbidden", "text/plain")
         path = unquote(urlparse(self.path).path)
         if path in ("/", "/dashboard.html"):
             return self.send(200, (PLUGIN / "dashboard" / "dashboard.html").read_bytes(), "text/html", PAGE_POLICY)
+        if path == "/fonts/archivo.woff2":
+            return self.send(200, (PLUGIN / "dashboard" / "fonts" / "archivo.woff2").read_bytes(), "font/woff2")
         if path == "/api/state":
             return self.send(200, json.dumps(state()), "application/json")
         if path == "/api/tests":
@@ -293,7 +344,7 @@ def main():
         setup()
     except common.Refused as e:
         sys.exit(f"factory-dashboard: {e}")
-    ap = argparse.ArgumentParser(description="The factory's dashboard (read-only).")
+    ap = argparse.ArgumentParser(description="The factory's dashboard.")
     ap.add_argument("--port", type=int, default=CONFIG["dashboard"]["port"])
     args = ap.parse_args()
     try:

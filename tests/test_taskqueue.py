@@ -507,7 +507,8 @@ def test_tasks_of_one_job_that_share_a_file_run_in_order_and_the_rest_start_at_o
 @pytest.mark.parametrize("one,two,together", [
     ("src/a.py", "src/a.py", True), ("src/", "src/deep/x.py", True), ("src/*.py", "src/x.py", True),
     ("src/**/*.ts", "src/app/*.ts", True), ("src/a.py", "src/b.py", False), ("docs/", "src/x.py", False),
-    ("src/a*", "tests/a*", False), ("*.md", "README.md", True)])
+    ("src/a*", "tests/a*", False), ("*.md", "README.md", True),
+    ("app/[id].tsx", "app/[id].tsx", True), ("app/[id].tsx", "app/[id]/notes.tsx", False), ("app/[id]/", "app/[id]/x.tsx", True), ("app/[id]/*", "app/[id]/a*", True)])
 def test_which_allowed_paths_overlap(one, two, together):
     assert Q.overlap(one, two) is together and Q.overlap(two, one) is together
 

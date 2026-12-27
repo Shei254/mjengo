@@ -199,7 +199,7 @@ def test_a_spec_that_hangs_on_an_unanswered_question_goes_to_the_author_and_back
     (job / "intake.md").write_text(INTAKE)
     assert project.run("factory-route", JOB).returncode == 0
     assert project.run("factory-job", "advance", JOB, "spec").returncode == 0
-    (job / "author-questions.md").write_text("How many days should we keep an event?\n")
+    (job / "author-questions.md").write_text("1. **How many days should we keep an event?**\n   - 30 (recommended): the shortest that works.\n   - 90: easier to look back.\n")
     early = project.run("factory-job", "advance", JOB, "needs-info")
     assert early.returncode == 1 and "research" in early.stderr  # facts are looked up first
     ask(project, job)

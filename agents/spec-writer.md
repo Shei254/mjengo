@@ -116,8 +116,17 @@ Unless `research.enabled` is false in the config, write `<job folder>/questions.
 - A job gets two passes in all, intake's included. Ask everything in one go. Never ask in a `Plan only` pass.
 
 When research is off, no pass is left or the answer is `NOT FOUND`, and the spec depends on it, write `<job folder>/author-questions.md` instead of the
-spec: the numbered questions for the issue's author, each answerable in a line, with what was looked for. Reply with one line,
-`QUESTIONS: <n>`: the job waits for the author. When the spec doesn't depend on it, go on and say so under Assumptions.
+spec, for the issue's author, in this form:
+
+```markdown
+1. **<the question, in one sentence>** <what someone who hasn't read the code must know to decide>
+   - <a choice> (recommended): <why you would take it>
+   - <another choice>: <what it gains or costs>
+```
+
+Say in the question what was looked for. The dashboard turns each one into a card to answer with a click: 2 to 4 choices, exactly one of them
+`(recommended)`, and no "something else", which the card always offers. A question that only the author can answer, such as a name or a number, has no
+choices. Reply with one line, `QUESTIONS: <n>`: the job waits for the author. When the spec doesn't depend on it, go on and say so under Assumptions.
 
 ## Rules
 
