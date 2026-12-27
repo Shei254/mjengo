@@ -52,7 +52,7 @@ def classify(command):
 
 
 def git_out(repo, *args):
-    res = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    res = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, errors="surrogateescape")
     return res.stdout.strip() if res.returncode == 0 else ""
 
 

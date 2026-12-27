@@ -334,3 +334,14 @@ def test_write_names_held_paths_that_match_no_file(tmp_path):
     out = subprocess.run([sys.executable, str(BIN / "factory-init"), "write"], cwd=repo, capture_output=True, text=True,
                          input=json.dumps({"merge_auto": True, "held_paths": ["src/auth", "src/uath/", "db/"]}))
     assert json.loads(out.stdout)["held_paths_without_files"] == ["src/uath/", "db/"], out.stderr
+
+
+def test_a_file_name_that_is_not_utf8_does_not_stop_init(tmp_path):
+    repo = make_repo(tmp_path, {"a.py": "x"})
+    open(os.path.join(os.fsencode(repo), b"caf\xe9.txt"), "w").close()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "latin1")
+    run = lambda *a, stdin=None: subprocess.run([sys.executable, str(BIN / "factory-init"), *a], cwd=repo, capture_output=True, text=True, input=stdin)
+    assert run("detect").returncode == 0
+    out = run("write", stdin=json.dumps({"merge_auto": True, "held_paths": ["db/"]}))
+    assert out.returncode == 0 and json.loads(out.stdout)["held_paths_without_files"] == ["db/"]

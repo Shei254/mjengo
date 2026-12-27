@@ -65,14 +65,18 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 ## Auto-merge
 
 With `merge.auto` true, `factory-job merge` merges a job that the approver approved, with nobody looking. It catches the branch up with the base, runs every suite
-again if the base moved, and waits until every check on the PR has been finished for a minute. A red check sends the job back to the builder.
+again if the base moved, and waits until every check on the PR has been finished for a minute. When no workflow has run for the commit although the project has some
+for pull requests, it gives them ten minutes to start. A red check sends the job back to the builder.
 
 It leaves the merge to a person, at `awaiting-merge` and with the reason on the PR, when:
 
-- the branch changes a file that matches `merge.held_paths`. A folder counts with or without a slash at its end. The comparison is the branch against the base it holds, so what the base brought in doesn't count.
+- the branch changes a file that matches `merge.held_paths`. A folder counts with or without a slash at its end, and `**/` also stands for no folder. The comparison is
+  the branch against the base it holds, so what the base brought in doesn't count. It is made again right before the merge, with the settings as they are then. A path
+  that could hold nothing, such as `db/{a,b}/` or `/`, stops every script with a message.
 - CI on the base is red: for some workflow, the last finished GitHub Actions run for a push to the base failed. Runs that are still going or were
-  cancelled don't count, and neither does a workflow the base no longer has. A base whose CI can't be read counts as red. CI that reports to GitHub in another way isn't seen.
-- a check that nobody requires was cancelled, or didn't finish within `merge.checks_minutes`.
+  cancelled don't count, except a failed one that is being run again. Neither does a workflow that is switched off, that the base no longer has, or that doesn't run for a
+  push. A base whose CI can't be read counts as red. CI that reports to GitHub in another way isn't seen.
+- a check that nobody requires was cancelled, or didn't finish within `merge.checks_minutes`, or GitHub calls the PR unstable without showing which check is to blame.
 
 ```json
 "merge": {

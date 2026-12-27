@@ -33,8 +33,8 @@ class FakeTracker:
     def pr_gate(self, n):
         return {"state": self._state, "headRefOid": self.head(), "mergeStateStatus": "CLEAN", "reviewDecision": ""}
 
-    def pr_checks(self, n):
-        return []
+    def all_checks(self, n, branch, head, ref):
+        return [], True
 
     def red_runs(self, base, ref):
         return []

@@ -22,6 +22,8 @@
 **Fixed**
 
 - A path setting that ends in `/` and holds a `*`, such as `services/*/migrations/`, matched nothing. In `protected_paths` it now protects what it says.
+- A commit that landed on a job's branch while its merge waited for its turn could be merged without a review.
+- `factory-job advance <job> merging` moved a job that waited for a person on to its merge, without anyone having asked.
 
 ## 0.7.0 (2026-12-27)
 

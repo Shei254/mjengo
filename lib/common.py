@@ -92,7 +92,8 @@ def plugin_bin():
 
 
 def run(cmd, cwd=None, check=True, input=None):
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, input=input)
+    # surrogateescape: git can name a file whose name isn't UTF-8, and that must not stop a command
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="surrogateescape", input=input)
     if check and res.returncode != 0:
         raise Refused(f"`{' '.join(map(str, cmd))}` failed: {(res.stderr or res.stdout).strip()}")
     return res
@@ -182,6 +183,10 @@ def problems(cfg):
     held = m.get("held_paths") if isinstance(m, dict) else None
     want(isinstance(held, list) and all(isinstance(p, str) and p.strip() for p in held),
          "merge.held_paths must be a list of globs, such as \"db/migrations/\"")
+    for p in held if isinstance(held, list) else ():
+        want(not isinstance(p, str) or not p.strip() or holdable(p),
+             f"merge.held_paths: {p!r} would hold nothing. Write a path from the project's root, one per entry, without {{a,b}}, !, .. or //; "
+             "\"*\" holds everything")
     # Unlike elsewhere, an unknown key stops the factory here: a misspelled held_paths would let every change merge by itself.
     for key in sorted(set(m) - set(DEFAULTS["merge"])) if isinstance(m, dict) else ():
         want(False, f"merge.{key} is not a setting; merge takes {', '.join(DEFAULTS['merge'])}")
@@ -285,11 +290,26 @@ def path_matches(path, patterns):
     return False
 
 
+def from_root(pattern):
+    """`./x` and `/x` are `x`."""
+    return re.sub(r"^(\./|/)+", "", pattern.strip())
+
+
+def holdable(pattern):
+    """False for a held path that could never match a file, or says something these globs don't have."""
+    p = from_root(pattern)
+    return p not in ("", ".") and not p.startswith("!") and not re.search(r"[{}\\]|//|(^|/)\.\.(/|$)", p)
+
+
 def held_patterns(cfg):
-    """What `merge.held_paths` holds, for `path_matches`. A folder counts with or without its slash, and `./x` or `/x` is `x`: a pattern
-    that silently holds nothing would let the change it was written for merge unseen. The settings file, where the list is, always counts."""
-    clean = [re.sub(r"^(\./|/)+", "", p.strip()) for p in cfg["merge"]["held_paths"]]
-    return [".factory/config.json", *(q for p in clean if p for q in (p, p.rstrip("/") + "/"))]
+    """What `merge.held_paths` holds, for `path_matches`. It errs towards holding, for a pattern that silently holds nothing would let the very
+    change it was written for merge unseen: a folder counts with or without its slash, also when git names it as one entry (a submodule, a
+    link), and `**/` stands for no folder too. The settings file, where the list is, always counts."""
+    out = [".factory/config.json"]
+    for p in map(from_root, cfg["merge"]["held_paths"]):
+        for q in {p, p.removeprefix("**/").replace("/**/", "/")}:
+            out += [q.rstrip("/"), q.rstrip("/") + "/"]
+    return out
 
 
 def origin_url(repo):

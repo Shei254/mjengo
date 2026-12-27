@@ -314,8 +314,10 @@ elif a[:2] == ["pr", "view"]:
     out({{f: values[f] for f in field.split(",")}})
 elif a[:2] == ["pr", "checks"]:
     print("no checks reported on the 'b' branch", file=sys.stderr); sys.exit(1)
-elif a[0] == "api" and "/actions/runs" in a[1]:
-    out({{"workflow_runs": s.get("runs", [])}})
+elif a[0] == "api" and "/actions/workflows?" in a[1]:
+    out({{"workflows": []}})
+elif a[0] == "api" and "/actions/runs?" in a[1]:
+    out({{"workflow_runs": []}})
 elif a[:2] == ["pr", "merge"]:
     s["pr_state"] = "MERGED"
     json.dump(s, open(d + "/state.json", "w"))

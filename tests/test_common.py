@@ -88,6 +88,18 @@ def test_a_held_folder_is_held_however_it_is_written(pattern):
     assert not common.path_matches("services/dispatch/a.java", held)
 
 
+@pytest.mark.parametrize("pattern, path", [
+    ("**/migrations/", "migrations/1.sql"), ("**/migrations/", "a/b/migrations/1.sql"), ("src/**/auth/", "src/auth/a.py"), ("*", "a/b.py"), ("infra/", "infra")])
+def test_a_held_pattern_errs_towards_holding(pattern, path):
+    assert common.path_matches(path, common.held_patterns({"merge": {"held_paths": [pattern]}}))
+
+
+@pytest.mark.parametrize("pattern", ["/", "./", ".", "db//migrations/", "db/{a,b}/", "!db/", "src/../db/", "..", "db\\migrations"])
+def test_a_held_path_that_would_hold_nothing_is_refused(pattern):
+    (problem,) = common.problems(common.merge_config({"merge": {"held_paths": ["src/", pattern]}}))
+    assert "would hold nothing" in problem
+
+
 def test_brackets_name_a_file_and_still_work_as_a_pattern():
     assert common.path_matches("app/trips/[tripId].tsx", ["app/trips/[tripId].tsx"])
     assert common.path_matches("app/[shop]/[id]/page.tsx", ["app/[shop]/*"]) and common.path_matches("a/x.ts", ["a/*.[jt]s"])

@@ -14,14 +14,17 @@ Only an agent, the approver, decided what needs a person, and no script held it 
 - **`/factory init` suggests auto-merge; the built-in default stays off.** The answer is written to the config either way. A project that
   never chose, set up by hand or before the question existed, keeps waiting for a person after an update.
 - **`merge.held_paths` always wait for a person**, whatever the approver decided. `factory-job` compares them with the branch's own changes,
-  new, moved and deleted files included. `.factory/config.json`, where the list is, is always one of them. Init proposes a list from folder names, and the person corrects it.
+  new, moved and deleted files included, and again right before the merge: catching up can carry a change into a file that the base has moved into a held folder.
+  `.factory/config.json`, where the list is, is always one of them. A pattern that could hold nothing is refused. Init proposes a list from folder names, and the person corrects it.
 - **The factory's own merge waits for every check on the PR**, required or not, until all have been finished for a minute, because GitHub shows a check
-  only once it starts. A red one goes to the builder. One that was cancelled or doesn't finish leaves the merge to a person.
+  only once it starts. For the same reason it also reads the workflow runs of the branch: one that ran for the commit before is still to come for this one. A red one goes to the builder. One that was cancelled or doesn't finish leaves the merge to a person.
 - **Nothing merges by itself on a red base.** A workflow counts as red when its last *finished* run for a push to the base failed. A run that is
   still going, or was cancelled, says nothing: every suite has just passed on the merged code, and waiting for each run would stall the factory. A base whose CI can't be read counts as red.
 - A job stopped by any of these goes to `awaiting-merge` with the reason, not to `needs-human`: nothing is wrong with it, and
   `/factory merge <n>` merges it. A person's merge is as it was: it waits only for what the repository requires.
 - **The queue label becomes the person's go-ahead.** With auto-merge on, the rule init writes for new tickets has Claude ask before it adds the label.
+- **Only `factory-job merge --asked` says that a person asked**, and only for the merge it starts. A plain `factory-job advance` can't, and a job that goes back to be built
+  needs a new request.
 - `merge` refuses a key it doesn't know, unlike the rest of the config: a misspelled `held_paths` would let everything through without a word.
 
 ## Considered Options

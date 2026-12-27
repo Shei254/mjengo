@@ -1,6 +1,7 @@
 """Who merges an approved job, and what a merge waits for on GitHub (ADR 0025)."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -14,20 +15,21 @@ from test_state_machine import FakeTracker, approval, commit
 
 class Host(FakeTracker):
     """GitHub's answers about one PR, one per poll; the last one stays. checks: the required ones; every: what each look at all of
-    them finds; red: what each look at the base's CI finds. Their last one stays too."""
+    them finds, late: CI may still have to start; red: what each look at the base's CI finds. Their last one stays too."""
 
-    def __init__(self, project, *answers, checks=(), every=(), red=()):
+    def __init__(self, project, *answers, checks=(), every=(), red=(), late=False):
         super().__init__(draft=True)
         self.repo, self.answers, self.checks, self.polls = project.path, list(answers) or [{}], list(checks), 0
-        self.every, self.red = list(every) or [[]], list(red) or [[]]
+        self.every, self.red, self.late = list(every) or [[]], list(red) or [[]], late
 
     @staticmethod
     def _next(answers):
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
         return answer() if callable(answer) else answer
 
-    def pr_checks(self, n):
-        return self._next(self.every)
+    def all_checks(self, n, branch, head, ref):
+        assert (branch, head, ref) == ("factory/001-a", self.head(), "origin/main")
+        return self._next(self.every), not self.late
 
     def red_runs(self, base, ref):
         assert (base, ref) == ("main", "origin/main")
@@ -259,11 +261,110 @@ def test_a_base_whose_ci_cannot_be_read_counts_as_red(make, project):
 def test_a_persons_merge_cut_short_goes_on_as_theirs(make, project):
     mod = make(auto=True, held=["work.txt"], host=Host(project, red=[CI_RED]))
     mod.cmd_merge(mod.load("001-a"))
-    job = mod.load("001-a")
-    job["merge_asked"] = True
-    mod.save(mod.advance(job, "merging"))  # they asked, and then the session ended
+    mod.save(mod.advance(mod.load("001-a"), "merging", asked=True))  # they asked, and then the session ended
     mod.cmd_merge(mod.load("001-a"))
     assert project.job("001-a")["stage"] == "merged"
+
+
+@pytest.mark.parametrize("stage", ["needs-human", "awaiting-merge"])
+def test_a_plain_advance_cannot_claim_that_a_person_asked(make, stage):
+    mod = make(auto=True, stage=stage)
+    with pytest.raises(mod.Refused, match="only when they ask"):
+        mod.advance(mod.load("001-a"), "merging")
+
+
+def test_a_persons_request_ends_with_the_merge_it_was_for(make, project):
+    host = Host(project, {"mergeStateStatus": "BLOCKED"}, checks=[check("fail")], red=[CI_RED])
+    mod = make(auto=True, stage="awaiting-merge", host=host)
+    mod.cmd_merge(mod.load("001-a"), asked=True)
+    job = mod.load("001-a")
+    assert job["stage"] == "build" and "merge_asked" not in job
+    job["stage"] = "approve"  # built again, and approved again
+    mod.save(mod.advance(job, "merging"))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "is red") and mod.H.merges() == []
+
+
+@pytest.mark.parametrize("stage", ["approve", "merging"])
+def test_a_person_can_ask_at_any_point_after_the_approval(make, project, stage):
+    mod = make(auto=True, stage=stage, held=["work.txt"], host=Host(project, red=[CI_RED]))
+    mod.cmd_merge(mod.load("001-a"), asked=True)
+    assert project.job("001-a")["stage"] == "merged"
+
+
+def test_a_change_the_base_moved_into_a_held_folder_is_held(make, project):
+    body = "".join(f"line {i}\n" for i in range(40))
+    project.push_to_main("src/foo/x.py", body)
+    mod = make(auto=True, held=["src/auth/"])
+    wt = project.job("001-a")["worktree"]
+    git(wt, "fetch", "-q", "origin")
+    git(wt, "merge", "-q", "--no-edit", "origin/main")
+    commit(wt, "src/foo/x.py", body.replace("line 20\n", "line 20, changed by the job\n"))
+    approval(project, project.job("001-a"), git(wt, "rev-parse", "HEAD"))
+    (project.other / "src" / "auth").mkdir()
+    git(project.other, "mv", "src/foo/x.py", "src/auth/x.py")
+    git(project.other, "commit", "-q", "-m", "move")
+    git(project.other, "push", "-q", "origin", "HEAD:main")
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "src/auth/x.py") and mod.H.merges() == []
+
+
+def test_a_commit_that_lands_while_the_merge_waits_for_its_turn_is_not_merged(make, project, monkeypatch):
+    mod = make(auto=True)
+    real = mod.synced_gate
+
+    def late(job, mode):
+        commit(job["worktree"], "late.txt")
+        return real(job, mode)
+
+    monkeypatch.setattr(mod, "synced_gate", late)
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "needs-human" and mod.H.merges() == []
+
+
+@pytest.mark.parametrize("change, why", [({"auto": False}, "merge.auto is off"), ({"held_paths": ["work.txt"]}, "held paths"),
+                                         ({"held_paths": 5}, "settings can't be read")])
+def test_settings_changed_during_the_wait_count(make, project, change, why):
+    path = project.path / ".factory" / "config.json"
+
+    def turn():
+        cfg = json.loads(path.read_text())
+        cfg["merge"].update(change)
+        path.write_text(json.dumps(cfg))
+        return {}
+
+    mod = make(auto=True, host=Host(project, turn))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, why) and mod.H.merges() == []
+
+
+@pytest.mark.parametrize("pattern", ["infra", "infra/"])
+def test_a_submodule_or_a_link_in_place_of_a_held_folder_is_held(make, project, pattern):
+    mod = make(auto=True, held=[pattern])
+    wt = Path(project.job("001-a")["worktree"])
+    start = git(wt, "rev-parse", "HEAD")
+    (wt / ".gitmodules").write_text('[submodule "infra"]\n\tpath = infra\n\turl = https://example.com/x\n\tignore = all\n')
+    git(wt, "add", ".gitmodules")
+    git(wt, "update-index", "--add", "--cacheinfo", f"160000,{start},infra")
+    git(wt, "commit", "-q", "-m", "submodule")
+    assert "infra" in mod.held(mod.load("001-a"))
+    git(wt, "reset", "-q", "--hard", start)
+    os.symlink("elsewhere", wt / "infra")
+    git(wt, "add", "infra")
+    git(wt, "commit", "-q", "-m", "link")
+    assert "infra" in mod.held(mod.load("001-a"))
+
+
+def test_a_file_name_that_is_not_utf8_is_held_and_stops_nothing(make, project):
+    mod = make(auto=True, held=["db/"])
+    wt = project.job("001-a")["worktree"]
+    os.mkdir(os.path.join(wt, "db"))
+    open(os.path.join(os.fsencode(wt), b"db/caf\xe9.sql"), "w").close()
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "latin1")
+    approval(project, project.job("001-a"), git(wt, "rev-parse", "HEAD"))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "db/caf")
 
 
 def test_a_merge_cut_short_waits_when_the_project_turned_auto_merge_off_meanwhile(make, project):
@@ -318,10 +419,30 @@ def test_checks_nobody_requires_never_hold_a_persons_merge(make, project):
 
 def test_the_factorys_own_merge_waits_for_checks_nobody_requires(make, project):
     late = [[], [check("pass", "a"), check("pending", "b")], [check("pass", "a"), check("skipping", "b")]]
-    host = Host(project, {"mergeStateStatus": "UNSTABLE"}, every=late)  # the first look comes before GitHub shows any
+    unstable = {"mergeStateStatus": "UNSTABLE"}
+    host = Host(project, unstable, unstable, {}, every=late)  # the first look comes before GitHub shows any
     mod = make(auto=True, host=host)
     mod.cmd_merge(mod.load("001-a"))
     assert project.job("001-a")["stage"] == "merged" and mod.clock[0] == 2 * mod.POLL_SECONDS + mod.QUIET_SECONDS
+
+
+def test_ci_that_may_still_have_to_start_gets_longer(make, project):
+    host = Host(project, late=True, every=[[]] * 20 + [[check("fail")]])  # nothing for five minutes, then a red one
+    mod = make(auto=True, host=host)
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "build" and mod.H.merges() == []
+
+
+def test_ci_that_never_starts_does_not_hold_the_merge_for_ever(make, project):
+    mod = make(auto=True, host=Host(project, late=True))  # its workflows are not meant for this change
+    mod.cmd_merge(mod.load("001-a"))
+    assert project.job("001-a")["stage"] == "merged" and mod.clock[0] == mod.SILENT_SECONDS
+
+
+def test_a_red_check_that_gh_does_not_show_is_not_taken_for_a_pass(make, project):
+    mod = make(auto=True, host=Host(project, {"mergeStateStatus": "UNSTABLE"}, every=[[check("pass")]]))
+    mod.cmd_merge(mod.load("001-a"))
+    assert waits(project, "doesn't show which") and mod.H.merges() == []
 
 
 def test_a_red_check_nobody_requires_goes_back_to_the_builder(make, project):
@@ -482,34 +603,90 @@ def test_required_checks_reads_what_gh_says(project, monkeypatch):
         host.required_checks(5)
 
 
-def run_of(path, n, conclusion, name="CI"):
-    return {"path": path, "run_number": n, "conclusion": conclusion, "status": "completed" if conclusion else "queued",
-            "name": name, "html_url": f"https://ci/{n}"}
-
-
 CI = ".github/workflows/ci.yml"
+OTHER = ".github/workflows/deploy.yml"
+
+
+def run_of(path, n, conclusion, **more):
+    return {"path": path, "run_number": n, "conclusion": conclusion, "status": "completed" if conclusion else "queued", "name": path.split("/")[-1],
+            "html_url": f"https://ci/{n}", "event": "pull_request", "head_sha": "new", "created_at": f"2026-12-27T00:00:{n:02d}Z", "run_attempt": 1, **more}
+
+
+@pytest.fixture
+def github(project, monkeypatch):
+    """github(runs, state) → a GitHubHost whose Actions answer with those runs, for a base that has the two workflows."""
+    project.push_to_main(CI, "on:\n  push:\n  pull_request:\n")
+    project.push_to_main(OTHER, "on: [push]\n")
+    project.push_to_main(".github/workflows/nightly.yml", "on:\n  schedule: []\n")
+    git(project.path, "fetch", "-q", "origin")
+
+    def _github(runs, **state):
+        host = tracker.GitHubHost(project.path)
+        host.asked = []
+
+        def answer(_, url):
+            host.asked.append(url)
+            path = url.split("actions/")[1]
+            if path.startswith("workflows?"):
+                return {"workflows": [{"id": i, "path": f, "state": state.get(Path(f).stem, "active")}
+                                      for i, f in enumerate([CI, OTHER, ".github/workflows/nightly.yml", ".github/workflows/gone.yml", "dynamic/pages"])]}
+            if path.startswith("workflows/"):
+                mine = [CI, OTHER, ".github/workflows/nightly.yml", ".github/workflows/gone.yml", "dynamic/pages"][int(path.split("/")[1])]
+                return {"workflow_runs": [r for r in runs if r["path"] == mine]}
+            return {"workflow_runs": runs}
+
+        monkeypatch.setattr(host, "gh_json", answer)
+        monkeypatch.setattr(host, "_checks", lambda number, *only: [])
+        return host
+
+    return _github
 
 
 @pytest.mark.parametrize("runs, red", [
     ([], []),
     ([run_of(CI, 3, "success"), run_of(CI, 2, "failure")], []),
-    ([run_of(CI, 2, "success"), run_of(CI, 3, "failure")], ["https://ci/3"]),
-    ([run_of(CI, 5, None), run_of(CI, 4, "cancelled"), run_of(CI, 3, "timed_out")], ["https://ci/3"]),  # nothing has said it is fixed
+    ([run_of(CI, 2, "success"), run_of(CI, 3, "failure")], [3]),
+    ([run_of(CI, 5, None), run_of(CI, 4, "cancelled"), run_of(CI, 3, "timed_out")], [3]),  # nothing has said it is fixed
     ([run_of(CI, 5, None), run_of(CI, 4, "success")], []),  # a run still going pauses nothing
-    ([run_of(CI, 9, "success"), run_of("dynamic/pages", 3, "failure"), run_of(".github/workflows/gone.yml", 3, "failure")], []),
+    ([run_of(CI, 5, None, run_attempt=2), run_of(CI, 4, "success")], [5]),  # but one that failed and runs again does
+    ([run_of(CI, n, "success") for n in range(10, 60)] + [run_of(OTHER, 2, "failure")], [2]),  # each workflow by itself
+    ([run_of("dynamic/pages", 3, "failure"), run_of(".github/workflows/gone.yml", 3, "failure"),
+      run_of(".github/workflows/nightly.yml", 3, "failure")], []),  # no push will ever turn these green
 ])
-def test_the_base_is_red_when_the_last_finished_run_of_a_workflow_it_has_failed(project, monkeypatch, runs, red):
-    project.push_to_main(CI)
-    git(project.path, "fetch", "-q", "origin")
-    host = tracker.GitHubHost(project.path)
-    asked = []
-    monkeypatch.setattr(host, "gh_json", lambda *a: asked.append(a) or {"workflow_runs": runs})
-    assert [r["link"] for r in host.red_runs("release/1", "origin/main")] == red
-    assert "branch=release%2F1&event=push" in asked[0][1]
+def test_the_base_is_red_when_the_last_finished_run_of_a_workflow_it_has_failed(github, runs, red):
+    host = github(runs)
+    assert [r["link"] for r in host.red_runs("release/1", "origin/main")] == [f"https://ci/{n}" for n in red]
+    assert any("workflows/0/runs?branch=release%2F1&event=push" in u for u in host.asked)
+
+
+def test_a_workflow_that_was_switched_off_holds_nothing(github):
+    assert github([run_of(CI, 3, "failure")], ci="disabled_manually").red_runs("main", "origin/main") == []
+
+
+@pytest.mark.parametrize("runs, expected, sure", [
+    ([run_of(CI, 2, "success"), run_of(CI, 1, "failure", head_sha="old")], [], True),
+    ([run_of(CI, 2, None)], [("ci.yml", "pending")], True),
+    ([run_of(CI, 3, None), run_of(CI, 2, "failure")], [("ci.yml", "pending")], True),  # the same commit, started again
+    ([run_of(CI, 2, "failure")], [("ci.yml", "fail")], True),
+    ([run_of(CI, 1, "success", head_sha="old")], [("ci.yml", "pending")], False),  # it ran for the commit before, so it is still to come
+    ([run_of(".github/workflows/gone.yml", 1, "success", head_sha="old")], [], False),
+    ([run_of(OTHER, 1, "success", head_sha="old", event="push")], [], False),  # a push may leave out what this commit doesn't touch
+    ([], [], False),
+])
+def test_every_check_counts_the_runs_gh_does_not_show(github, project, runs, expected, sure):
+    head = git(project.path, "rev-parse", "origin/main")
+    runs = [{**r, "head_sha": head if r["head_sha"] == "new" else r["head_sha"]} for r in runs]
+    checks, certain = github(runs).all_checks(5, "factory/001-a", head, "origin/main")
+    assert [(c["name"], c["bucket"]) for c in checks] == expected and certain is sure
+
+
+def test_a_project_without_workflows_for_pull_requests_has_nothing_to_wait_for(github, project):
+    before = git(project.path, "rev-list", "--max-parents=0", "origin/main")
+    assert github([]).all_checks(5, "factory/001-a", before, before) == ([], True)
 
 
 def test_an_answer_that_is_no_list_of_runs_is_refused(project, monkeypatch):
     host = tracker.GitHubHost(project.path)
     monkeypatch.setattr(host, "gh_json", lambda *a: {"message": "Not Found"})
-    with pytest.raises(common.Refused, match="list of runs"):
+    with pytest.raises(common.Refused, match="without workflows"):
         host.red_runs("main", "origin/main")

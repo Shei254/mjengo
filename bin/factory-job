@@ -126,7 +126,6 @@ PARKED = {"queued"}
 # what is built on them meanwhile would conflict with it.
 BUILDING = {"build", "gate", "review", "approve", "awaiting-merge", "merging"}
 AUTO_MERGE = CONFIG["merge"]["auto"]
-HELD_PATHS = common.held_patterns(CONFIG)
 CONCURRENCY = CONFIG["concurrency"]
 MAX_TICKETS = CONFIG["max_tickets"]
 
@@ -626,7 +625,8 @@ def reached(job, step):
     job.setdefault("steps", []).append({"step": step, "round": job["round"], "at": now()})
 
 
-def advance(job, stage):
+def advance(job, stage, asked=False):
+    """asked: a person said "merge it". Only `factory-job merge` knows, so a plain `factory-job advance` can't claim it."""
     old = job["stage"]
     require(stage in TRANSITIONS.get(old, set()) or (stage == "merged" and old not in TERMINAL),
             f"{job['id']}: {old} → {stage} is not a legal transition")
@@ -824,7 +824,7 @@ def advance(job, stage):
         if stage != "needs-human":
             require(approved_head(job), "decision.md has no `Head: <sha>` line: the approver must name the commit it read")
         if stage == "merging":
-            why = held(job)
+            why = None if asked else held(job)
             require(not why, f"{why}, so a person merges: `factory-job merge` takes the job to awaiting-merge")
         elif stage == "awaiting-merge":
             tell_awaiting(job)
@@ -834,6 +834,7 @@ def advance(job, stage):
         tell_awaiting(job)
 
     elif stage == "merging":  # from awaiting-merge or needs-human: a person said so
+        require(asked, f"{job['id']} waits for a person at {old}: `factory-job merge` merges it, and only when they ask for it")
         require(approved_head(job), "decision.md names no commit the approver read, so nothing says what would be merged: "
                                     "give feedback, or merge the PR yourself")
         if old == "needs-human":
@@ -876,6 +877,9 @@ def advance(job, stage):
     if old in WAITING:
         (d / questions.FILE).unlink(missing_ok=True)  # answers to what the job no longer asks
         job.pop("held_because", None)
+    job.pop("merge_asked", None)
+    if stage == "merging":
+        job["merge_asked"] = asked  # kept while it merges: one cut short goes on later as what it was
     job["stage"] = stage
     reached(job, stage)
     job["ended"] = now() if stage in TERMINAL | WAITING else None
@@ -1082,6 +1086,7 @@ MERGED_POLLS = 4
 SETTLE_SECONDS = 120  # how long GitHub gets to start or restart a check before "blocked" is taken as its last word
 OUTAGE_SECONDS = 300  # how long GitHub may be out of reach during a wait before a person hears of it
 QUIET_SECONDS = 60  # how long every check must stay finished: GitHub shows one only once it starts, or once those before it end
+SILENT_SECONDS = 600  # the same when no workflow has run for the commit, though the project has some for pull requests
 
 
 def read_host(read):
@@ -1097,11 +1102,16 @@ def read_host(read):
 
 
 def held(job):
-    """Why this project's settings leave the job's merge to a person, or None. New files count, and both names of a renamed one."""
-    if not AUTO_MERGE:
+    """Why this project's settings leave the job's merge to a person, or None. New files count, and both names of a renamed one. The
+    settings are read again each time: a merge can wait for hours, and a person may have changed them meanwhile."""
+    try:
+        cfg = common.load_config(REPO)
+    except Refused as e:
+        return f"the settings can't be read: {e}"
+    if not cfg["merge"]["auto"]:
         return "merge.auto is off"
-    changed = git(job, "diff", "--no-renames", "--name-only", "-z", f"{BASEREF}...HEAD").stdout.split("\0")
-    hits = [f for f in changed if f and common.path_matches(f, HELD_PATHS)]
+    changed = git(job, "diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", f"{BASEREF}...HEAD").stdout.split("\0")
+    hits = [f.encode("utf-8", "backslashreplace").decode() for f in changed if f and common.path_matches(f, common.held_patterns(cfg))]
     more = f" and {len(hits) - 3} more" if len(hits) > 3 else ""
     return f"it changes held paths ({', '.join(hits[:3])}{more})" if hits else None
 
@@ -1112,7 +1122,8 @@ def red_base():
         red = read_host(lambda: H.red_runs(BASE, BASEREF))
     except Refused as e:
         return f"CI on {BASE} could not be read: {e}"
-    return f"CI on {BASE} is red (" + ", ".join(f"{r['name']}: {r['link']}" for r in red) + ")" if red else None
+    return (f"CI on {BASE} is red (" + ", ".join(f"{r['name']}: {r['link']}" for r in red) + "), and nothing merges by itself until it passes "
+            "or the workflow is switched off") if red else None
 
 
 def tell_awaiting(job):
@@ -1143,7 +1154,7 @@ def wait_for_host(job, head, every=False):
     """
     minutes = CONFIG["merge"]["checks_minutes"]
     deadline = time.monotonic() + minutes * 60
-    stuck_since, passed_since, seen = None, None, "GitHub has not shown the pushed commit on the PR yet"
+    stuck_since, passed_since, quiet, seen = None, None, QUIET_SECONDS, "GitHub has not shown the pushed commit on the PR yet"
     while True:
         s = read_host(lambda: H.pr_gate(job["pr"]))
         if s["state"] != "OPEN":
@@ -1158,7 +1169,8 @@ def wait_for_host(job, head, every=False):
                 return "moved", ""
             seen = f"GitHub says the PR is {status.lower()}"
             if free or status == "BLOCKED":
-                found = read_host(lambda: H.pr_checks(job["pr"]) if free else H.required_checks(job["pr"]))
+                found, sure = read_host(lambda: H.all_checks(job["pr"], job["branch"], head, BASEREF) if free
+                                        else (H.required_checks(job["pr"]), True))
                 named = lambda bucket: [c for c in found if c["bucket"] == bucket]
                 if named("fail"):
                     return "red", "\n".join(f"- {c['name']}: {c['link']}" for c in named("fail"))
@@ -1166,12 +1178,14 @@ def wait_for_host(job, head, every=False):
                 seen = f"still running: {', '.join(running)}" if running else "a required check has not reported yet"
                 if not running and named("cancel"):
                     stuck = f"A {'' if free else 'required '}check was cancelled: {', '.join(c['name'] for c in named('cancel'))}."
+                elif not running and free and status == "UNSTABLE":
+                    seen = "GitHub says a check is red or unfinished, and doesn't show which"
                 elif not running and free:
-                    passed = True
+                    passed, quiet = True, QUIET_SECONDS if sure else SILENT_SECONDS
                 elif not running and s["reviewDecision"] in {"REVIEW_REQUIRED", "CHANGES_REQUESTED"}:
                     stuck = "The repository requires a person's review of the PR before it merges."
         passed_since = None if not passed else time.monotonic() if passed_since is None else passed_since
-        if passed and time.monotonic() - passed_since >= QUIET_SECONDS:
+        if passed and time.monotonic() - passed_since >= quiet:
             return "go", ""
         stuck_since = None if not stuck else time.monotonic() if stuck_since is None else stuck_since
         if stuck and time.monotonic() - stuck_since >= SETTLE_SECONDS:
@@ -1269,16 +1283,17 @@ def cmd_merge(job, asked=False):
     job_id = job["id"]
     if job["stage"] in {"awaiting-merge", "needs-human"}:
         require(asked, f"{job_id} waits for a person at {job['stage']}: merge it only when they ask for it, with --asked")
-        job["merge_asked"] = True  # kept: a merge cut short goes on later without --asked
-        save(advance(job, "merging"))
-    elif job["stage"] == "approve":
-        job["merge_asked"] = False
-        if first_line(job_dir(job_id) / "decision.md") != "APPROVE":
-            advance(job, "merging")  # refuses, and says what decision.md starts with
-    auto = not job.get("merge_asked", not AUTO_MERGE)  # a job from before 0.8.0 doesn't say: with merge.auto off a person asked
+        save(advance(job, "merging", asked=True))
+    elif job["stage"] == "approve" and (asked or first_line(job_dir(job_id) / "decision.md") != "APPROVE"):
+        save(advance(job, "merging", asked=asked))  # refuses without APPROVE, and says what decision.md starts with
+    elif job["stage"] == "merging" and asked:
+        job["merge_asked"] = True
+    # A job that was merging before 0.8.0 doesn't say who asked: with merge.auto off it was a person.
+    auto = job["stage"] == "approve" or not job.get("merge_asked", not AUTO_MERGE)
+    unread = (f"{job['branch']} doesn't match what the approver read (decision.md says Head: "
+              f"{approved_head(job)}). Commits after it were never reviewed, or the Head line is missing.")
     if not branch_matches_approval(job):
-        return fail(f"{job['branch']} doesn't match what the approver read (decision.md says Head: "
-                    f"{approved_head(job)}). Commits after it were never reviewed, or the Head line is missing.")
+        return fail(unread)
     if auto:
         why = held(job)
         if not why:
@@ -1312,6 +1327,11 @@ def cmd_merge(job, asked=False):
             if gate.returncode != 0:
                 return rebuild(f"The gate failed after syncing with {BASE}. "
                                f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
+            # The wait for a turn can be long, and catching up may have carried the change into a file that the base moved.
+            if not branch_matches_approval(job):
+                return fail(unread)
+            if auto and (why := held(job)):
+                return hold(why)
             tested = git(job, "rev-parse", "HEAD").stdout.strip()
             if not HOSTED:
                 break
@@ -1321,8 +1341,8 @@ def cmd_merge(job, asked=False):
                     H.pr_ready(job["pr"])
                 unlock(job_id)  # the wait can be long, and `queue` reads every job
                 answer, why = wait_for_host(job, tested, every=auto)
-                if answer == "go" and auto and (red := red_base()):  # another merge may have broken it during the wait
-                    answer, why = "held", red
+                if answer == "go" and auto and (stop := held(job) or red_base()):  # both may have changed during the wait
+                    answer, why = "held", stop
             except Refused as e:
                 if job_id not in _locks:
                     job = load(job_id)
