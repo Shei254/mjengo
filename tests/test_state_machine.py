@@ -33,6 +33,12 @@ class FakeTracker:
     def pr_gate(self, n):
         return {"state": self._state, "headRefOid": self.head(), "mergeStateStatus": "CLEAN", "reviewDecision": ""}
 
+    def all_checks(self, n, branch, head, ref):
+        return [], True
+
+    def red_runs(self, base, ref):
+        return []
+
     def head(self):  # GitHub shows what was pushed: the tip of the job's branch at origin
         return git(self.repo, "ls-remote", "origin", "refs/heads/factory/*").split()[0]
 
@@ -53,6 +59,7 @@ def sm(load, project):
     mod = load("factory-job", project)
     mod.T = mod.H = FakeTracker()
     mod.H.repo = project.path
+    mod.QUIET_SECONDS = 0
     return mod
 
 

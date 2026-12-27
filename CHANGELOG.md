@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0 (2026-12-27)
+
+**Before you update**
+
+- A project that has `"merge": {"auto": true}` merges more carefully from now on. It waits for every check on the pull request, not only the
+  required ones, and it stops while CI on the base branch is red. A job stopped that way waits for your `/factory merge <n>`. Nothing changes for a project that has it off or doesn't mention it.
+- A key the plugin doesn't know inside `merge` stops the factory with a message. Elsewhere such a key is still ignored.
+
+**Added**
+
+- `merge.held_paths`: changes to these paths always wait for your `/factory merge <n>`, even with auto-merge on and whatever the approver decided. New, moved and
+  deleted files count.
+- An approved job that the factory didn't merge by itself says why: on the pull request, on the dashboard and in `factory-job queue`.
+
+**Changed**
+
+- `/factory init` suggests auto-merge and proposes the paths to hold back, from the project's folders. Before, it suggested that you merge (ADR 0025).
+- With auto-merge on, the rule that init writes for new tickets has Claude ask you before it adds the `factory` label.
+
+**Fixed**
+
+- A path setting that ends in `/` and holds a `*`, such as `services/*/migrations/`, matched nothing. In `protected_paths` it now protects what it says.
+- A commit that landed on a job's branch while its merge waited for its turn could be merged without a review.
+- `factory-job advance <job> merging` moved a job that waited for a person on to its merge, without anyone having asked.
+
 ## 0.7.0 (2026-12-27)
 
 **Added**

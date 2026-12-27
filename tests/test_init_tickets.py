@@ -239,6 +239,16 @@ def test_the_rule_names_the_projects_label_and_tracker(project):
     assert "`build-me`" in text and "`factory`" not in text and "labels:" in text and "gh" not in text.split("**A spec**")[0].split()
 
 
+def test_with_auto_merge_the_rule_has_claude_ask_first(project):
+    project.config(merge={"auto": False})
+    assert "nobody has to label it later" in I.rule_text(cfg_of(project))
+    I.rule(cfg_of(project), project.path, write=True)
+    project.config(merge={"auto": True})
+    text = I.rule_text(cfg_of(project))
+    assert "only after their yes" in text and "nobody has to label it later" not in text
+    assert I.rule(cfg_of(project), project.path)["state"] == "outdated"
+
+
 def test_a_link_out_of_the_project_is_not_followed(project, tmp_path):
     outside = tmp_path / "mine.md"
     outside.write_text("mine\n")

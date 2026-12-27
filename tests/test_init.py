@@ -309,3 +309,39 @@ def test_a_hostile_folder_name_is_quoted_in_cd(tmp_path):
     repo = make_repo(tmp_path, {"go$(touch pwned)/go.mod": "module a\n"})
     cmd = detect.detect(repo)["proposal"]["checks"]["unit"]
     assert shlex.split(cmd)[:2] == ["cd", "go$(touch pwned)"]
+
+
+def test_init_suggests_auto_merge_and_what_to_hold_back(tmp_path):
+    repo = make_repo(tmp_path, {
+        ".github/workflows/ci.yml": "jobs: {}\n", "db/migrations/1.sql": "x", "services/identity/src/session/a.py": "x", "src/billing/é.py": "x",
+        "src/orders/a.py": "x", "tests/auth/test_a.py": "x", "docs/security/a.md": "x", "Dockerfile": "x", "web/compose.dev.yaml": "x", ".agents/auth/a.md": "x"})
+    out = detect.detect(repo)
+    assert out["proposal"]["merge_auto"] is True
+    assert out["proposal"]["held_paths"] == [".github/workflows/", "Dockerfile", "db/migrations/", "services/identity/", "src/billing/", "web/compose.dev.yaml"]
+    assert "db/migrations/: database migrations" in out["evidence"]["held_paths"]
+    cfg = init_config.config_from_answers(out["proposal"])
+    assert cfg["merge"] == {"auto": True, "held_paths": out["proposal"]["held_paths"]} and common.problems(common.merge_config(cfg)) == []
+    assert init_config.config_from_answers({"merge_auto": False, "held_paths": ["db/"]})["merge"] == {"auto": False, "held_paths": ["db/"]}
+
+
+def test_a_project_with_nothing_to_hold_by_name_is_asked(tmp_path):
+    out = detect.detect(make_repo(tmp_path, PYTHON))
+    assert out["proposal"]["held_paths"] == [] and "ask which folders" in out["evidence"]["held_paths"][0]
+
+
+def test_write_names_held_paths_that_match_no_file(tmp_path):
+    repo = make_repo(tmp_path, {"src/auth/a.py": "x"})
+    out = subprocess.run([sys.executable, str(BIN / "factory-init"), "write"], cwd=repo, capture_output=True, text=True,
+                         input=json.dumps({"merge_auto": True, "held_paths": ["src/auth", "src/uath/", "db/"]}))
+    assert json.loads(out.stdout)["held_paths_without_files"] == ["src/uath/", "db/"], out.stderr
+
+
+def test_a_file_name_that_is_not_utf8_does_not_stop_init(tmp_path):
+    repo = make_repo(tmp_path, {"a.py": "x"})
+    open(os.path.join(os.fsencode(repo), b"caf\xe9.txt"), "w").close()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "latin1")
+    run = lambda *a, stdin=None: subprocess.run([sys.executable, str(BIN / "factory-init"), *a], cwd=repo, capture_output=True, text=True, input=stdin)
+    assert run("detect").returncode == 0
+    out = run("write", stdin=json.dumps({"merge_auto": True, "held_paths": ["db/"]}))
+    assert out.returncode == 0 and json.loads(out.stdout)["held_paths_without_files"] == ["db/"]

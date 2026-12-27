@@ -20,11 +20,13 @@ import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import common
 from common import ConfigError, Refused, run
 
 MARKER = "<!-- factory -->"
+RED = {"failure", "timed_out", "startup_failure"}  # how a CI run on the base ends when something is wrong
 
 TREE_QUERY = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
   number parent{number title url}
@@ -224,6 +226,15 @@ class CodeHost:
 
     def required_checks(self, number):
         """The PR's required checks that have reported, as [{name, bucket: pass|fail|pending|skipping|cancel, link}]."""
+        raise NotImplementedError
+
+    def all_checks(self, number, branch, head, ref):
+        """(checks, sure): every check of the PR at the commit `head`, required or not, in the same form. sure is False when CI may still
+        have to start for that commit. `ref` is the base in this repository."""
+        raise NotImplementedError
+
+    def red_runs(self, base, ref):
+        """The CI workflows whose last finished run on `base` failed, as [{name, link}]. `ref` is the base in this repository."""
         raise NotImplementedError
 
     def pr_merge(self, number, method, head):
@@ -429,13 +440,59 @@ class GitHubHost(_Gh, CodeHost):
         return self.gh_json("pr", "view", str(number), "--json", "state,headRefOid,mergeStateStatus,reviewDecision")
 
     def required_checks(self, number):
-        res = run(["gh", "pr", "checks", str(number), "--required", "--json", "name,bucket,link"], cwd=self.repo, check=False)
+        return self._checks(number, "--required")
+
+    def _checks(self, number, *only):
+        res = run(["gh", "pr", "checks", str(number), *only, "--json", "name,bucket,link"], cwd=self.repo, check=False)
         if res.returncode != 0 and re.search(r"no (required )?checks reported", res.stderr + res.stdout):
             return []
         try:
             return json.loads(res.stdout)
         except ValueError:
             raise Refused(f"can't read the checks of PR #{number}: {(res.stderr or res.stdout).strip()}")
+
+    def _actions(self, path, key):
+        try:
+            return self.gh_json("api", f"repos/{{owner}}/{{repo}}/actions/{path}")[key]
+        except (ValueError, KeyError, TypeError):
+            raise Refused(f"GitHub gave an answer without {key}")
+
+    def _file(self, ref, path):
+        """The text of a file at `ref`, or None when it isn't there."""
+        res = run(["git", "show", f"{ref}:{path}"], cwd=self.repo, check=False)
+        return res.stdout if res.returncode == 0 else None
+
+    def all_checks(self, number, branch, head, ref):
+        # gh shows the newest of two checks with one name, and nothing of a run that GitHub has yet to start: the runs say more.
+        found = self._checks(number)
+        runs = sorted(self._actions(f"runs?branch={quote(branch, safe='')}&per_page=100", "workflow_runs"), key=lambda r: r["run_number"])
+        entry = lambda r, bucket: {"name": r["name"], "bucket": bucket, "link": r["html_url"]}
+        here = {(r["path"], r["event"]): r for r in runs if r["head_sha"] == head}
+        found += [entry(r, "pending") for r in here.values() if r["status"] != "completed"]
+        found += [entry(r, "fail") for r in here.values() if r["conclusion"] in RED]
+        # What ran for the commit before this one runs for this one too, as soon as GitHub gets to it.
+        before = [r for r in runs if r["head_sha"] != head and r["event"] == "pull_request"]
+        last = max(before, key=lambda r: r["created_at"])["head_sha"] if before else None
+        due = {r["path"]: r for r in before if r["head_sha"] == last and (r["path"], r["event"]) not in here}
+        found += [entry(r, "pending") for path, r in due.items() if self._file(head, path) is not None]
+        on_prs = run(["git", "grep", "-q", "pull_request", ref, "--", ".github/workflows"], cwd=self.repo, check=False).returncode == 0
+        return found, bool(here) or not on_prs
+
+    def red_runs(self, base, ref):
+        red = []
+        for w in self._actions("workflows?per_page=100", "workflows"):
+            # The last run of a workflow that is gone, switched off, or no longer runs for a push would stay red for ever.
+            if w["state"] != "active" or not re.search(r"\bpush\b", self._file(ref, w["path"]) or ""):
+                continue
+            runs = self._actions(f"workflows/{w['id']}/runs?branch={quote(base, safe='')}&event=push&per_page=100", "workflow_runs")
+            for r in sorted(runs, key=lambda r: r["run_number"], reverse=True):
+                # A run still going, or cancelled by the push after it, says nothing: the one before it still counts. One that runs again was red.
+                if r["conclusion"] in RED or (r["status"] != "completed" and r.get("run_attempt", 1) > 1):
+                    red.append({"name": r["name"], "link": r["html_url"]})
+                    break
+                if r["conclusion"] == "success":
+                    break
+        return red
 
     def pr_merge(self, number, method, head):
         self.gh("pr", "merge", str(number), f"--{method}", "--match-head-commit", head)
@@ -464,7 +521,10 @@ class LocalHost(CodeHost):
         raise Refused("this project has no code host, so there are no pull requests")
 
     open_prs_for_branch = pr_open = pr_state = pr_body = pr_is_draft = pr_ready = pr_close = comment_pr = _no_prs
-    pr_gate = required_checks = pr_merge = _no_prs
+    pr_gate = required_checks = all_checks = pr_merge = _no_prs
+
+    def red_runs(self, base, ref):
+        return []  # nothing runs CI on a local base
 
     def git(self, *args, cwd=None, check=True):
         return run(["git", *args], cwd=cwd or self.repo, check=check)

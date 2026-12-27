@@ -152,7 +152,7 @@ def steps(cfg, hosted):
         ("full", "Full run", "script", f"Runs every test suite on the change with the newest {base} merged in."),
         ("approve", "Approve", agent_model("approver"), "Reads the whole change against the spec. It approves it, or asks you."),
         ("merge", "Merge", "script" if auto else "you", f"Catches up with {base}, tests again if it moved, and merges the {change}."
-         + ("" if auto else " It starts when you say so.")),
+         + (f" It leaves that to you when the change touches a held path or CI on {base} is red." if auto else " It starts when you say so.")),
     ]
     return [dict(zip(("key", "name", "who", "what"), r)) for r in rows]
 
@@ -402,7 +402,7 @@ class Job:
         if step == "approve":
             return "The approver is reading the whole change against the spec."
         if step == "awaiting-merge":
-            return "Your answers ask for no change. It waits for you to merge it." if self.settled() else "Approved. It waits for you to merge it."
+            return ("Your answers ask for no change. It waits for you to merge it." if self.settled() else "Approved. It waits for you to merge it.") + self.held()
         if step == "merging":
             run = self.running_checks()
             done = self._progress(run) if run else ""
@@ -465,6 +465,11 @@ class Job:
         """True when the approver asked, and a person's answers on the dashboard sent the job on to its merge."""
         return self.stage == "awaiting-merge" and self.text("decision.md").startswith("ESCALATE")
 
+    def held(self):
+        """Why the factory left an approved job's merge to a person although merge.auto is on, as a sentence to add, or ""."""
+        why = self.data.get("held_because") if self.stage == "awaiting-merge" else None
+        return f" The factory didn't merge it by itself: {why}." if why else ""
+
     def ask(self):
         """What the page can take an answer to (questions.asked), with "given": the answers that wait for the factory, or None."""
         ask = questions.asked(self.dir, self.stage)
@@ -478,7 +483,7 @@ class Job:
         if self.stage == "awaiting-merge":
             settled = self.settled()
             return {"what": "Your answers ask for no change. Merge it when you're ready." if settled else "Approved. Merge it when you're ready.",
-                    "why": items(section(self.text("decision.md"), "Summary"))[:3],
+                    "why": [t for t in [self.held().strip()] if t] + items(section(self.text("decision.md"), "Summary"))[:3],
                     "file": "decision.md", "check": [] if settled else self.unchecked(), "do": [d for d in ({"say": f"/factory merge {self.issue}"}, link) if d]}
         if self.stage == "needs-human":
             text, ask = self.text("decision.md"), self.ask()

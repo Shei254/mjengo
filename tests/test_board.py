@@ -177,6 +177,13 @@ def test_an_approved_job_says_what_the_factory_could_not_check_and_how_to_merge(
     assert n["do"] == [{"say": "/factory merge 1"}, {"open": "https://example.com/5", "label": "Pull request #5"}]
 
 
+def test_a_job_the_factory_did_not_merge_by_itself_says_why(job):
+    files = {"decision.md": "APPROVE\nHead: abcdef1\n\n## Summary\n- Good.\n"}
+    j = job("awaiting-merge", [("awaiting-merge", 1, 0)], files, round=1, held_because="it changes held paths (db/1.sql)")
+    why = "The factory didn't merge it by itself: it changes held paths (db/1.sql)."
+    assert j.needs()["why"] == [why, "Good."] and j.sentence() == f"Approved. It waits for you to merge it. {why}"
+
+
 def test_a_stopped_job_offers_the_merge_only_when_the_approver_left_a_commit(job):
     steps = [("approve", 1, 0), ("needs-human", 1, 5)]
     n = job("needs-human", steps, {"decision.md": "ESCALATE\n\n## Why\nToo risky.\n\nAsk legal.\n"}, round=1).needs()

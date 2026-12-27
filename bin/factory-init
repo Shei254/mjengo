@@ -64,8 +64,8 @@ def main(argv):
             cfg = init_config.config_from_answers(answers)
             path = init_config.write_config(repo, cfg, force="--force" in rest)
             added = init_config.update_gitignore(repo)
-            print(json.dumps({"config": str(path), "gitignore_added": added,
-                              "written": cfg}, indent=2))
+            print(json.dumps({"config": str(path), "gitignore_added": added, "written": cfg,
+                              "held_paths_without_files": init_config.held_without_files(repo, cfg)}, indent=2))
         elif cmd == "hosts" and not rest:
             hosts = runners.load_hosts()
             print(json.dumps({"file": str(runners.hosts_file()), "hosts": hosts, "slots": scheduler.status(hosts)}, indent=2))

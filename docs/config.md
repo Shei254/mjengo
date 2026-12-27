@@ -2,7 +2,7 @@
 
 The project's settings, committed in the project. Every key is optional: what the file leaves out takes the default
 below. Objects merge with the defaults key by key; lists and scalars replace them. A key the plugin doesn't know is
-ignored. A file that is not valid JSON, or a value that can't work (a `merge_method` of `rebase-ish`, a tracker the
+ignored, except in `merge`, where it stops every script: a misspelled `held_paths` would hold nothing. A file that is not valid JSON, or a value that can't work (a `merge_method` of `rebase-ish`, a tracker the
 plugin doesn't have), stops every script with a message naming the key.
 
 State is not configured: jobs live in `.factory/jobs/` and worktrees in `.factory/worktrees/`, both for the project to
@@ -14,8 +14,9 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | --- | --- | --- |
 | `base_branch` | `"main"` | The branch every job starts from, catches up with and merges into. |
 | `merge_method` | `"merge"` | `merge`, `squash` or `rebase`: how the PR is merged. |
-| `merge.auto` | `false` | Who merges an approved job. `false`: it waits at `awaiting-merge` for a person's `/factory merge <n>` (ADR 0021). `true`: the factory merges it with nobody looking. |
-| `merge.checks_minutes` | `60` | How long a merge waits for the PR's required GitHub checks. A red one sends the job back to the builder; a review the repository requires, or the time running out, sends it to a human. Checks nobody requires never hold a merge. |
+| `merge.auto` | `false` | Who merges an approved job. `false`: it waits at `awaiting-merge` for a person's `/factory merge <n>`. `true`: the factory merges it with nobody looking, except in the cases under "Auto-merge" below. `/factory init` suggests `true` and writes your answer. |
+| `merge.held_paths` | `[]` | Globs, read as in `protected_paths`; a folder needs no slash here. With `merge.auto`, a job whose branch adds, changes, moves or deletes a file that matches still waits for a person. `.factory/config.json` always counts as one. |
+| `merge.checks_minutes` | `60` | How long a merge waits for the PR's GitHub checks: the required ones when a person merges, every one when the factory does. A red one sends the job back to the builder. A review the repository requires, or a required check that doesn't finish in time, sends it to a human. |
 | `concurrency` | `2` | Jobs in a working stage at once. A `queued`, `needs-info`, `needs-human`, `awaiting-merge` or finished job holds no place. |
 | `max_rounds` | `3` | Build rounds per job; feedback after an escalation gives a new budget. |
 | `max_tickets` | `5` | Open tickets a spec (a parent issue) may hold. |
@@ -60,6 +61,33 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `ports.base`, `ports.step` | `6100`, `10` | Agents that start a dev server get `base + step·n` (n is the job's number), one more for the UX reviewer, two for the UI reviewer. |
 | `dashboard.port` | `8010` | `factory-dashboard`'s port. |
 | `prices_usd_per_mtok` | the Claude 5.6 and 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens, and optionally `long`: the same keys for a request whose whole prompt is over `above` tokens. A job that used a model with no price has an unknown cost (`null`), and `factory-job summary` names the model. Costs are read from Claude Code's transcripts, which belong to one login: a look from another login keeps the recorded cost. |
+
+## Auto-merge
+
+With `merge.auto` true, `factory-job merge` merges a job that the approver approved, with nobody looking. It catches the branch up with the base, runs every suite
+again if the base moved, and waits until every check on the PR has been finished for a minute. When no workflow has run for the commit although the project has some
+for pull requests, it gives them ten minutes to start. A red check sends the job back to the builder.
+
+It leaves the merge to a person, at `awaiting-merge` and with the reason on the PR, when:
+
+- the branch changes a file that matches `merge.held_paths`. A folder counts with or without a slash at its end, and `**/` also stands for no folder. The comparison is
+  the branch against the base it holds, so what the base brought in doesn't count. It is made again right before the merge, with the settings as they are then. A path
+  that could hold nothing, such as `db/{a,b}/` or `/`, stops every script with a message.
+- CI on the base is red: for some workflow, the last finished GitHub Actions run for a push to the base failed. Runs that are still going or were
+  cancelled don't count, except a failed one that is being run again. Neither does a workflow that is switched off, that the base no longer has, or that doesn't run for a
+  push. A base whose CI can't be read counts as red. CI that reports to GitHub in another way isn't seen.
+  A job stopped this way doesn't go on by itself once CI is green again: you merge it.
+- a check that nobody requires was cancelled, or didn't finish within `merge.checks_minutes`, or GitHub calls the PR unstable without showing which check is to blame.
+
+```json
+"merge": {
+  "auto": true,
+  "held_paths": ["services/*/db/migration/", "services/pricing/", "platform/security/", "apps/driver/src/ui/"]
+}
+```
+
+A person's `/factory merge <n>` skips these three and waits only for the checks the repository requires. The approver still escalates what its own rules
+name, which no path can show: add such rules for a project in `agent_notes.approver`.
 
 ## Runners
 

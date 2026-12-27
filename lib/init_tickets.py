@@ -113,15 +113,23 @@ def queue(cfg, t, host, repo, numbers, outsiders_read=False):
 # ---- The rule for tickets written later --------------------------------------------------------------------------
 
 
+ADD = """When an issue you write or
+triage is ready to be built (fully specified, no open question), add it too, so that nobody has to label it later."""
+ASK = """An approved
+change merges here with nobody looking, so the label is the person's go-ahead. When an issue you write or triage is ready to be built
+(fully specified, no open question), show it to them and ask. Add the label only after their yes to that issue in this session."""
+
+
 def rule_text(cfg):
     label = cfg["labels"]["queue"]
+    auto = cfg["merge"]["auto"]
     how = ("Put it in the `labels:` line of the issue's file." if cfg["tracker"]["type"] == "markdown" else
            "Set it with `gh`, as the person you work for: a label added by an app or a workflow doesn't count.")
     return f"""{START}
 ## The `{label}` label
 
-`{label}` puts an issue in the software factory's queue: the next `/factory run` builds it into a change. When an issue you write or
-triage is ready to be built (fully specified, no open question), add `{label}` too, so that nobody has to label it later. {how}
+`{label}` puts an issue in the software factory's queue: the next `/factory run` builds it into a change. {ASK if auto else ADD}
+{how}
 
 - **A spec** (a parent issue with tickets): on the spec only, never on its tickets. It is built as one change, with at most
   {cfg["max_tickets"]} open tickets; split a larger one.
