@@ -61,7 +61,46 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `repeats.transient` | `[]` | Extra regular expressions for lines that mean the run never reached the tests (a host down, a queue timeout). Such a run never counts as the same failure. |
 | `ports.base`, `ports.step` | `6100`, `10` | Agents that start a dev server get `base + step·n` (n is the job's number), one more for the UX reviewer, two for the UI reviewer. |
 | `dashboard.port` | `8010` | `factory-dashboard`'s port. |
+| `dashboard.remote_runs` | `null` | A command that prints, as JSON, the tests that the project's own remote runner runs. For a project whose checks start tests on another machine by themselves: see "Tests that run on other machines" below. |
 | `prices_usd_per_mtok` | the Claude 5.6 and 5.5 prices | Per model: `input`, `output`, `cache_write_5m`, `cache_write_1h`, `cache_read`, in dollars per million tokens, and optionally `long`: the same keys for a request whose whole prompt is over `above` tokens. A job that used a model with no price has an unknown cost (`null`), and `factory-job summary` names the model. Costs are read from Claude Code's transcripts, which belong to one login: a look from another login keeps the recorded cost. |
+
+## Tests that run on other machines
+
+The dashboard shows the tests that run or wait, by machine: this one's test queue, and the hosts of `checks.runner: "remote"` by themselves. mjengo can't see a test that
+one of your own scripts starts on another machine. For that, set `dashboard.remote_runs` to a command that prints those tests:
+
+```json
+{"dashboard": {"remote_runs": "scripts/remote-tests --json"}}
+```
+
+It runs with bash in the main checkout, and prints a JSON list with one object per run:
+
+```json
+[
+  {"host": "dev", "name": "front end", "state": "running", "started": "2026-12-29T04:10:00Z", "job": 1623},
+  {"host": "dev", "name": "e2e", "state": "waiting", "started": "2026-12-29T04:12:30Z", "job": "014-new-roster"},
+  {"host": "dev2", "name": "back end", "state": "done", "started": "2026-12-29T02:00:00Z", "seconds": 2710, "exit": 0}
+]
+```
+
+| Key | Needed | What it is |
+| --- | --- | --- |
+| `host` | always | The machine's name, as the page shows it. |
+| `name` | always | What runs. Give the same tests the same name each time: a run is compared with those of its name on its machine. Leave secrets out. |
+| `state` | always | `waiting`, `running` or `done`. |
+| `started` | running, done | When it started: ISO 8601, or seconds since 1970. Without an offset it is read as this machine's time. For a waiting run, since when it waits. |
+| `seconds` | done | How long it ran, without its wait. |
+| `exit` | done | Its exit code. 0 passed; 75 never ran. |
+| `job` | no | The factory job it is for: the issue's number or the job's id. |
+| `project` | no | Another project's name, when the machine is shared. Without it, the run is this project's. |
+
+- **Print the runs that ended too**, some twenty of each name. They are the history: a run is marked slow against the last ones that passed, three at least. They also show
+  under "Latest runs".
+- **It is asked every 15 seconds while someone looks at the page**, in the background, and ended after 10 seconds or 2 MB with all it started. So it should only read, and answer fast.
+- **When it fails**, the page says why and shows the rest as usual. A run it can't read is left out, and named.
+
+mjengo doesn't know how busy another machine is, so the page says nothing of processor or memory there. It remembers how long the runs on its own hosts took in
+`~/.local/state/mjengo/runs.jsonl`, from this version on.
 
 ## Auto-merge
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- The dashboard shows tests on other machines, by machine: those on mjengo's own hosts by themselves, and those of a project's own remote runner with the new setting
+  `dashboard.remote_runs` ([docs/config.md](docs/config.md), "Tests that run on other machines"). A slow one is marked against its own history on that machine.
+- `factory-job pause <job> --why '...'` and `unpause`: the orchestrator says that it leaves a job on purpose, and the dashboard shows the reason. The job keeps its place.
+
+**Fixed**
+
+- A queued job names the job that blocks it now. It kept naming the one it was first queued behind, also after that one had merged.
+- A job whose tests run on another machine is no longer said to show no sign of work.
+
 ## 0.9.0 (2026-12-29)
 
 **Added**

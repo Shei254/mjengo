@@ -425,7 +425,7 @@ CONN_LOST = re.compile(r"^(ssh: |Connection (closed|reset|timed out)|client_loop
 
 
 def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, log_path=None, artifacts_dir=None,
-               wait_s=3600, who="", poll=1.0):
+               wait_s=3600, who="", poll=1.0, name=""):
     """Place the run on a host with a free slot of its kind and run it there. Hosts that can't be reached are
     skipped and listed at the top of the output. The slot is held by a lock that the kernel drops when this
     process ends, so a run that dies frees it."""
@@ -436,6 +436,7 @@ def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, lo
     skipped = {h["name"] for h in hosts if h["name"] in dead}
     notes += [f"[mjengo] host {n} skipped: {dead[n]} (recently unreachable)" for n in sorted(skipped)]
     project = re.sub(r"[^A-Za-z0-9._-]", "_", Path(common.repo_root(cwd)).name)[:40]
+    about = {"project": Path(common.repo_root(cwd)).name, "what": name, "command": command[:200], "cwd": str(cwd)}
     run_id = f"{project}-{os.getpid()}-{secrets.token_hex(4)}"
 
     def finish(code, output, **kw):
@@ -447,10 +448,10 @@ def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, lo
         if not candidates:
             return finish(69, f"[mjengo] no host can run a {sk} check: every host is unreachable, skipped or has no {sk} slot\n",
                           infra=True)
-        lease = scheduler.acquire(sk, candidates, deadline - time.monotonic(), who=who, poll=poll)
+        lease = scheduler.acquire(sk, candidates, deadline - time.monotonic(), who=who, poll=poll, about=about)
         if lease is None:
             return finish(75, f"[mjengo] no {sk} slot became free within {round(wait_s / 60)} min\n", infra=True)
-        host = lease.host
+        host, began = lease.host, time.time()
         rundir = f"{host['workdir']}/runs/{run_id}"
         try:
             ok, why = probe(host, rundir)
@@ -463,7 +464,10 @@ def run_remote(command, cwd, timeout_s, env=None, kind="command", hosts=None, lo
                 sent, why = send_files(host, cwd, rundir)
                 if not sent:
                     return finish(70, f"[mjengo] sending the files to {host['name']} failed: {why}\n", infra=True, host=host["name"])
-                return _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start, lease)
+                res = _run_on(host, rundir, command, timeout_s, env, log_path, artifacts_dir, notes, start, lease)
+                if not res.infra:
+                    scheduler.ended(lease, about, began, res.exit_code)
+                return res
             finally:
                 try:
                     remove_rundir(host, rundir)

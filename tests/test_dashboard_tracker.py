@@ -11,12 +11,13 @@ import pytest
 
 import common
 import tracker
-from conftest import PLUGIN
+from conftest import PLUGIN, spec_with
 
 
 @pytest.fixture
 def dash(load, project, tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
     project.config(tracker={"type": "markdown"}, code_host={"type": "none"})
     mod = load("factory-dashboard", project)
     mod.setup()
@@ -32,8 +33,8 @@ def wait_for(section):
 
 
 def test_every_job_is_listed_an_unreadable_one_left_out_and_a_broken_one_named(dash, project):
-    project.make_job("001-a", stage="build", worktree=False, round=1)
-    project.make_job("002-b", stage="queued", worktree=False, waiting_for="001-a: src/x.py")
+    project.make_job("001-a", stage="build", worktree=False, round=1, spec=spec_with("src/x.py"))
+    project.make_job("002-b", stage="queued", worktree=False, waiting_for="001-a: src/x.py", spec=spec_with("src/x.py"))
     project.make_job("004-d", stage="build", worktree=False, round="two")
     (project.jobs / "003-bad").mkdir()
     (project.jobs / "003-bad" / "job.json").write_text("{nope")
@@ -91,7 +92,6 @@ def test_the_workers_table_counts_this_project_only_and_no_rate_limits(load, pro
 
 def test_the_worker_tasks_that_wait_say_what_for_and_a_slow_one_is_marked(load, project, tmp_path, monkeypatch):
     import taskqueue
-    from conftest import spec_with
     monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("TEST_QUEUE_DIR", str(tmp_path / "queue"))
     project.config(workers={"sources": ["claude", "opencode"]}, tracker={"type": "markdown"}, code_host={"type": "none"})
@@ -257,3 +257,40 @@ def test_a_paused_job_takes_no_place(dash, project):
     project.make_job("001-a", stage="review", worktree=False, round=1, agents={"reviewers": {}},
                      paused={"kind": "timeout", "mode": "full", "base": "x", "why": "e2e ran out of time twice", "at": "x"})
     assert dash.state()["busy"] == 0
+
+
+def test_a_job_paused_on_purpose_keeps_its_place(dash, project):
+    project.make_job("001-a", stage="review", worktree=False, round=1, paused={"kind": "asked", "why": "x", "at": "2026-01-01T00:00:00Z"})
+    assert dash.state()["busy"] == 1
+
+
+def test_a_queued_job_names_the_job_that_blocks_it_now(dash, project):
+    """It was queued behind #1, which has merged; #3 still holds one of its files."""
+    project.make_job("001-a", stage="merged", worktree=False, round=1, spec=spec_with("src/x.py"))
+    project.make_job("002-b", stage="queued", worktree=False, waiting_for="001-a: src/x.py", spec=spec_with("src/x.py", "src/y.py"))
+    project.make_job("003-c", stage="build", worktree=False, round=1, spec=spec_with("src/y.py"))
+    text = lambda: next(j for j in dash.jobs_section() if j["id"] == "002-b")["text"]
+    assert text() == "It waits for the job for #3, which changes the same file: src/y.py."
+    assert dash.job_detail("002-b")["text"] == text()
+    project.make_job("003-c", stage="needs-human", worktree=False, round=1, spec=spec_with("src/y.py"))
+    dash._blockers.at = 0
+    assert text() == "The files it waited for are free. It starts when there is a place for it."
+    dash._blockers.compute, dash._blockers.at = lambda: 1 / 0, 0
+    assert text() == "It waits for another job, which changes the same files."
+
+
+def test_a_command_that_hangs_neither_holds_up_the_page_nor_breaks_it(load, project, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
+    project.config(tracker={"type": "markdown"}, code_host={"type": "none"}, dashboard={"remote_runs": "sleep 30"})
+    mod = load("factory-dashboard", project)
+    mod.setup()
+    monkeypatch.setattr(mod.remoteruns.ask, "__defaults__", (0.5,))
+    began = time.monotonic()
+    assert mod.state()["remote"] == {"runs": [], "trouble": None} and time.monotonic() - began < 0.4
+    while not mod._asked.value.get("trouble"):
+        assert time.monotonic() - began < 10
+        time.sleep(0.02)
+    mod.SECTIONS["remote"].at = 0
+    assert "no answer within 0.5 seconds" in mod.state()["remote"]["trouble"] and mod.state()["jobs"] == []
+    assert "error" not in mod.tests_detail()

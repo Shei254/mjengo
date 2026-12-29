@@ -76,7 +76,7 @@ DEFAULTS = {
     "sync": {"max_attempts": 3},
     "repeats": {"patterns": [], "transient": []},
     "ports": {"base": 6100, "step": 10},
-    "dashboard": {"port": 8010},
+    "dashboard": {"port": 8010, "remote_runs": None},
     "prices_usd_per_mtok": PRICES,
 }
 
@@ -200,6 +200,8 @@ def problems(cfg):
          f"checks.runner {cfg['checks'].get('runner')!r} must be \"local\" or \"remote\" (docs/adr/0003)")
     want(isinstance(cfg["checks"].get("wait_minutes"), (int, float)) and cfg["checks"]["wait_minutes"] > 0,
          "checks.wait_minutes must be a number of minutes above 0")
+    asks = cfg["dashboard"].get("remote_runs")
+    want(asks is None or isinstance(asks, str) and asks.strip(), "dashboard.remote_runs must be a command, or null")
     iso = cfg["worktree"].get("isolate")
     names = list(iso) if isinstance(iso, dict) else iso
     want(isinstance(names, list) and all(n in ISOLATE for n in names),

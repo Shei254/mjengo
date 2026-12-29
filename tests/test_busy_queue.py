@@ -132,7 +132,7 @@ def sm(load, project):
     ran = with_checks(project, "heavy", code_host={"type": "github"}, merge={"auto": True})
     mod = load("factory-job", project)
     mod.T = mod.H = FakeTracker()
-    mod.H.repo, mod.ran = project.path, ran
+    mod.H.repo, mod.ran, mod.QUIET_SECONDS = project.path, ran, 0  # the wait here is the one for the test queue
     return mod
 
 

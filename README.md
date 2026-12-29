@@ -114,7 +114,7 @@ When a job has a question, you answer it there: each has its choices, the one th
 session is running the factory, it picks the answers up by itself. Otherwise they wait for your next `/factory run`. When your answers change nothing, the job is
 ready to merge without another build. The merge itself stays a command that you type: `/factory merge <n>`.
 
-The Tests view shows what runs and waits on this machine, marks a run that is slow against its own history or may hang, and lists the
+The Tests view shows what runs and waits, by machine (tests that your own scripts start elsewhere need `dashboard.remote_runs`), marks a run that is slow against its own history or may hang, and lists the
 slowest checks and test files.
 
 ![The Tests view: a run past its usual time marked slow, the worker tasks that wait and what for, and the slowest checks](docs/dashboard-tests.png)

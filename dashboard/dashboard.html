@@ -142,6 +142,7 @@
   .rows > li { padding: 11px 0; border-top: 1px solid var(--line); } .rows > li:first-child { border-top: 0; padding-top: 2px; } .rows > li:last-child { padding-bottom: 0; }
   .rows .two { display: flex; justify-content: space-between; gap: 16px; font-weight: 600; } .rows .two > :first-child { min-width: 0; } .rows .no { margin-right: 6px; } .rows small { display: block; font-size: 13.5px; color: var(--ink-3); overflow-wrap: anywhere; }
   .rows small.you, .held.you { color: var(--you); font-weight: 600; } .rows small.bad { color: var(--bad); } .panel .more { margin-top: 14px; font-size: 14px; font-weight: 600; }
+  .machine { margin: 16px 0 2px; font-size: 14px; color: var(--ink-2); } .trouble + .machine, .machine:first-child { margin-top: 0; }
   .meter { position: relative; height: 10px; margin: 8px 0 7px; background: var(--brick); border-radius: 3px; } .meter i { display: block; height: 10px; min-width: 3px; border-radius: 3px; background: var(--test); } .meter.slow i { background: var(--hi); }
   .meter b { position: absolute; top: -3px; height: 16px; width: 2px; background: var(--ink); box-shadow: 0 0 0 1.5px var(--panel); }
   .scroll { overflow-x: auto; } td .meter { margin: 6px 0 0; min-width: 90px; } td.name { min-width: 220px; overflow-wrap: anywhere; font-weight: 600; } td.name .dim { font-weight: 400; } td.wide { width: 32%; }
@@ -333,12 +334,16 @@ function line(j, steps) {
 const hero = (...kids) => h('header', { class: 'hero' }, kids)
 const facts = (j) => [j.risk && h('span', { class: j.risk === 'high' ? 'bad' : null }, cap(j.risk) + ' risk'), j.pr && h('span', null, link(j.pr_url, 'Pull request #' + j.pr)), h('span', { title: 'What its Claude agents would cost at API prices. Workers are billed by opencode.' }, usd(j.cost)), h('span', { title: 'Time agents, workers and tests were at it' }, span(j.worked) + ' of work')]
 const live = (j) => !['merged', 'rejected'].includes(j.stage)
-const working = (j) => live(j) && !j.needs && j.stage !== 'queued'
+const working = (j) => live(j) && !j.needs && !j.paused && j.stage !== 'queued'
 const nowText = (j, at) => h('p', { class: 'says' }, inline(j.text), ' ', working(j) && j.since && h('b', null, span(at - j.since) + ' so far'), working(j) && j.usual && h('span', { class: 'dim' }, ' (a full run usually takes ' + span(j.usual) + ')'))
 
+// Every test run there is: in this machine's queue, and on other machines (those have a host).
+const queued = (s) => (Array.isArray(s.tests) ? s.tests : [])
+const away = (s) => (s.remote && s.remote.runs) || []
+const allRuns = (s) => [...queued(s), ...away(s)]
 const hasRun = (what, s) => what + (/s$/.test(what) ? ' have' : ' has') + ' run for ' + span(s)
 // What to say when a job's own test takes longer than it does as a rule, or has stopped working.
-const slowTest = (s, j) => (Array.isArray(s.tests) ? s.tests : []).filter((e) => e.job === j.id && e.running).map((e) => [
+const slowTest = (s, j) => allRuns(s).filter((e) => e.job === j.id && e.running).map((e) => [
   e.slow && h('p', { class: 'held you' }, 'Slow: ' + hasRun(e.what, s.at - e.since) + '. Usually: ' + lap(e.usual.usual) + '.'),
   idle(e) && h('p', { class: 'held you' }, idle(e))])
 const idle = (e) => e.load && e.load.idle >= 180 && 'This test run has hardly used the processor for ' + span(e.load.idle) + '. It may hang, or wait for something that runs elsewhere, such as a container.'
@@ -492,7 +497,7 @@ const waitingFor = (s) => { // everything that needs a person: what takes one co
 }
 const settled = (j) => j.needs.ask && j.needs.ask.given // answered: nothing more to do for the person
 function headline(s) {
-  const n = waitingFor(s).filter((j) => !settled(j)).length, test = (Array.isArray(s.tests) ? s.tests : []).find((e) => e.running && e.job), of = test && jobOf(s, test.job)
+  const n = waitingFor(s).filter((j) => !settled(j)).length, test = allRuns(s).find((e) => e.running && e.job), of = test && jobOf(s, test.job)
   const say = s.busy ? plural(s.busy, 'job') + (s.busy === 1 ? ' is' : ' are') + ' being worked on, ' + s.places + ' can be at once.' : 'No job is being worked on.'
   return hero(h('p', { class: 'head' }, n ? plural(n, 'job') + (n === 1 ? ' needs you' : ' need you') : 'Nothing needs you right now'),
     h('p', { class: 'sub' }, say, of && ' On #' + of.issue + ', ' + hasRun(test.what, s.at - test.since) + '.'), trouble(s.jobs, 'The jobs'))
@@ -519,23 +524,28 @@ function upNext(s) {
 const jobOf = (s, id) => (Array.isArray(s.jobs) ? s.jobs : []).find((j) => j.id === id)
 const jobLink = (s, id) => { const j = jobOf(s, id); return h('a', { href: jobUrl(id) }, 'Job ' + (j ? '#' + j.issue : id)) }
 
-// One run in the test queue. A run is slow against what its own command usually takes, never against a fixed limit.
+// One test run. A run is slow against what its own command usually takes, never against a fixed limit.
 function testRun(s, e, full) {
-  const took = s.at - e.since, u = e.usual, over = e.running && u && took > u.usual, load = e.load || {}
+  const took = s.at - (e.since || s.at), u = e.usual, over = e.running && u && took > u.usual, load = e.load || {}
   const about = [e.what, u && 'usually ' + lap(u.usual), full && e.running && load.cpu != null && 'uses ' + (load.cpu / 100).toFixed(1) + ' processor cores and ' + (load.memory / 2 ** 30).toFixed(1) + ' GB, most of it ' + load.busiest]
   return h('li', null,
     h('div', { class: 'two' }, h('span', null, e.job ? jobLink(s, e.job) : e.kind === 'ci' ? 'CI run of ' + e.project : 'Another run in ' + e.project),
-      h('span', { class: 'pill ' + (e.slow ? 'you' : e.running ? 'run' : 'dim') }, (e.running ? 'running ' : 'waiting ') + span(took))),
+      h('span', { class: 'pill ' + (e.slow ? 'you' : e.running ? 'run' : 'dim') }, (e.running ? 'running ' : 'waiting ') + (e.since ? span(took) : ''))),
     e.running && u && h('div', { class: 'meter' + (e.slow ? ' slow' : ''), role: 'img', 'aria-label': span(took) + ' of the usual ' + span(u.usual) },
       h('i', { style: 'width: ' + (over ? 100 : 100 * took / u.usual) + '%' }), over && h('b', { style: 'left: ' + 100 * u.usual / took + '%', 'data-tip': 'Usually done here, after ' + span(u.usual) })),
     h('small', null, about.filter(Boolean).join(' · ')),
     e.slow && h('small', { class: 'you' }, 'Slow: it took ' + lap(u.longest) + ' at most in its last ' + u.runs + ' runs.'),
     idle(e) && h('small', { class: 'you' }, idle(e)))
 }
+// The runs by machine. With nothing on another one, this machine needs no heading.
+function byMachine(s, full) {
+  const here = queued(s), far = away(s), rows = (list) => h('ul', { class: 'rows' }, list.map((e) => testRun(s, e, full)))
+  const mine = here.length ? rows(here) : h('p', { class: 'dim' }, 'Free: no tests are running.')
+  return [trouble(s.tests, 'The test queue'), far.length ? [h('h3', { class: 'machine' }, 'This machine'), mine, [...new Set(far.map((e) => e.host))].map((host) => [h('h3', { class: 'machine' }, host), rows(far.filter((e) => e.host === host))])] : mine,
+    s.remote && s.remote.error ? trouble(s.remote, 'The tests on other machines') : s.remote && s.remote.trouble && h('p', { class: 'trouble' }, s.remote.trouble)]
+}
 function tests(s) {
-  const q = Array.isArray(s.tests) ? s.tests : []
-  return panel('Test queue', 'One heavy test run at a time on this machine', trouble(s.tests, 'The test queue'), !q.length ? h('p', { class: 'dim' }, 'Free: no tests are running.') :
-    h('ul', { class: 'rows' }, q.map((e) => testRun(s, e))), h('p', { class: 'more' }, h('a', { href: '#/tests' }, 'How long tests take')))
+  return panel('Tests', 'One heavy run at a time on this machine', byMachine(s), h('p', { class: 'more' }, h('a', { href: '#/tests' }, 'How long tests take')))
 }
 
 // The worker tasks that are not finished: being built, then those that wait for the foreman, then those that wait for a worker.
@@ -563,16 +573,15 @@ const models = (w) => w.models.length > 0 && h('div', { class: 'scroll', style: 
 // ---- tests ---------------------------------------------------------------------------------------------------------
 const bar = (part, slow) => h('div', { class: 'meter' + (slow ? ' slow' : '') }, h('i', { style: 'width: ' + Math.min(100, 100 * part) + '%' }))
 function testsPage(s, t) {
-  const q = Array.isArray(s.tests) ? s.tests : [], w = s.workers && !s.workers.error ? s.workers : null
-  const on = q.find((e) => e.running), waits = q.filter((e) => !e.running).length
-  const top = hero(h('p', { class: 'head' }, on ? hasRun(cap(on.what), s.at - on.since) : 'No tests are running'),
-    h('p', { class: 'sub' }, on && on.usual ? 'Usually ' + lap(on.usual.usual) + '. ' : '', waits ? plural(waits, 'run') + (waits === 1 ? ' waits' : ' wait') + ' for the machine.' : 'Nothing waits for the machine.'))
+  const w = s.workers && !s.workers.error ? s.workers : null, runs = allRuns(s).filter((e) => e.running), on = runs[0], waits = allRuns(s).length - runs.length
+  const top = hero(h('p', { class: 'head' }, on ? hasRun(cap(on.what), s.at - on.since) + (on.host ? ' on ' + on.host : '') : 'No tests are running'),
+    h('p', { class: 'sub' }, on && on.usual ? 'Usually ' + lap(on.usual.usual) + '. ' : '', runs.length > 1 ? plural(runs.length - 1, 'other run') + (runs.length === 2 ? ' goes' : ' go') + ' on as well. ' : '', waits ? plural(waits, 'run') + (waits === 1 ? ' waits' : ' wait') + ' for a turn.' : 'Nothing waits for a turn.'))
   const now = h('div', { class: 'grid lift' },
-    panel('Running and waiting', 'One heavy test run at a time on this machine', trouble(s.tests, 'The test queue'), q.length ? h('ul', { class: 'rows' }, q.map((e) => testRun(s, e, true))) : h('p', { class: 'dim' }, 'Free: no tests are running.')),
+    panel('Running and waiting', 'One heavy run at a time on this machine', byMachine(s, true)),
     w ? panel('Worker tasks', 'Small pieces of a job, built by models in opencode', w.tasks.length ? h('ul', { class: 'rows' }, w.tasks.map((x) => taskRow(s, x, w.usual))) : h('p', { class: 'dim' }, 'No task is waiting or being built.')) : null)
   if (!t) return [top, now, h('p', { class: 'calm' }, 'Reading what ran before…')]
   if (t.error) return [top, now, h('p', { class: 'trouble' }, 'What ran before could not be read: ' + t.error)]
-  const files = Array.isArray(t.files) ? t.files : [], most = Math.max(...t.commands.map((c) => c.usual), 1)
+  const files = Array.isArray(t.files) ? t.files : [], far = t.latest.some((r) => r.host), most = Math.max(...t.commands.map((c) => c.usual), 1)
   const short = (name) => { const cut = Math.max(name.lastIndexOf('/'), /^[\w.$]+$/.test(name) && !/\.[jt]sx?$|\.py$/.test(name) ? name.lastIndexOf('.') : -1) + 1; return [h('span', null, name.slice(cut)), cut > 0 && h('div', { class: 'dim' }, name.slice(0, cut - 1))] }
   const th = (text, r) => h('th', { class: r ? 'r' : null }, text)
   return [top, now,
@@ -584,9 +593,9 @@ function testsPage(s, t) {
       t.files.loading ? h('p', { class: 'dim' }, 'Reading the output of the latest checks…') : !files.length ? h('p', { class: 'dim' }, 'No check’s output says how long a test file took. Maven with -q and Gradle leave it out.') :
         h('table', null, h('thead', null, h('tr', null, th('Test file'), th('Took'), th(''), th('In'))), h('tbody', null, files.map((f) => h('tr', { 'data-key': f.name }, h('td', { class: 'name' }, short(f.name)), h('td', { class: 'nowrap' }, f.seconds < 10 ? f.seconds + 's' : lap(f.seconds)),
           h('td', { class: 'wide' }, bar(f.seconds / files[0].seconds)), h('td', null, f.check, h('div', { class: 'dim' }, when(f.at))))))))),
-    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Latest runs on this machine'), t.shares.length > 0 && h('p', null, 'Last 24 hours: ' + t.shares.slice(0, 4).map((x) => x.project + ' ' + span(x.seconds) + ' in ' + plural(x.runs, 'run')).join(', '))), h('div', { class: 'in scroll' },
-      !t.latest.length ? h('p', { class: 'dim' }, 'Nothing has run yet.') : h('table', null, h('thead', null, h('tr', null, th('Started'), th('What'), th('For'), th('Waited', 1), th('Ran', 1), th('Usually', 1), th('Result'))),
-        h('tbody', null, t.latest.map((r) => h('tr', { 'data-key': r.started + r.what }, h('td', { class: 'nowrap' }, when(r.started)), h('td', { class: 'name' }, r.what), h('td', null, r.job ? jobLink(s, r.job) : r.project), h('td', { class: 'r' }, r.waited ? span(r.waited) : ''),
+    h('section', { class: 'panel' }, h('header', null, h('h2', null, 'Latest runs'), t.shares.length > 0 && h('p', null, 'This machine in the last 24 hours: ' + t.shares.slice(0, 4).map((x) => x.project + ' ' + span(x.seconds) + ' in ' + plural(x.runs, 'run')).join(', '))), h('div', { class: 'in scroll' },
+      !t.latest.length ? h('p', { class: 'dim' }, 'Nothing has run yet.') : h('table', null, h('thead', null, h('tr', null, th('Started'), th('What'), far && th('Where'), th('For'), th('Waited', 1), th('Ran', 1), th('Usually', 1), th('Result'))),
+        h('tbody', null, t.latest.map((r) => h('tr', { 'data-key': r.started + r.what + (r.host || '') }, h('td', { class: 'nowrap' }, when(r.started)), h('td', { class: 'name' }, r.what), far && h('td', null, r.host || 'this machine'), h('td', null, r.job ? jobLink(s, r.job) : r.project), h('td', { class: 'r' }, r.waited ? span(r.waited) : ''),
           h('td', { class: 'r' + (r.slow ? ' you' : '') }, lap(r.seconds) + (r.slow ? ', slow' : '')), h('td', { class: 'r dim' }, r.usual ? lap(r.usual) : ''), h('td', null, h('span', { class: 'pill ' + (r.exit === 75 ? 'dim' : r.exit ? 'bad' : 'ok') }, r.exit === 75 ? 'Never ran' : r.exit ? 'Failed' : 'Passed')))))))),
   ]
 }

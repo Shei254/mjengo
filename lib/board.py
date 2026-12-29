@@ -43,6 +43,11 @@ def head(text):
     return fields
 
 
+def gave_up_place(job):
+    """True for a job whose suites failed through no fault of its own. One that was paused on purpose keeps its place."""
+    return (job.get("paused") or {}).get("kind") not in (None, "asked")
+
+
 def section(text, heading):
     m = re.search(rf"^## {re.escape(heading)}\s*\n(.*?)(?=^## |\Z)", text or "", re.M | re.S)
     return m.group(1).strip() if m else ""
@@ -163,11 +168,14 @@ def steps(cfg, hosted):
 
 class Job:
     """One job as the page shows it. passes: its agents' (transcripts.Passes); tasks: its worker tasks; queue: the test queue's
-    entries, the holder first; usual: how long a full run takes; titles: {job id: "#12"} to name other jobs by."""
+    entries, the holder first; usual: how long a full run takes; names: {job id: "#12"} to name other jobs by; remote: what runs or
+    waits on other machines (lib/remoteruns.py); blocker: (job id, file) that keeps a queued job waiting now (lib/claims.py), None when its
+    files are free, False when that can't be told."""
 
-    def __init__(self, folder, data, cfg, passes=(), tasks=(), queue=(), usual=None, names=None):
+    def __init__(self, folder, data, cfg, passes=(), tasks=(), queue=(), usual=None, names=None, remote=(), blocker=None):
         self.dir, self.data, self.cfg = Path(folder), data, cfg
         self.passes, self.tasks, self.queue, self.usual, self.names = list(passes), list(tasks), list(queue), usual, names or {}
+        self.remote, self.blocker = list(remote), blocker
         self.now = time.time()
         self.id, self.issue, self.stage, self.round = data["id"], data["issue"], data["stage"], data.get("round") or 0
         self.visits = self._visits()
@@ -326,7 +334,9 @@ class Job:
             return "It waits its turn: one job of this project at a time runs every suite."
         mine = self.in_queue()
         if not mine or mine[0] == 0:
-            return None
+            away = [r for r in self.remote if r["job"] == self.id]
+            waits = away and not mine and not any(r["running"] for r in away)
+            return f"Its tests wait for a free place on {away[0]['host']}." if waits else None
         holder = self.queue[0]
         place = "next in line" if mine[0] == 1 else f"number {mine[0]} in line"
         return f"Its tests wait in this machine's test queue, {place}. {self.holder(holder)} has held it since {clock(holder['since'])}."
@@ -338,13 +348,14 @@ class Job:
 
     def last_sign(self):
         """When something last worked on this job, or None when something is at it right now."""
-        if self.in_queue() or self.running_checks() or self.waits_for_turn() or any(t["state"] == "claimed" for t in self.tasks):
+        if any(r["job"] == self.id for r in self.remote) or self.in_queue() or self.running_checks() or self.waits_for_turn() or any(t["state"] == "claimed" for t in self.tasks):
             return None
         signs = [p["last"] for p in self.passes if p["last"]] + [self.at("job.json"), self.visits[-1]["from"] if self.visits else None]
         return max((s for s in signs if s), default=None)
 
     def paused(self):
-        """{"kind", "why", ...} while a suite that fails through no fault of this job keeps it from going on, else None."""
+        """{"kind", "why", ...} while a suite that fails through no fault of this job keeps it from going on, or (kind "asked") while the
+        orchestrator leaves it on purpose, else None."""
         return self.data.get("paused") if self.stage not in WAITING | ENDED else None
 
     def quiet(self):
@@ -380,6 +391,8 @@ class Job:
     def sentence(self):
         """What is happening to the job, as one would tell a colleague."""
         step, n = self.step(), self.round
+        if self.paused() and self.paused()["kind"] == "asked":
+            return f"Paused on purpose since {clock(common.epoch(self.paused()['at']))}: {self.paused()['why']}. It keeps its round and its place."
         if self.paused():
             return f"Paused: {self.paused()['why']}. It keeps its round" + (
                 f" and goes on when {self.cfg['base_branch']} changes." if self.paused()["kind"] == "broken" else ".")
@@ -392,7 +405,11 @@ class Job:
         if step == "spec":
             return "The spec writer is working out what exactly to build."
         if step == "queued":
-            other, _, path = (self.data.get("waiting_for") or "").partition(": ")
+            if self.blocker is False:
+                return "It waits for another job, which changes the same files."
+            if not self.blocker:  # job.json names the job it was first queued behind, which may have merged long ago
+                return "The files it waited for are free. It starts when there is a place for it."
+            other, path = self.blocker
             return f"It waits for the job for {self.names.get(other, other)}, which changes the same file: {path}."
         if step == "build":
             return self._building()
@@ -454,7 +471,7 @@ class Job:
         run = self.running_checks()
         if step == "gate":
             return "The tests for the changed files are running." + (self._progress(run) if run else "")
-        if run or (self.in_queue() or [None])[0] == 0:
+        if run or (self.in_queue() or [None])[0] == 0 or any(r["job"] == self.id and r["running"] for r in self.remote):
             return "Every test suite is running on the change." + (self._progress(run) if run else "")
         return "Every review passed. Every test suite runs next, on the change with the newest " + self.cfg["base_branch"] + "."
 
@@ -505,7 +522,7 @@ class Job:
             ask = self.ask()
             return {"what": "It asked a question.", "why": [], "check": [], "ask": ask,
                     "do": [d for d in (issue, None if ask else {"say": "/factory run", "label": "Then go on"}) if d]}
-        if self.paused():
+        if self.paused() and self.paused()["kind"] != "asked":
             broken = self.paused()["kind"] == "broken"
             return {"what": f"Its tests are red on {self.cfg['base_branch']} too." if broken else "A test suite ran out of time twice.", "check": [],
                     "why": [f"{self.paused()['why'][:1].upper()}{self.paused()['why'][1:]}.",
@@ -524,7 +541,7 @@ class Job:
         """[{"state", "seconds", "notes": [[text, tone]]}] for each of STEPS. State: done, now, you, wait, quiet, stopped or todo."""
         here = STEPS.index(self.column())
         mine = {"queued": "wait", "rejected": "stopped", "merged": "done"}.get(self.stage) or (
-            "you" if self.stage in WAITING else "quiet" if self.quiet() else "now")
+            "you" if self.stage in WAITING else "wait" if self.paused() else "quiet" if self.quiet() else "now")
         spent = {}
         for v in self.visits:
             col = COLUMN.get(v["step"])
@@ -595,7 +612,7 @@ class Job:
             "pr_url": d.get("pr_url"), "stage": self.stage, "step": self.step(), "column": self.column(), "round": self.round,
             "round_limit": d.get("round_limit"), "risk": (d.get("intake") or {}).get("risk"), "cells": self.cells(),
             "back": {**back, "round": self.round} if back and not done else None, "text": self.sentence(),
-            "paused": bool(self.paused()), "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
+            "paused": (self.paused() or {}).get("kind"), "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
             "queue": None if done else self.queue_wait(), "needs": self.needs(), "cost": d.get("cost_usd"),
             "unpriced": d.get("unpriced_models") or [], "started": common.epoch(d.get("started")), "ended": common.epoch(d.get("ended")),
             "worked": int(spent), "waited": self.waited_for_you(),

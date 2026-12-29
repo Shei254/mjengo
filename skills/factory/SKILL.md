@@ -206,6 +206,11 @@ the base too. 77: it ran out of time twice. The job keeps its stage and its roun
 printed, and start what `factory-job queue` lists. The queue shows the job as `wait`, and as `resume` once the base has moved. When the user says to try again (`/factory run <n>`), run the same
 command again. Never fix the base yourself.
 
+**Leaving a job on purpose.** When you let a job lie for a reason its files don't show (a server restarts, another job must merge first, the user asked you to wait), run
+`factory-job pause <id> --why '<reason>'`: otherwise the dashboard says that there is no sign of work and tells the user to start you again. Write the reason for the user, with what ends
+the wait. The job keeps its place. Once it is over, run `factory-job unpause <id>` and go on; `advance`, `full` and `merge` lift it too. The queue shows it as `wait` with `paused on purpose`:
+check then whether the reason still holds, since a session that ended can't. Don't use it for a job that waits for a test queue, another job's files or the user: the page knows those.
+
 - PASS: `factory-job advance <id> review` and go to **review**. It writes the fixed check's findings to
   `round-<N>/fixed-check.md` for reviewer-code; they never stop the job here.
 - FAIL: `factory-job advance <id> build`. If it refuses because this was the last round, or because the round failed
@@ -315,7 +320,7 @@ yourself and don't sum it up. Only when they say it is fine, run `factory-job ok
 
 ## /factory run <n>
 
-Run one issue with the same steps. If `factory-job queue` shows a job for it, resume that job, also when it says `paused` (run its `full` or `merge` again); otherwise
+Run one issue with the same steps. If `factory-job queue` shows a job for it, resume that job, also when it says `paused` (run its `full` or `merge` again; when it says `on purpose`, `factory-job unpause <id>` first); otherwise
 `factory-job create <n>`. Finish with the summary line for that job.
 
 ## /factory init
