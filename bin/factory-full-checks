@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Every suite the project has: the full run, and the run before a merge.
 
-Usage: factory-full-checks [--fresh]
+Usage: factory-full-checks [--fresh] [--judge FILE]
   from a job's worktree (the gate does); exit 0 only when every suite passes, 1 when one failed, 75 when none failed but one never
   ran (it waited checks.wait_minutes for its turn): that is no result. --fresh runs every suite again even where
   this content already has a kept result.
+  --judge (the gate does) runs a suite that failed again on the same code, and when it fails again on the base, and writes whose
+  failure it is to FILE (lib/reruns.py). A suite that passes the second time counts as passed. Exit 76 when a suite is broken on
+  the base as well, 77 when one ran out of time twice; 1 only when a failure is the job's.
 
 The suites are `checks.full.commands` in .factory/config.json, each {"name", "command", "timeout_minutes"?}.
 They run in the working directory, one after the other (side by side with `checks.full.parallel`), and all of
@@ -27,9 +30,14 @@ sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file_
 import checks  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
+import reruns  # noqa: E402
 
 
 def main(argv):
+    judge = None
+    if "--judge" in argv[:-1]:
+        at = argv.index("--judge")
+        judge, argv = argv[at + 1], argv[:at] + argv[at + 2:]
     if not set(argv) <= {"--fresh"}:
         sys.exit(__doc__.strip())
     fresh = "--fresh" in argv
@@ -61,43 +69,89 @@ def main(argv):
 
     progress = checks.Progress([s["name"] for s in suites])
 
+    def check(index, suite, folder=cwd, env=env, fresh=fresh, keep=True):
+        return progress.run(index, lambda: checks.run_check(
+            suite["command"], folder, suite.get("timeout_minutes") or full["timeout_minutes"],
+            runner=cfg["checks"]["runner"], env={**env, "MJENGO_FRESH": "1"} if fresh else env, kind=suite.get("kind", "command"),
+            name=suite["name"], cache_dir=checks.results_dir(jobs) if keep else None, fresh=fresh, hosts=cfg["hosts"],
+            wait_minutes=cfg["checks"]["wait_minutes"], who=f"{Path(repo).name} {job_id or ''}: {suite['name']}"))
+
     def run(item):
-        index, suite = item
-        return suite, progress.run(index, lambda: checks.run_check(
-            suite["command"], cwd, suite.get("timeout_minutes") or full["timeout_minutes"],
-            runner=cfg["checks"]["runner"], env=env, kind=suite.get("kind", "command"), name=suite["name"],
-            cache_dir=checks.results_dir(jobs), fresh=fresh, hosts=cfg["hosts"], wait_minutes=cfg["checks"]["wait_minutes"],
-            who=f"{Path(repo).name} {job_id or ''}: {suite['name']}"))
+        return item[1], check(*item)
 
     if full["parallel"] and len(suites) > 1:
         with ThreadPoolExecutor(max_workers=len(suites)) as pool:
             results = list(pool.map(run, enumerate(suites)))
     else:
         results = map(run, enumerate(suites))
-    failed, not_run = False, []
+    ran = []
     for suite, res in results:
+        ran.append((suite, res))
+        if res.infra and not full["parallel"]:
+            break  # the next one would wait as long again
+    verdicts = {}
+    if judge and full["rerun"]:
+        ran, verdicts = judged(ran, suites, check, reruns.Base(repo, cfg, cwd, job_id or "run"), cfg)
+        reruns.write(judge, verdicts.pop("base"), [{k: x for k, x in v.items() if k != "first"} for v in verdicts.values()])
+    failed, not_run = [], []
+    for suite, res in ran:
         if res.infra:
             print(f"== {suite['name']}: not run after {res.waited or res.seconds}s\n   {suite['command']}\n"
                   + "\n".join("   " + line for line in res.output.rstrip().splitlines()[-10:]))
             not_run.append(suite["name"])
-            if not full["parallel"]:
-                break  # the next one would wait as long again
             continue
         print(f"== {suite['name']}: exit {res.exit_code} {checks.took(res)}"
               f"\n   {suite['command']}")
+        verdict = verdicts.get(suite["name"])
+        if verdict:
+            print(f"   Whose failure: {verdict['verdict']}. {verdict['why']}")
+            if not res.exit_code:
+                print("   The run that failed ended with:\n" + "\n".join("   | " + line for line in verdict["first"]))
         if res.exit_code:
-            failed = True
+            failed.append(verdict["verdict"] if verdict else "job")
             print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-60:]))
         else:
             print("\n".join("   " + line for line in res.output.rstrip().splitlines()[-5:]))
-    if failed:
+    if "job" in failed:
         print("A red result is kept for this exact content: change the content, or run with --fresh if it wasn't the "
               "change's fault.")
         sys.exit(1)
     if not_run:
         print(f"Not run: {', '.join(not_run)}. That is no result: run this again.")
         sys.exit(checks.NOT_RUN)
+    if failed:
+        sys.exit(checks.TIMED_OUT if "timeout" in failed else checks.BASE_BROKEN)
     checks.mark_green(jobs, tree)
+
+
+def judged(ran, suites, check, base, cfg):
+    """The runs with their last results, and {suite: verdict} of those that failed, with the base's commit under "base". One after the other, once
+    every suite has run: a second run beside the others would fail of the same load."""
+    changed, verdicts, out = base.changed(), {"base": base.sha}, dict(enumerate(res for _, res in ran))
+    red = [i for i, res in out.items() if res.exit_code and not res.infra]
+    red.sort(key=lambda i: not reruns.in_changed(reruns.tests_of(out[i].output, cfg), changed))  # what needs no other run first
+    try:
+        for i in red:
+            suite, first, last = suites[i], out[i], []
+
+            def again():
+                last.append(check(i, suite, fresh=True))
+                return last[0]
+
+            v = reruns.judge(suite["name"], first, again, lambda: base.run(lambda folder, env: check(i, suite, folder, env, True, False)),
+                             changed, cfg)
+            if v is None:  # an extra run never got its turn. A failure without a verdict is nobody's yet: the whole run goes on later
+                for j in red:
+                    if suites[j]["name"] not in verdicts:
+                        out[j] = checks.Result(checks.NOT_RUN, last[0].output if last[0].infra else "", 0, infra=True)
+                break
+            verdicts[suite["name"]] = {**v, "first": first.output.rstrip().splitlines()[-60:]}
+            out[i] = last[0] if last else first
+            if v["verdict"] == "job":
+                break  # the job goes back whatever the other suites' reruns would say
+    finally:
+        base.close()
+    return [(suites[i], res) for i, res in out.items()], verdicts
 
 
 if __name__ == "__main__":

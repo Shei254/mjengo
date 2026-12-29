@@ -40,6 +40,7 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | `factory-task` | the worker add-on's task queue (experimental; only with `opencode` in `workers.sources`; docs/workers.md): the foreman adds and reviews tasks, workers claim them |
 | `factory-retro` | the retro add-on's inputs, guard and log (experimental; only with `retro.enabled`; docs/retro.md) |
 | `factory-metrics` | per-job numbers |
+| `factory-causes` | why jobs lost rounds, and the names of causes (docs/causes.md); `factory-job` records, the builder names |
 | `factory-dashboard` | the dashboard, on `dashboard.port` (8010): where the user watches the jobs and answers their questions |
 
 Every one of them takes `-h` or no arguments for its usage.
@@ -191,14 +192,19 @@ returns, read `build.md`'s first line:
 
 **gate.** Run `factory-gate <id>` with Bash `run_in_background`: the checks can outlast Bash's 10-minute limit. Do the
 same for `factory-job full <id>` and `factory-job merge <id>`, which run every suite. A red result is kept for the same content
-(and the same ignored files: installed dependencies, generated code); when a failure wasn't the change's fault (a flaky
-test, a host that was down) run them again with `--fresh` (`factory-gate <id> --fresh`) or `MJENGO_FRESH=1` in front of
-`factory-job full|merge`. The gate prints `GATE: PASS`, `GATE: FAIL` or `GATE: NOT RUN`.
+(and the same ignored files: installed dependencies, generated code); `full` and `merge` run a
+failed suite again by themselves, to see whose failure it is. When a round's gate failed through no fault of the change (a flaky
+test, a host that was down) run it again with `factory-gate <id> --fresh`. The gate prints `GATE: PASS`, `GATE: FAIL` or `GATE: NOT RUN`.
 
 **Not run (exit 75)**, from any of the three: a check waited `checks.wait_minutes` (12 hours) for its turn in this machine's test queue or on a host and
 never got it, or no host could be reached. That is no verdict. The job keeps its stage and its round, so don't advance it and don't resume the builder. Tell the user
 in one line what it printed (it names who holds the queue) and run the same command again. When that isn't run either, leave the job: the
 next `/factory run` shows it as `resume`. A wait is nothing to report before that, and never stop another run to end one.
+
+**Paused (exit 76 or 77)**, from `factory-job full` or `factory-job merge`: a suite failed, the script ran it again, and it is not this job's failure. 76: it fails on
+the base too. 77: it ran out of time twice. The job keeps its stage and its round and gives up its place: don't advance it and don't resume the builder. Tell the user in one line what it
+printed, and start what `factory-job queue` lists. The queue shows the job as `wait`, and as `resume` once the base has moved. When the user says to try again (`/factory run <n>`), run the same
+command again. Never fix the base yourself.
 
 - PASS: `factory-job advance <id> review` and go to **review**. It writes the fixed check's findings to
   `round-<N>/fixed-check.md` for reviewer-code; they never stop the job here.
@@ -309,7 +315,7 @@ yourself and don't sum it up. Only when they say it is fine, run `factory-job ok
 
 ## /factory run <n>
 
-Run one issue with the same steps. If `factory-job queue` shows a job for it, resume that job; otherwise
+Run one issue with the same steps. If `factory-job queue` shows a job for it, resume that job, also when it says `paused` (run its `full` or `merge` again); otherwise
 `factory-job create <n>`. Finish with the summary line for that job.
 
 ## /factory init

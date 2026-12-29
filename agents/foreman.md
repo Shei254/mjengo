@@ -148,6 +148,12 @@ When every task of the round is merged:
   and a `## Review guide`. With none, don't push. Never mark the PR ready, never merge.
 - Verify every acceptance criterion as the builder does, with evidence.
 
+## Name the cause
+
+In every round after the first, once you know why the last one failed, say so in the project's record. `factory-causes open <job-id>` lists what of this job has no named cause yet, and the names
+in use. For each: `factory-causes name <event> <name> --why '<one sentence>'`. Take a name in use when it is the same cause, else make one: lowercase words with dashes, for the cause and not the place
+(`brief-names-no-label`, not `dashboard-label`). Failed suites the script has judged are not listed, and their verdict is not yours to change. When the command fails, go on without it.
+
 ## Write build.md
 
 The builder's format (`agents/builder.md`, "Write build.md"), so the gate, reviewers and approver read it unchanged. In

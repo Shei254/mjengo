@@ -64,7 +64,7 @@ DEFAULTS = {
         "runner": "local",
         "wait_minutes": 720,
         "round": {"timeout_minutes": 90, "parallel": False, "targets": []},
-        "full": {"timeout_minutes": 180, "parallel": False, "commands": []},
+        "full": {"timeout_minutes": 180, "parallel": False, "rerun": True, "commands": []},
     },
     "workers": {"sources": ["claude"], "lease_minutes": 20, "max_minutes": 60, "max_attempts": 3, "same_failure_limit": 2,
                 "fallback_minutes": 30, "default_slots": 4, "pause_minutes": 5},
@@ -214,6 +214,7 @@ def problems(cfg):
              "each checks.round.targets entry needs name, match (a list of globs) and command")
         want(not isinstance(t, dict) or t.get("kind", "command") in CHECK_KINDS,
              f"a check's kind must be one of {', '.join(sorted(CHECK_KINDS))}")
+    want(isinstance(cfg["checks"]["full"].get("rerun"), bool), "checks.full.rerun must be true or false")
     for c in cfg["checks"]["full"]["commands"]:
         want(isinstance(c, dict) and c.get("name") and c.get("command"),
              "each checks.full.commands entry needs name and command")
