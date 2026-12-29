@@ -5,7 +5,9 @@ Usage:
   factory-gate <job-id>            the round's checks: write round-N/checks.md; exit 0 on PASS, 1 on FAIL, and 75 when a
                                    check never ran (the test queue or the hosts were taken all the time it waited). That is
                                    no verdict: nothing is written, and the job stays where it is until the gate runs again
-  factory-gate <job-id> --full     every suite, as round-N/full-checks.md (factory-job full runs it)
+  factory-gate <job-id> --full     every suite, as round-N/full-checks.md (factory-job full runs it). A suite that fails is run again, and
+                                   on the base, to say whose failure it is (lib/reruns.py; round-N/full-checks.json). Exit 76, GATE: BROKEN,
+                                   when it is the base's, and 77, GATE: TIMEOUT, when it ran out of time twice: the job keeps its round
   factory-gate <job-id> --merge    every suite, as round-N/merge-checks.md (factory-job merge runs it)
   factory-gate <job-id> [--full|--merge] --fresh   the same, ignoring kept results (also MJENGO_FRESH=1, which
                                    factory-job full and merge pass on to the gate)
@@ -29,11 +31,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import checks as seam  # noqa: E402
 import common  # noqa: E402
+import reruns  # noqa: E402
 
 BIN = common.plugin_bin()
 ROUND = [sys.executable, str(BIN / "factory-round-checks")]
 FULL = [sys.executable, str(BIN / "factory-full-checks")]
 TAIL = 80
+HELD = {seam.BASE_BROKEN: "BROKEN", seam.TIMED_OUT: "TIMEOUT"}  # a failure that isn't the job's and lets nothing merge
 HOOK_WAIT = 1800  # seconds the stop hook waits in the test queue: Claude Code ends the hook after hooks.json's timeout
 REPO = CONFIG = JOBS = None
 
@@ -98,6 +102,11 @@ def gate(job_id, mode):
     protected = protected_changes(worktree)
     checks = ROUND if mode == "round" else FULL
     script = Path(checks[-1]).name.removesuffix(".py")
+    name = {"round": "checks", "full": "full-checks", "merge": "merge-checks"}[mode]
+    judged = round_dir / f"{name}.json"
+    judged.unlink(missing_ok=True)
+    if mode != "round":
+        checks = [*checks, "--judge", str(judged)]
     progress = round_dir / "running.json"
     progress.write_text(json.dumps({"mode": mode, "pid": os.getpid(), "started": time.time()}))
     code, log, seconds = run_checks(worktree, checks, progress)
@@ -105,8 +114,10 @@ def gate(job_id, mode):
         print(f"GATE: NOT RUN ({job_id} round {job['round']}, {script}, after {seconds // 60} min): {seam.why_not_run(log)}\n"
               "This is no verdict on the change. The job stays where it is: run this again.")
         sys.exit(seam.NOT_RUN)
-    verdict = "PASS" if code == 0 and not protected else "FAIL"
-    name = {"round": "checks", "full": "full-checks", "merge": "merge-checks"}[mode]
+    verdict = "PASS" if code == 0 else HELD.get(code, "FAIL")
+    if protected:
+        verdict = "FAIL"
+    again = reruns.read(judged)["suites"]
     (round_dir / f"{name}.log").write_text(log)
     tail = "\n".join(log.rstrip().splitlines()[-TAIL:])
     summary = [
@@ -119,11 +130,14 @@ def gate(job_id, mode):
         "## Summary\n" + "\n".join(f"- {s}" for s in summary) + "\n\n"
         "## Protected paths\n"
         + ("\n".join(f"- {p}" for p in protected) if protected else "None changed.")
+        + (f"\n\n## Reruns\nSuites that failed, and whose failure it is:\n\n{reruns.told(again)}" if again else "")
         + f"\n\n## {script}\nExit {code} in {seconds}s. Last {TAIL} lines of {name}.log:\n\n```\n{tail}\n```\n"
     )
     print(f"GATE: {verdict} ({job_id} round {job['round']}, {script} exit {code} in {seconds}s"
           + (f", protected paths changed: {', '.join(protected)}" if protected else "") + ")")
-    sys.exit(0 if verdict == "PASS" else 1)
+    for v in again:
+        print(f"{v['suite']}: {v['verdict']}. {v['why']}")
+    sys.exit(0 if verdict == "PASS" else 1 if verdict == "FAIL" else code)
 
 
 def hook():

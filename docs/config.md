@@ -40,6 +40,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `checks.full.commands` | `[]` | Every suite: a list of `{"name", "command", "timeout_minutes"?, "kind"?}`. All run even when one fails. Results are kept by content (ADR 0004). |
 | `checks.full.timeout_minutes` | `180` | Per command, unless the suite says. |
 | `checks.full.parallel` | `false` | Run the suites side by side. |
+| `checks.full.rerun` | `true` | Run a suite that failed again, on the same code and then on the base, so that only a failure of the job's own costs it a round ([causes.md](causes.md), ADR 0025). |
 | `companions` | `{"enabled": false}` | Whether the agents use the companion plugin's skills where it is installed ([companions.md](companions.md)). `/factory init` asks and records the answer. |
 | `hosts` | `[]` | Names of hosts in the machine-wide hosts file this project may use. Empty means every host in the file. Only read when `checks.runner` is `remote`. |
 | `screens` | `{"command": null, "reference": null, "sizes": [1280, 360]}` | The project's screenshot command, an optional reference design (a folder of images, `{"folder": ...}`, or `{"command": ...}` that saves them), and the widths to save (one to six, 100 to 8000). Without `command` the UI review is not routed ("Looking at screens" below). `/factory init` records them. |

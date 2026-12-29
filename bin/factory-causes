@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Why this project's jobs lose rounds (lib/causes.py, docs/causes.md). factory-job writes the record; this reads it and adds names.
+
+  list [--json]                   every cause, the most widespread first, and whether it came back in a second job
+  open JOB                        what of this job has no named cause yet, and the names in use in this project
+  name EVENT NAME --why TEXT      give a review finding, feedback or a failure of the job's own a cause: a name in use when one fits, else a new one
+                                  (lowercase words with dashes, for the cause and not for the place: brief-names-no-label)
+  import                          record the jobs that ran before there was a record. Reads their files, changes none; a second time adds nothing
+  verdict EVENT VERDICT --why TEXT [--test ID]...
+                                  what an imported failure was: intermittent, broken, timeout or job. Refused for a failure the script judged itself
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import board  # noqa: E402
+import causes  # noqa: E402
+import common  # noqa: E402
+import repeats  # noqa: E402
+from common import Refused  # noqa: E402
+
+JOBS = None
+
+
+def cmd_list(a):
+    if a.json:
+        return print(json.dumps(causes.summary(JOBS)))
+    for g in causes.grouped(causes.read(JOBS)):
+        mark = "REPEATS" if g["repeats"] else "old" if g["background"] else "once"
+        print(f"{mark}\t{g['label']}\t{len(g['jobs'])} job(s), {g['rounds_lost']} round(s) lost\t{', '.join(g['jobs'])}")
+
+
+def cmd_open(a):
+    events = causes.read(JOBS)
+    for e in causes.unnamed(events, a.job):
+        said = e.get("text") or "; ".join(e.get("tests") or []) or e.get("why") or ""
+        print(f"{e['id']}\n  {(e.get('reviewer') or e.get('suite') or e['kind'])}, round {e['round']}: {' '.join(said.split())[:400]}")
+    used = causes.names(events)
+    print("Names in use: " + ("; ".join(f"{n} ({len(j)} job{'s' if len(j) > 1 else ''})" for n, j in used.items()) or "none yet"))
+
+
+def find(event_id):
+    e = next((e for e in causes.read(JOBS) if e["id"] == event_id), None)
+    if not e:
+        raise Refused(f"no event {event_id}: `factory-causes open <job>` lists them")
+    return e
+
+
+def cmd_name(a):
+    find(a.event)
+    if not causes.NAME.match(a.name):
+        raise Refused("a cause's name is lowercase words with dashes, ten at most")
+    if not a.why.strip():
+        raise Refused("--why says in a sentence what caused it")
+    causes.add(JOBS, {"on": a.event, "name": a.name, "why": a.why.strip()})
+    print(f"{a.event}: {a.name}")
+
+
+def cmd_verdict(a):
+    e = find(a.event)
+    if e["kind"] != "failure" or e["source"] != "import":
+        raise Refused("only a failure from an imported job takes a verdict by hand: the script judged this one by running it again"
+                      if e["kind"] == "failure" else "this is no failed run")
+    causes.add(JOBS, {"on": a.event, "verdict": a.verdict, "why": a.why.strip(), **({"tests": a.test} if a.test else {})})
+    print(f"{a.event}: {a.verdict}")
+
+
+def old_events(d, job, seen):
+    """What a job's folder says of the rounds that `seen`, {(round, where)}, doesn't hold yet."""
+    for rd in sorted(d.glob("round-*")):
+        n = rd.name.partition("-")[2]
+        if not n.isdigit():
+            continue
+        then = {**job, "round": int(n)}
+
+        def text(name):
+            return (rd / name).read_text(errors="replace") if (rd / name).is_file() else ""
+
+        def when(name):
+            return {"at": (rd / name).stat().st_mtime, "source": "import"}
+        for where, name in (("gate", "checks"), ("full", "full-checks"), ("merge", "merge-checks")):
+            if (then["round"], where) in seen or not text(f"{name}.md").startswith("GATE: FAIL"):
+                continue
+            log = text(f"{name}.log")
+            for s in board.suites(log):
+                if s["exit"]:
+                    yield causes.failure(then, where, s["name"], "job" if where == "gate" else None,
+                                         (repeats.gate_signature(log) or {"tests": []})["tests"], **when(f"{name}.md"))
+        if (then["round"], "host") not in seen and re.match(r"(Required c|C)hecks of PR #", text("merge-failed.md")):
+            yield from causes.host_checks(then, text("merge-failed.md"), **when("merge-failed.md"))
+        if (then["round"], "review") not in seen:
+            for p in sorted(rd.glob("review-*.md")):
+                if p.read_text(errors="replace").startswith("VERDICT: CHANGES"):
+                    yield causes.finding(then, p.stem.partition("-")[2], repeats.findings(p.read_text(errors="replace")), **when(p.name))
+    if job["stage"] in board.ENDED and not any(where == "ended" for _, where in seen):
+        yield causes.event(job, "ended", "ended", at=common.epoch(job.get("ended")) or time.time(), source="import", stage=job["stage"])
+
+
+def cmd_import(a):
+    known = causes.read(JOBS)
+    new = []
+    for path in sorted(JOBS.glob("*/job.json")):
+        try:
+            job = json.loads(path.read_text())
+        except ValueError:
+            continue
+        seen = {(e["round"], e["where"]) for e in known if e["job"] == job["id"]}
+        new += old_events(path.parent, job, seen)
+    if new:
+        causes.add(JOBS, *new)
+    print(f"{len(new)} event(s) added from the jobs that were there")
+    for e in new:
+        if e["kind"] == "failure" and e["verdict"] is None and e["where"] != "host":
+            print(f"no verdict: {e['id']}")
+
+
+def main(argv):
+    global JOBS
+    p = argparse.ArgumentParser(prog="factory-causes", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("list"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_list)
+    s = sub.add_parser("open"); s.add_argument("job"); s.set_defaults(fn=cmd_open)
+    s = sub.add_parser("name"); s.add_argument("event"); s.add_argument("name"); s.add_argument("--why", required=True); s.set_defaults(fn=cmd_name)
+    s = sub.add_parser("import"); s.set_defaults(fn=cmd_import)
+    s = sub.add_parser("verdict"); s.add_argument("event"); s.add_argument("verdict", choices=causes.VERDICTS)
+    s.add_argument("--why", required=True); s.add_argument("--test", action="append"); s.set_defaults(fn=cmd_verdict)
+    args = p.parse_args(argv)
+    try:
+        JOBS = common.jobs_dir(common.repo_root())
+        args.fn(args)
+    except Refused as e:
+        print(f"factory-causes: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

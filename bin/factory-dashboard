@@ -12,7 +12,8 @@ and kept for a few seconds:
   next      the labelled issues without a job, and why one can't start yet. Asks the issue tracker, so it is read in the
             background and kept for two minutes
 One broken section never blanks the page. /api/job/<id> is one job's history, agents, worker tasks and files. /api/tests is what the
-Tests view adds: the project's slowest commands and test files, and the latest runs on this machine (lib/testruns.py).
+Tests view adds: the project's slowest commands and test files, and the latest runs on this machine (lib/testruns.py). /api/causes is the
+Causes view: why jobs lost rounds, and what came back in a second job (lib/causes.py).
 
 The one thing the page can change: POST /api/job/<id>/answer keeps the answers to a waiting job's questions as answers.json in its folder
 (lib/questions.py). The server runs nothing for them; `factory-job answer` acts on them, in the person's own Claude session.
@@ -35,6 +36,7 @@ from urllib.parse import unquote, urlparse
 PLUGIN = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1])
 sys.path.insert(0, str(PLUGIN / "lib"))
 import board  # noqa: E402
+import causes  # noqa: E402
 import common  # noqa: E402
 import questions  # noqa: E402
 import taskqueue  # noqa: E402
@@ -162,6 +164,7 @@ def tests_detail():
 
 
 _tests = Kept(tests_detail, 4)
+_causes = Kept(lambda: causes.summary(JOBS), 4)
 
 
 WHY = {"file": "an earlier task that changes the same files", "job": "job {}, which changes the same files",
@@ -225,7 +228,7 @@ def state():
     with ThreadPoolExecutor(max_workers=len(SECTIONS)) as pool:
         values = dict(zip(SECTIONS, pool.map(lambda s: s.get(), SECTIONS.values())))
     jobs = values["jobs"] if isinstance(values.get("jobs"), list) else []
-    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} for j in jobs)
+    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} and not j.get("held") for j in jobs)
     return {"at": time.time(), "project": REPO.name, "label": CONFIG["labels"]["queue"], "places": CONFIG["concurrency"], "busy": busy,
             "listening": questions.listening(JOBS),
             "steps": board.steps(CONFIG, common.code_host_type(CONFIG, REPO) == "github"), **values}
@@ -318,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(state()), "application/json")
         if path == "/api/tests":
             return self.send(200, json.dumps(_tests.get()), "application/json")
+        if path == "/api/causes":
+            return self.send(200, json.dumps(_causes.get()), "application/json")
         if path.startswith("/api/job/"):
             found = job_detail(path[len("/api/job/"):])
             return self.send(200, json.dumps(found), "application/json") if found else self.send(404, "not found", "text/plain")

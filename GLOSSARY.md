@@ -42,6 +42,25 @@ _Avoid_: ready, which is a **Worker task** that can be claimed, or a PR that is 
 **Round**: one build → gate → review pass of a job. A job has at most `max_rounds`; a catch-up with the base that needs
 new code, or feedback after an escalation, starts another.
 
+**Verdict** (of a failed suite): whose failure it is, by running the suite again: **intermittent** (it passed the second time), **broken** (it fails on the
+**Base** too), **timeout** (no result), or the **Job**'s own. Only the last costs the job a **Round**.
+_Avoid_: flaky, for a failure nobody ran again
+
+**Held**: a **Job** whose suites fail through no fault of its own. It keeps its stage and its **Round**, holds no place, and can't merge.
+_Avoid_: blocked, which is a builder or a **Worker task** that can't go on; queued
+
+**Cause**: why a **Job** lost a **Round** or stopped, as something that can come back in another job: a test, a suite with its **Verdict**, a check on the pull request, or
+a **Named cause**.
+_Avoid_: failure, which is one event; topic
+
+**Named cause**: a **Cause** that a reader gave a name, for what a script can't match: review findings, feedback, a failure of the job's own. Each project has one list of them.
+
+**Repeated cause**: a **Cause** found in at least two jobs, one of them recorded as it happened. Two hits in one job are not one.
+
+**Proposal**: a fix the **Retro** suggests for a **Repeated cause** outside the worker texts. It waits for a person to accept, decline or keep it, and changes nothing before that. (Decided
+in ADR 0026, not built yet.)
+_Avoid_: draft, which is a pull request that isn't ready; suggestion
+
 **Runner**: what runs a check command on a worktree's exact content and returns its exit code, log and artifacts. The local
 one runs it in the worktree behind the machine-wide test queue; the remote one places it on a Host with a free slot.
 Results are kept by content key, so the same content is never tested twice.

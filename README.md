@@ -108,6 +108,9 @@ slowest checks and test files.
 
 ![The Tests view: a run past its usual time marked slow, the worker tasks that wait and what for, and the slowest checks](docs/dashboard-tests.png)
 
+The Causes view shows why jobs lost rounds and what came back in a second job. When a full run fails, the factory runs the failed suite again, and then on the base, so a
+flaky test or a broken base costs a job no round ([docs/causes.md](docs/causes.md)).
+
 On a public repository anyone can open an issue, so the `factory` label approves its text only as it stood when you added the
 label. If someone who can't label issues edits it or comments on their own issue later, the factory waits until you have read it.
 
@@ -120,12 +123,13 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | --- | --- |
 | `skills/factory/SKILL.md` | the orchestrator: every step, in order |
 | `agents/` | intake, spec-writer, builder, foreman (with the worker add-on), reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
-| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-wait` (how an agent waits for a run in the background), `factory-metrics`, `factory-dashboard` |
+| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-wait` (how an agent waits for a run in the background), `factory-metrics`, `factory-causes` (why jobs lose rounds), `factory-dashboard` |
 | `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
 | `lib/` | the shared Python modules: settings, the checks seam, the ticket tracker and code-host seams |
 | `GLOSSARY.md` | the words this project uses, and where they differ from the companion's software-factory vocabulary |
 | `docs/adr/` | why it is built this way |
 | `docs/companions.md` | the optional companion plugin |
+| `docs/causes.md`, `docs/self-improvement.md` | whose failure a red run is and what comes back; the research behind it |
 | `docs/workers.md` | the worker add-on (experimental): queue, ranking, guards, the opencode prompt |
 | `docs/retro.md` | the retro add-on (experimental) |
 | `workers/`, `examples/opencode-agents.json`, `examples/ranking.json`, `examples/start-workers.sh` | the worker playbook and brief template, the prompt, and the opencode config, ranking and start script `/factory init` fills in |

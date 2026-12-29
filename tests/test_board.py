@@ -252,3 +252,23 @@ def test_the_steps_name_who_does_them_in_this_project(project):
     project.config()
     by = {s["key"]: s for s in board.steps(common.load_config(project.path, validate=False), hosted=False)}
     assert by["merge"]["who"] == "you" and "pull request" not in by["merge"]["what"] and "pull request" not in by["build"]["what"]
+
+
+# ---- a job that a failure of someone else's holds ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind, what", [("broken", "red on main too"), ("timeout", "ran out of time twice")])
+def test_a_held_job_says_which_suite_holds_it_and_how_to_try_again(job, kind, what):
+    j = job("review", [("review", 1, 0), ("full", 1, 5)], round=1, now=500, agents={"reviewers": {}},
+            held={"kind": kind, "mode": "full", "base": "abc", "why": "front end fails on the base too (a.test.ts > x)", "at": "x"})
+    row = j.row()
+    assert row["held"] and "a.test.ts > x" in row["text"] and "keeps its round" in row["text"]
+    assert what in row["needs"]["what"] and row["needs"]["do"] == [{"say": "/factory run 1", "label": "Try again"}] and j.quiet() is None
+
+
+def test_the_history_tells_that_a_suite_passed_only_the_second_time(job):
+    judged = {"base": "abc", "suites": [{"suite": "front end", "verdict": "intermittent", "tests": ["a.test.ts > x"], "why": "w"}]}
+    j = job("approve", [("review", 1, 0), ("full", 1, 5), ("approve", 1, 9)], round=1, files={
+        "round-1/full-checks.md": "GATE: PASS\n", "round-1/full-checks.log": "== front end: exit 0 in 9s\n", "round-1/full-checks.json": json.dumps(judged)})
+    told = j._told_full({"round": 1, "to": 1})
+    assert told["title"] == "Every suite passed" and any("passed when run again" in p["text"] and p["more"] == ["a.test.ts > x"] for p in told["points"])

@@ -15,7 +15,9 @@ Usage:
                                  same test as last round, or a review finding back after a fix round, must go to
                                  needs-human
   job full <job>                 every review PASS → sync with the base branch, run every suite, and go to
-                                 approve; back to build when the sync or a suite fails and rounds are left
+                                 approve; back to build when the sync or a suite fails and rounds are left. A suite that fails on the
+                                 base too, or runs out of time twice, holds the job instead (exit 76 or 77): it keeps its stage and round,
+                                 gives up its place, and goes on with the same command. So does `merge`
   job merge <job> [--asked]      after APPROVE. With merge.auto: sync with the base branch, gate, wait for the PR's required
                                  checks, merge the PR (with no code host: merge the branch into the local base); back to
                                  build when the sync, its gate or a required check fails and rounds are left. That round is
@@ -70,11 +72,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
+import board  # noqa: E402
+import causes  # noqa: E402
 import checks  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
 import questions  # noqa: E402
 import repeats  # noqa: E402
+import reruns  # noqa: E402
 import research  # noqa: E402
 import taskqueue  # noqa: E402
 import tracker as trackers  # noqa: E402
@@ -181,8 +186,8 @@ def all_jobs():
 
 
 def running(jobs):
-    """Jobs holding a concurrency slot: every job not finished, waiting or queued."""
-    return [j for j in jobs if j["stage"] not in TERMINAL | WAITING | PARKED]
+    """Jobs holding a concurrency slot: every job not finished, waiting, queued or held by a failure that isn't its own."""
+    return [j for j in jobs if j["stage"] not in TERMINAL | WAITING | PARKED and not j.get("held")]
 
 
 def require_slot(job_id):
@@ -372,6 +377,41 @@ def sync(job):
                 job["reviews"][r] = m.group(1) if m else ("pending" if line is None else "invalid")
     job["cost_usd"] = cost_usd(job)
     return job
+
+
+# ---- Why rounds are lost (lib/causes.py) ----------------------------------
+
+
+def record(make):
+    """Record what make() returns, an event or a list of them. The record is there to learn from: no job stops because it can't be written."""
+    try:
+        events = make()
+        causes.add(JOBS, *(events if isinstance(events, list) else [events]))
+    except (OSError, ValueError, KeyError, UnicodeError) as e:
+        print(f"job: the cause wasn't recorded: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def record_run(job, mode):
+    """The failures of a full run or a merge's run, with the script's verdicts."""
+    rd = round_dir(job)
+    judged = reruns.read(rd / f"{mode}-checks.json")["suites"]
+    log = rd / f"{mode}-checks.log"
+    if not judged and log.exists():  # checks.full.rerun is off: it failed, and nobody can say whose failure it is
+        text = log.read_text(errors="replace")
+        judged = [{"suite": s["name"], "verdict": None, "tests": reruns.tests_of(text, CONFIG), "why": ""} for s in board.suites(text) if s["exit"]]
+    record(lambda: [causes.failure(job, mode, v["suite"], v["verdict"], v["tests"], v["why"]) for v in judged])
+
+
+def record_gate(job):
+    log = round_dir(job) / "checks.log"
+    text = log.read_text(errors="replace") if log.exists() else ""
+    tests = reruns.tests_of(text, CONFIG)
+    record(lambda: [causes.failure(job, "gate", s["name"], "job", tests) for s in board.suites(text) if s["exit"]])
+
+
+def record_reviews(job):
+    record(lambda: [causes.finding(job, r, repeats.findings((round_dir(job) / f"review-{r}.md").read_text(errors="replace")))
+                  for r, v in job["reviews"].items() if v == "CHANGES"])
 
 
 # ---- Transitions -----------------------------------------------------------
@@ -767,6 +807,7 @@ def advance(job, stage):
             job["reviews"] = {r: "pending" for r in reviewers(job)}
         else:
             require(h.get("GATE") == "FAIL", "the gate passed")
+            record_gate(job)
             last = job["round"] >= job["round_limit"]
             again = job["round"] > 1 and repeats.same_gate_failure(gate_failure(job, job["round"] - 1),
                                                                    gate_failure(job, job["round"]))
@@ -799,6 +840,7 @@ def advance(job, stage):
             require((last or bool(back)) == (stage == "needs-human"),
                     f"a review finding came back after a fix round ({back[0][0]}): go to needs-human" if back else
                     f"round {job['round']} of {job['round_limit']}: go to {'needs-human' if last else 'build'}")
+            record_reviews(job)
             if back:
                 escalate(job, "A review finding came back after a fix round, so another round would repeat it:\n\n"
                          + "\n".join(f"- {r}: {f}" for r, f in back) + f"\n\nSee round-{job['round']}/.")
@@ -856,6 +898,8 @@ def advance(job, stage):
             T.label_issue(job["issue"], remove=LABELS["needs_human"])
 
     if stage == "needs-human":
+        why = section(d / "decision.md", "Why") or ""
+        record(lambda: causes.event(job, "stop", old, text=why[:2000]))
         body = f"### Factory: needs a human\n\n{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}"
         if job["pr"]:
             if H.pr_is_draft(job["pr"]):
@@ -873,6 +917,8 @@ def advance(job, stage):
         taskqueue.clean_job(REPO, CONFIG, job["id"])
     if stage in TERMINAL:
         envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
+        record(lambda: causes.event(job, "ended", "ended", stage=stage))
+        job.pop("held", None)
 
     if old in WAITING:
         (d / questions.FILE).unlink(missing_ok=True)  # answers to what the job no longer asks
@@ -937,6 +983,11 @@ def cmd_queue():
     for j in jobs.values():
         if j["stage"] not in TERMINAL and j["pr"] and pr_state(j) == "MERGED":
             save(advance(sync(j), "merged"))
+    if any(j.get("held") for j in jobs.values()):
+        try:
+            fetch_base()
+        except Refused as e:
+            print(f"job: {BASE} couldn't be fetched, so held jobs are compared with the last one seen: {e}", file=sys.stderr)
     issues = T.list_queue(LABELS["queue"])
     open_numbers = {i["number"] for i in issues}
     running_rows, queued_rows, replied_rows, new_rows, other_rows = [], [], [], [], []
@@ -975,6 +1026,11 @@ def cmd_queue():
                 other_rows.append(("wait", n, j["id"], j["stage"], f"waiting for {hold[0]}: {hold[1]}"))
             else:
                 queued_rows.append(("resume", n, j["id"], j["stage"], "its files are free"))
+        elif j.get("held") and j["stage"] not in TERMINAL | WAITING:
+            if base_moved(j):
+                queued_rows.append(("resume", n, j["id"], j["stage"], f"{BASE} has moved since its suites failed there"))
+            else:
+                other_rows.append(("wait", n, j["id"], j["stage"], f"held: {j['held']['why']}. /factory run {n} tries again"))
         elif j["stage"] == "awaiting-merge":
             other_rows.append(("wait", n, j["id"], j["stage"], f"approved: /factory merge {n}"
                                + (f", or merge PR #{j['pr']}" if j["pr"] else "")))
@@ -1063,6 +1119,35 @@ def synced_gate(job, mode):
                 return None, f"{BASE} moved {attempts} times while the checks ran: it keeps moving under this job", True
 
 
+HOLDS = {checks.BASE_BROKEN: "broken", checks.TIMED_OUT: "timeout"}
+
+
+def hold(job, gate, mode):
+    """A suite failed and it isn't this job's doing: the job keeps its stage and its round, and gives up its place until it goes on."""
+    judged = reruns.read(round_dir(job) / f"{mode}-checks.json")
+    mine = [v for v in judged["suites"] if v["verdict"] == HOLDS[gate.returncode]]
+    said = "; ".join(f"{v['suite']} {reruns.SAYS[v['verdict']]}" + (f" ({', '.join(v['tests'][:3])})" if v["tests"] else "") for v in mine)
+    job["held"] = {"kind": HOLDS[gate.returncode], "mode": mode, "base": judged["base"], "why": said, "at": now()}
+    save(job)
+    print(f"{job['id']}: held at {job['stage']} (round {job['round']}): {said}")
+    sys.exit(gate.returncode)
+
+
+def go_on(job):
+    """A held job is run again: it needs a place like any other."""
+    if job.get("held"):
+        require_slot(job["id"])
+        job.pop("held")
+        save(job)
+
+
+def base_moved(job):
+    """True when a job that a broken base holds may go on: the base is another one than its suites failed on."""
+    if job["held"]["kind"] != "broken":
+        return False  # nothing but another try can tell: a person's to start
+    return sh(["git", "rev-parse", BASEREF], check=False).stdout.strip() != job["held"]["base"]
+
+
 def not_run(job, gate):
     """The suites never got their turn: the job stays at its stage and keeps its round, and the same command goes on later."""
     save(job)
@@ -1146,6 +1231,7 @@ def cmd_full(job):
     changes = [r for r, v in job["reviews"].items() if v == "CHANGES"]
     require(not changes, f"reviews want CHANGES: {', '.join(changes)}")
     job_id = job["id"]
+    go_on(job)
     if full_checks(job) != "PASS":
         reached(job, "full")
         save(job)
@@ -1160,8 +1246,12 @@ def cmd_full(job):
                 f"## Conflict\n\n```\n{conflict}\n```\n")
         elif gate.returncode == checks.NOT_RUN:
             not_run(job, gate)
-        elif gate.returncode not in {0, 1}:
+        elif gate.returncode not in {0, 1, *HOLDS}:
             die(f"the gate couldn't run: {(gate.stdout + gate.stderr).strip()}")
+        else:
+            record_run(job, "full")
+            if gate.returncode in HOLDS:
+                hold(job, gate, "full")
     if full_checks(job) == "PASS":
         if HOSTED:
             git(job, "push", "origin", job["branch"])
@@ -1218,6 +1308,7 @@ def cmd_merge(job, asked=False):
         print(f"{job['id']}: build (round {job['round']}): {why.splitlines()[0]}")
 
     job_id = job["id"]
+    go_on(job)
     if job["stage"] in {"awaiting-merge", "needs-human"}:
         require(asked, f"{job_id} waits for a person at {job['stage']}: merge it only when they ask for it, with --asked")
         save(advance(job, "merging"))
@@ -1243,6 +1334,9 @@ def cmd_merge(job, asked=False):
                 return rebuild(f"The branch conflicts with {BASE}:\n\n```\n{conflict}\n```")
             if gate.returncode == checks.NOT_RUN:
                 not_run(job, gate)
+            record_run(job, "merge")
+            if gate.returncode in HOLDS:
+                hold(job, gate, "merge")
             if gate.returncode != 0:
                 return rebuild(f"The gate failed after syncing with {BASE}. "
                                f"See round-{job['round']}/merge-checks.md.\n\n{gate.stdout.strip()}")
@@ -1265,6 +1359,7 @@ def cmd_merge(job, asked=False):
             if answer == "merged":
                 return landed()
             if answer == "red":
+                record(lambda: causes.host_checks(job, why))
                 return rebuild(f"Required checks of PR #{job['pr']} failed on GitHub, on {tested[:7]}:\n\n{why}")
             if answer == "person":
                 return fail(why)
@@ -1331,6 +1426,7 @@ def cmd_feedback(job, text):
     d = job_dir(job["id"])
     k = len(list(d.glob("feedback-*.md"))) + 1
     (d / f"feedback-{k}.md").write_text(f"# Feedback {k}\n\nFrom @{T.operator()} while the job was {job['stage']}.\n\n{text.strip()}\n")
+    record(lambda: causes.event(job, "feedback", job["stage"], k, text=text.strip()[:2000], lost_round=True))
     save(advance(sync(job), "build"))
     print(f"{job['id']}: feedback-{k}.md, round {job['round']}")
 

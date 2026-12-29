@@ -45,6 +45,9 @@ APPROVE only if all of these hold:
   least one criterion yourself.
 - The final round's `checks.md` and `full-checks.md` say `GATE: PASS`, every review in it is `VERDICT: PASS`, and no
   Note in them describes a real problem.
+- When `full-checks.md` has a `## Reruns` section, a suite failed once and passed when run again on the same code. Read what failed. When this change could cause it now and then (a race, an
+  order, a time limit in code it touches), or no test is named and you can't rule that out, ESCALATE with what you saw. When it has nothing to do with the change, name the test in your
+  Summary and go on.
 - No existing test was made to check less (an assertion removed or loosened, a test skipped or deleted, a limit
   raised) unless the spec changes that behaviour.
 - The change stays inside intake's Scope.

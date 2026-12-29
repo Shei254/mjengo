@@ -23,6 +23,8 @@ from runners import Result, ResultCache  # noqa: F401  (Result is part of this m
 RUNNERS = ("local", "remote")
 WAIT_MINUTES = common.DEFAULTS["checks"]["wait_minutes"]
 NOT_RUN = 75  # what the check scripts and the gate exit with when a check never ran: no verdict on the change
+BASE_BROKEN = 76  # a full run fails on the base as well: the job waits for the base (lib/reruns.py)
+TIMED_OUT = 77  # a suite ran out of time twice: the job waits for a person
 
 
 def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="command", cache_dir=None, fresh=False,

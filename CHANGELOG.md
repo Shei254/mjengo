@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- A **Causes** view on the dashboard: why jobs lost rounds, and which causes hit more than one job. `factory-causes import` adds the jobs you already have
+  ([docs/causes.md](docs/causes.md)).
+
+**Changed**
+
+- A failed full run no longer costs a job a round when the failure isn't its own. The factory runs the failed suite again on the same code, and when it fails again, on the base. A suite that
+  passes the second time counts as passed, and the approver is told. When the base is broken too, or the suite runs out of time twice, the job waits, keeps its round and gives up its
+  place. A failing test in a file the job changed is always the job's. This takes up to two more runs of a suite that fails; `checks.full.rerun: false` turns it off.
+- A script of your own that keeps results must run again when `MJENGO_FRESH=1` is set.
+
 ## 0.7.0 (2026-12-27)
 
 **Added**

@@ -199,7 +199,7 @@
 <body>
 <header class="top">
   <h1><a href="#/"><svg viewBox="0 0 26 19" aria-hidden="true"><g fill="#ffb61f"><rect x="7" width="12" height="8.5" rx="2"/><rect y="10.5" width="12" height="8.5" rx="2"/><rect x="14" y="10.5" width="12" height="8.5" rx="2"/></g></svg><span id="project">Software factory</span></a></h1>
-  <nav aria-label="Views"><a href="#/" data-view="now">Now<b id="waiting" hidden></b></a><a href="#/tests" data-view="tests">Tests</a><a href="#/finished" data-view="finished">Finished</a></nav>
+  <nav aria-label="Views"><a href="#/" data-view="now">Now<b id="waiting" hidden></b></a><a href="#/tests" data-view="tests">Tests</a><a href="#/causes" data-view="causes">Causes</a><a href="#/finished" data-view="finished">Finished</a></nav>
   <p id="status" role="status">Connecting…</p>
   <button id="theme" type="button">Theme</button>
 </header>
@@ -591,6 +591,30 @@ function testsPage(s, t) {
   ]
 }
 
+// ---- why jobs lose rounds --------------------------------------------------------------------------------------------
+const VERDICT = { intermittent: ['Now and then', 'you'], broken: ['Broken on the base', 'bad'], timeout: ['Out of time', 'you'], job: ['The job’s own', ''] }
+function causeTable(s, list) {
+  return h('table', null, h('thead', null, h('tr', null, h('th', null, 'Cause'), h('th', null, 'Kind'), h('th', null, 'Jobs'), ['Times', 'Rounds lost', 'Last seen'].map((t) => h('th', { class: 'r' }, t)))),
+    h('tbody', null, list.map((c) => h('tr', { 'data-key': c.key }, h('td', { class: 'name' }, c.kind === 'test' ? c.label : cap(c.label), c.background && h('div', { class: 'dim' }, 'From older jobs, not checked by a rerun'),
+      (c.why.length > 0 || c.tests.length > 0) && h('details', null, h('summary', null, 'What is known'), c.why.map((w) => h('p', null, inline(w))), c.tests.length > 0 && h('ul', null, c.tests.map((t) => h('li', null, t))))),
+      h('td', null, c.verdicts.length ? c.verdicts.map((v) => h('span', { class: 'pill ' + VERDICT[v][1] }, VERDICT[v][0])) : c.kind === 'check' ? 'Pull request check' : ''),
+      h('td', null, c.jobs.map((j, i) => [i > 0 && ', ', h('a', { href: jobUrl(j) }, '#' + c.issues[j])])), h('td', { class: 'r' }, c.times), h('td', { class: 'r' }, c.rounds_lost || ''), h('td', { class: 'r' }, when(c.last))))))
+}
+function causesPage(s, c) {
+  if (!c) return [hero(h('p', { class: 'head' }, 'Reading why jobs lost rounds…'))]
+  if (c.error) return [hero(h('p', { class: 'head' }, 'The record of causes could not be read'), h('p', { class: 'sub' }, c.error))]
+  const more = c.causes.filter((x) => x.jobs.length > 1), once = c.causes.filter((x) => x.jobs.length === 1), notes = []
+  if (c.unnamed) notes.push(plural(c.unnamed, 'finding or failure', 'findings and failures') + ' without a named cause')
+  if (c.unjudged) notes.push(plural(c.unjudged, 'old failed run') + ' without a verdict')
+  return [
+    hero(h('p', { class: 'head' }, more.length ? plural(more.length, 'cause') + ' hit more than one job' : 'No cause has hit two jobs yet'),
+      h('p', { class: 'sub' }, plural(c.lost, 'round') + ' lost in all. ' + (c.spared ? plural(c.spared, 'round') + ' saved by running a failed suite again.' : ''))),
+    h('section', { class: 'panel lift' }, h('header', null, h('h2', null, 'In more than one job'), h('p', null, 'The ones worth fixing at the source')), h('div', { class: 'in scroll' }, more.length ? causeTable(s, more) : h('p', { class: 'dim' }, 'Nothing has come back in a second job.'))),
+    once.length > 0 && h('section', { class: 'panel' }, h('header', null, h('h2', null, 'In one job so far')), h('div', { class: 'in scroll' }, causeTable(s, once))),
+    notes.length > 0 && h('p', { class: 'calm' }, 'Not in these lists: ' + notes.join(', ') + '.'),
+  ]
+}
+
 // ---- finished ------------------------------------------------------------------------------------------------------
 function finished(s) {
   const all = (Array.isArray(s.jobs) ? s.jobs : []).filter((j) => !live(j) && !j.error).sort((a, b) => (b.ended || 0) - (a.ended || 0)), merged = all.filter((j) => j.stage === 'merged')
@@ -674,10 +698,10 @@ function jobPage(j, s) {
 }
 
 // ---- what is open, and keeping it fresh -------------------------------------------------------------------------------
-let state = null, job = null, ran = null, failed = null, opened = null
+let state = null, job = null, ran = null, why = null, failed = null, opened = null
 function route() {
   const p = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
-  if (p[0] === 'finished' || p[0] === 'tests') return { view: p[0] }
+  if (['finished', 'tests', 'causes'].includes(p[0])) return { view: p[0] }
   if (p[0] === 'job' && p[1]) return { view: 'job', id: p[1], file: p[2] === 'file' ? p.slice(3).join('/') : null }
   return { view: 'now' }
 }
@@ -693,14 +717,14 @@ function draw() {
   document.title = (needs ? '(' + needs + ') ' : '') + state.project + ' factory'
   if (!failed) $('status').textContent = 'Updated ' + new Date(state.at * 1000).toLocaleTimeString([], { hour12: false })
   if (!getSelection().isCollapsed && $('view').contains(getSelection().anchorNode)) return // someone is copying text
-  show(r.view === 'finished' ? finished(state) : r.view === 'tests' ? testsPage(state, ran) : r.view === 'job' ? (job && job.missing ? [hero(h('p', { class: 'head' }, 'There is no job ' + r.id))] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
+  show(r.view === 'finished' ? finished(state) : r.view === 'tests' ? testsPage(state, ran) : r.view === 'causes' ? causesPage(state, why) : r.view === 'job' ? (job && job.missing ? [hero(h('p', { class: 'head' }, 'There is no job ' + r.id))] : jobPage(job && job.id === r.id ? job : null, state)) : overview(state))
 }
 async function load() {
   const r = route()
   try {
     const get = async (u) => { const res = await fetch(u, { cache: 'no-store' }); if (res.status === 404) return { missing: true }; if (!res.ok) throw new Error('HTTP ' + res.status); return res.json() }
-    const [s, j, t] = await Promise.all([get('/api/state'), r.view === 'job' ? get('/api/job/' + encodeURIComponent(r.id)) : null, r.view === 'tests' ? get('/api/tests') : ran])
-    state = s; job = j; ran = t; failed = null
+    const [s, j, t, c] = await Promise.all([get('/api/state'), r.view === 'job' ? get('/api/job/' + encodeURIComponent(r.id)) : null, r.view === 'tests' ? get('/api/tests') : ran, r.view === 'causes' ? get('/api/causes') : why])
+    state = s; job = j; ran = t; why = c; failed = null
   } catch (e) { failed = 'No answer from the dashboard server. Is factory-dashboard still running?' }
   draw()
 }

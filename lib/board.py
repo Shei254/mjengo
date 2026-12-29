@@ -11,6 +11,7 @@ from pathlib import Path
 import common
 import questions
 import repeats
+import reruns
 
 STEPS = ["intake", "spec", "build", "gate", "review", "full", "approve", "merge"]
 # Where each stage is on that line. A waiting or ended job stands where it stopped (Job.column).
@@ -342,9 +343,13 @@ class Job:
         signs = [p["last"] for p in self.passes if p["last"]] + [self.at("job.json"), self.visits[-1]["from"] if self.visits else None]
         return max((s for s in signs if s), default=None)
 
+    def held(self):
+        """{"kind", "why", ...} while a suite that fails through no fault of this job keeps it from going on, else None."""
+        return self.data.get("held") if self.stage not in WAITING | ENDED else None
+
     def quiet(self):
         """Seconds without a sign of work, once that is long enough to wonder; else None. Only for a job that should be moving."""
-        if self.stage in WAITING | ENDED | {"queued"}:
+        if self.stage in WAITING | ENDED | {"queued"} or self.held():
             return None
         last = self.last_sign()
         return self.now - last if last and self.now - last > QUIET_SECONDS else None
@@ -375,6 +380,9 @@ class Job:
     def sentence(self):
         """What is happening to the job, as one would tell a colleague."""
         step, n = self.step(), self.round
+        if self.held():
+            return f"Held: {self.held()['why']}. It keeps its round" + (
+                f" and goes on when {self.cfg['base_branch']} changes." if self.held()["kind"] == "broken" else ".")
         if step in ("intake", "spec", "build") and self.research_open():
             return "An agent asked for facts from outside the project. The researcher is looking them up."
         if step == "intake":
@@ -492,6 +500,13 @@ class Job:
             ask = self.ask()
             return {"what": "It asked a question.", "why": [], "check": [], "ask": ask,
                     "do": [d for d in (issue, None if ask else {"say": "/factory run", "label": "Then go on"}) if d]}
+        if self.held():
+            broken = self.held()["kind"] == "broken"
+            return {"what": f"Its tests are red on {self.cfg['base_branch']} too." if broken else "A test suite ran out of time twice.", "check": [],
+                    "why": [f"{self.held()['why'][:1].upper()}{self.held()['why'][1:]}.",
+                            f"Fix it on {self.cfg['base_branch']} and the job goes on with the next /factory run. If it passes by now, try again." if broken else
+                            "That says nothing about the change. Try again when the machine that runs the tests is less busy."],
+                    "file": f"round-{self.round}/{self.held()['mode']}-checks.md", "do": [{"say": f"/factory run {self.issue}", "label": "Try again"}]}
         if self.quiet():
             return {"what": f"No sign of work since {clock(self.last_sign())}.", "check": [],
                     "why": ["If the Claude session that runs the factory was closed, this job waits for a new one."],
@@ -575,7 +590,7 @@ class Job:
             "pr_url": d.get("pr_url"), "stage": self.stage, "step": self.step(), "column": self.column(), "round": self.round,
             "round_limit": d.get("round_limit"), "risk": (d.get("intake") or {}).get("risk"), "cells": self.cells(),
             "back": {**back, "round": self.round} if back and not done else None, "text": self.sentence(),
-            "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
+            "held": bool(self.held()), "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
             "queue": None if done else self.queue_wait(), "needs": self.needs(), "cost": d.get("cost_usd"),
             "unpriced": d.get("unpriced_models") or [], "started": common.epoch(d.get("started")), "ended": common.epoch(d.get("ended")),
             "worked": int(spent), "waited": self.waited_for_you(),
@@ -695,7 +710,10 @@ class Job:
         verdict = head(self.text(f"{rd}/{name}.md")).get("GATE")
         points = [{"text": f"{s['name']}: {'failed' if s['exit'] else 'passed'}", "tone": "bad" if s["exit"] else "ok",
                    "seconds": None if s["kept"] else s["seconds"], "waited": s["waited"], "kept": s["kept"]} for s in suites(self.text(f"{rd}/{name}.log"))]
-        return {"title": f"{title} {'passed' if verdict == 'PASS' else 'failed' if verdict else 'running'}", "tone": {"PASS": "ok", "FAIL": "bad"}.get(verdict, ""),
+        for v in reruns.read(self.dir / rd / f"{name}.json")["suites"]:
+            points.append({"text": f"{v['suite']} {reruns.SAYS[v['verdict']]}", "tone": "", "more": v["tests"]})
+        said = {"PASS": "passed", "BROKEN": f"red on {self.cfg['base_branch']} too", "TIMEOUT": "ran out of time", None: "running"}.get(verdict, "failed")
+        return {"title": f"{title} {said}", "tone": {"PASS": "ok", "FAIL": "bad"}.get(verdict, ""),
                 "points": points, "files": self._have(f"{rd}/{name}.md", f"{rd}/{name}.log")}
 
     def _told_gate(self, v):

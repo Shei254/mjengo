@@ -242,3 +242,18 @@ def test_tracker_seam_refuses_unknown_types_and_builds_github_lazily(project):
 def test_closes_finds_every_issue_a_pr_body_closes():
     assert tracker.closes("Summary\n\nCloses #7, closes #8\nFixes: #9") == {7, 8, 9}
     assert tracker.closes(None) == set()
+
+
+def test_the_causes_view_answers_without_a_record_and_with_one(site, project):
+    import causes
+    empty = json.loads(site("/api/causes")[2])
+    assert empty["causes"] == [] and empty["lost"] == 0
+    for job in ("001-a", "002-b"):
+        causes.add(project.jobs, causes.failure({"id": job, "issue": int(job[:3]), "round": 1}, "full", "e2e", "intermittent", []))
+    assert causes.summary(project.jobs)["causes"][0]["repeats"] and causes.summary(project.jobs)["spared"] == 2
+
+
+def test_a_held_job_takes_no_place(dash, project):
+    project.make_job("001-a", stage="review", worktree=False, round=1, agents={"reviewers": {}},
+                     held={"kind": "timeout", "mode": "full", "base": "x", "why": "e2e ran out of time twice", "at": "x"})
+    assert dash.state()["busy"] == 0
