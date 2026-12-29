@@ -8,6 +8,8 @@ Standard library only, binds 127.0.0.1. /api/state is what the overview shows, i
 and kept for a few seconds:
   jobs      every job: the steps it went through, where it stands, what goes on there, what it needs from a person (lib/board.py)
   tests     this machine's test queue: who holds it and who waits, how long that command usually takes and how busy it is
+  remote    the tests on other machines: on mjengo's hosts, and what the project's own command (dashboard.remote_runs) says. It is asked
+            in the background, for ten seconds at most (lib/remoteruns.py)
   workers   with the worker add-on: the tasks that wait, are being built or are being checked, and how each model has done
   next      the labelled issues without a job, and why one can't start yet. Asks the issue tracker, so it is read in the
             background and kept for two minutes
@@ -37,8 +39,10 @@ PLUGIN = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().p
 sys.path.insert(0, str(PLUGIN / "lib"))
 import board  # noqa: E402
 import causes  # noqa: E402
+import claims  # noqa: E402
 import common  # noqa: E402
 import questions  # noqa: E402
+import remoteruns  # noqa: E402
 import taskqueue  # noqa: E402
 import testqueue  # noqa: E402
 import testruns  # noqa: E402
@@ -116,15 +120,23 @@ def read_jobs():
 
 
 _passes = Kept(lambda: PASSES.by_job(), 8)
+def blockers():
+    """{queued job: (the job that keeps it waiting now, the file)}; none for one whose files are free."""
+    jobs = read_jobs()
+    return {i: claims.blocker(j, jobs.values(), JOBS, CONFIG, REPO) for i, j in jobs.items() if j.get("stage") == "queued"}
+
+
+_blockers = Kept(blockers, 10)  # it asks git what each building job has changed
 _ended = {}  # a job that ended is computed once: {id: (when its job.json was written, its row)}
 
 
 def view(data, jobs):
-    passes = _passes.get()
+    passes, blocked = _passes.get(), _blockers.get() if data["stage"] == "queued" else {}
     return board.Job(JOBS / data["id"], data, CONFIG, passes.get(data["id"], []) if "error" not in passes else [],
                      [t for t in taskqueue.all_tasks(REPO) if t["job"] == data["id"]] if taskqueue.enabled(CONFIG) else [],
                      testqueue.entries(REPO, CONFIG, set(jobs)), board.usual_full_run(JOBS / j for j in jobs),
-                     {j: f"#{d['issue']}" for j, d in jobs.items()})
+                     {j: f"#{d['issue']}" for j, d in jobs.items()}, SECTIONS["remote"].get().get("runs", ()),
+                     False if "error" in blocked else blocked.get(data["id"]))
 
 
 def jobs_section():
@@ -152,15 +164,26 @@ def tests_section():
     return testruns.now(REPO, CONFIG, set(read_jobs()), LOAD)
 
 
+_asked = Kept(lambda: remoteruns.ask(CONFIG["dashboard"].get("remote_runs"), REPO, read_jobs()), 15, slow=True)
+
+
+def remote_section():
+    return remoteruns.now(REPO, CONFIG, set(read_jobs()), _asked.get())
+
+
 _files = Kept(lambda: testruns.files(CONFIG, JOBS / ".results"), 30, slow=True)  # it reads whole logs
 
 
 def tests_detail():
     """The Tests view: what the overview doesn't say of the queue."""
-    runs = testruns.history(CONFIG)
-    mine = [r for r in runs if r["project"] == REPO.name] + testruns.light(CONFIG, JOBS / ".results")
+    runs, jobs = testruns.history(CONFIG), set(read_jobs())
+    hosts = remoteruns.host_history(REPO, CONFIG, jobs)
+    # The light checks don't queue, so only their kept results tell of them; those that ran on a host are in its history.
+    light = testruns.light(CONFIG, JOBS / ".results") if CONFIG["checks"]["runner"] != "remote" else []
+    mine = [r for r in runs + hosts if r["project"] == REPO.name] + light
+    every = sorted(runs + hosts + remoteruns.asked_history(_asked.get()), key=lambda r: r["started"] + r["seconds"])
     return {"at": time.time(), "commands": testruns.commands(sorted(mine, key=lambda r: r["started"])), "files": _files.get(),
-            "latest": testruns.latest(REPO, CONFIG, set(read_jobs()), runs), "shares": testruns.shares(runs, time.time() - testruns.DAY)}
+            "latest": testruns.latest(REPO, CONFIG, jobs, every), "shares": testruns.shares(runs, time.time() - testruns.DAY)}
 
 
 _tests = Kept(tests_detail, 4)
@@ -220,7 +243,7 @@ def next_section():
     return rows
 
 
-SECTIONS = {"jobs": Kept(jobs_section, 3), "tests": Kept(tests_section, 3), "workers": Kept(workers_section, 5),
+SECTIONS = {"jobs": Kept(jobs_section, 3), "tests": Kept(tests_section, 3), "remote": Kept(remote_section, 3), "workers": Kept(workers_section, 5),
             "next": Kept(next_section, 120, slow=True)}
 
 
@@ -228,7 +251,7 @@ def state():
     with ThreadPoolExecutor(max_workers=len(SECTIONS)) as pool:
         values = dict(zip(SECTIONS, pool.map(lambda s: s.get(), SECTIONS.values())))
     jobs = values["jobs"] if isinstance(values.get("jobs"), list) else []
-    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} and not j.get("paused") for j in jobs)
+    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} and j.get("paused") in (None, "asked") for j in jobs)
     return {"at": time.time(), "project": REPO.name, "label": CONFIG["labels"]["queue"], "places": CONFIG["concurrency"], "busy": busy,
             "listening": questions.listening(JOBS),
             "steps": board.steps(CONFIG, common.code_host_type(CONFIG, REPO) == "github"), **values}

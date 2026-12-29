@@ -54,6 +54,7 @@ new code, or feedback after an escalation, starts another.
 _Avoid_: flaky, for a failure nobody ran again
 
 **Paused**: a **Job** whose suites fail through no fault of its own. It keeps its stage and its **Round**, holds no place, and can't merge.
+A job can also be paused on purpose, by the orchestrator and with a reason. Then it keeps its place as well.
 _Avoid_: held, which is a change that waits for a person's merge (**Held path**); blocked, which is a builder or a **Worker task** that can't go on; queued
 
 **Cause**: why a **Job** lost a **Round** or stopped, as something that can come back in another job: a test, a suite with its **Verdict**, a check on the pull request, or

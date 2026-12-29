@@ -74,12 +74,17 @@ def slow(seconds, known):
     return bool(known) and seconds > max(known["usual"] * 1.5, known["usual"] + 60, known["longest"])
 
 
+def kind_of(r):
+    """What a run is compared with: runs of the same name in the same project, and on the same machine when that isn't this one."""
+    return (r["project"], r["what"], r["host"]) if r.get("host") else (r["project"], r["what"])
+
+
 def by_kind(runs):
-    """{(project, what): usual() of its runs that passed}: a run that failed may have stopped early."""
+    """{kind_of(): usual() of its runs that passed}: a run that failed may have stopped early."""
     found = {}
     for r in runs:
         if r["exit"] == 0 and r["what"] != testqueue.MIXED:
-            found.setdefault((r["project"], r["what"]), []).append(r["seconds"])
+            found.setdefault(kind_of(r), []).append(r["seconds"])
     return {k: usual(v) for k, v in found.items()}
 
 
@@ -125,9 +130,9 @@ def latest(repo, cfg, jobs, runs, limit=15):
     """The runs that ended last, of every project, the newest first, each with its job when its command names one."""
     kinds, out = by_kind(runs), []
     for r in reversed(runs[-limit:]):
-        known = kinds.get((r["project"], r["what"]))
-        out.append({**{k: r[k] for k in ("project", "what", "started", "seconds", "waited", "exit")}, "usual": known and known["usual"],
-                    "job": testqueue.job_in(r["command"], common.worktrees_dir(repo), jobs), "slow": bool(known) and r["seconds"] > max(known["usual"] * 1.5, known["usual"] + 60)})
+        known = kinds.get(kind_of(r))
+        out.append({**{k: r[k] for k in ("project", "what", "started", "seconds", "waited", "exit")}, "usual": known and known["usual"], "host": r.get("host"),
+                    "job": r["job"] if "job" in r else testqueue.job_in(r["command"], common.worktrees_dir(repo), jobs), "slow": bool(known) and r["seconds"] > max(known["usual"] * 1.5, known["usual"] + 60)})
     return out
 
 

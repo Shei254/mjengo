@@ -35,6 +35,9 @@ Usage:
                                  background: it ends when there is something to do, or when the session that started it is gone
   job answer <job>               act on those answers. needs-info: they go on the issue and the job to intake. needs-human: to build with
                                  feedback-<k>.md when one asks for a change, else to awaiting-merge with answers-<k>.md
+  job pause <job> --why '...'    leave a job lying on purpose, for a reason that has nothing to do with its own tests: the dashboard shows
+                                 the reason. It keeps its stage, its round and its place
+  job unpause <job>              the reason is gone. `advance`, `full` and `merge` do the same: the job goes on
   job research <job>             an agent wrote questions.md (intake, spec or build): check it, count the pass (2 per job) and print
                                  the researcher's prompt; again, without a new pass, while its findings are open
   job researched <job> [--failed]  the researcher is done: check research-<k>.md, post it on the issue and say who goes on.
@@ -77,6 +80,7 @@ sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file_
 import board  # noqa: E402
 import causes  # noqa: E402
 import checks  # noqa: E402
+import claims  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
 import questions  # noqa: E402
@@ -127,9 +131,7 @@ ASKING = {"intake", "spec", "build"}  # stages whose agent may ask for research 
 WAITING = {"needs-info", "needs-human", "awaiting-merge"}
 # A queued job waits for a building job's files, not for a person: it holds no place, and is not ended.
 PARKED = {"queued"}
-# Stages whose spec's files other jobs must not share. A job waiting for its merge holds no place but keeps its files:
-# what is built on them meanwhile would conflict with it.
-BUILDING = {"build", "gate", "review", "approve", "awaiting-merge", "merging"}
+BUILDING = claims.BUILDING
 AUTO_MERGE = CONFIG["merge"]["auto"]
 CONCURRENCY = CONFIG["concurrency"]
 MAX_TICKETS = CONFIG["max_tickets"]
@@ -189,7 +191,7 @@ def all_jobs():
 
 def running(jobs):
     """Jobs holding a concurrency slot: every job not finished, waiting, queued or paused by a failure that isn't its own."""
-    return [j for j in jobs if j["stage"] not in TERMINAL | WAITING | PARKED and not j.get("paused")]
+    return [j for j in jobs if j["stage"] not in TERMINAL | WAITING | PARKED and not board.gave_up_place(j)]
 
 
 def require_slot(job_id):
@@ -549,62 +551,25 @@ def next_round(job):
 
 
 def spec_files(path):
-    """The files a spec says its job changes, adds or deletes: the bulleted backtick-quoted paths of its `## Files`
-    section, without the paths config `queue.ignore_files` lists (files most specs name, such as a changelog)."""
-    if not path.exists():
-        return set()
-    files = set(re.findall(r"^- `([^`]+)`", section(path, "Files") or "", re.M))
-    return {f for f in files if not common.path_matches(f, CONFIG["queue"]["ignore_files"])}
+    return claims.spec_files(path, CONFIG)
 
 
 def changed_files(job):
-    """The files a job has really changed on its branch: git diff against the merge base with the base branch, run in
-    the job's worktree, committed and uncommitted, new files included, without the `queue.ignore_files`. Empty when
-    the job has no worktree yet."""
-    wt = Path(job.get("worktree") or "")
-    if not wt.is_dir():
-        return set()
-    base = next((r for r in (BASEREF, BASE) if sh(["git", "rev-parse", "--verify", "-q", r], cwd=wt,
-                                                         check=False).returncode == 0), None)
-    if not base:
-        return set()
-    mb = sh(["git", "merge-base", "HEAD", base], cwd=wt, check=False)
-    if mb.returncode != 0:
-        return set()
-    diff = sh(["git", "diff", "--name-only", mb.stdout.strip()], cwd=wt, check=False).stdout.split("\n")
-    new = sh(["git", "ls-files", "--others", "--exclude-standard"], cwd=wt, check=False).stdout.split("\n")
-    return {f for f in diff + new if f and not common.path_matches(f, CONFIG["queue"]["ignore_files"])}
-
-
-def claimed_files(job):
-    """What a job holds: the files its spec names plus the files it has really changed so far."""
-    return spec_files(job_dir(job["id"]) / "spec.md") | changed_files(job)
+    return claims.changed_files(job, CONFIG, REPO)
 
 
 def file_conflict(job):
-    """(other job id, first shared file) for a job building beside this one that holds a file this job's spec names,
-    by its spec or by what it has changed on its branch, else None. Jobs at spec or queued are never compared, so
-    two jobs never wait on each other; a job at needs-human frees its files, one at awaiting-merge keeps them."""
-    mine = spec_files(job_dir(job["id"]) / "spec.md")
-    for other in all_jobs():
-        if other["id"] == job["id"] or other["stage"] not in BUILDING:
-            continue
-        shared = sorted(mine & claimed_files(other))
-        if shared:
-            return other["id"], shared[0]
-    return None
+    """(other job id, first shared file) for the building job that keeps this one waiting (lib/claims.py), else None."""
+    return claims.blocker(job, all_jobs(), JOBS, CONFIG, REPO)
 
 
 def holds(job):
     """{file: building job id}: each file this job's spec names that a building job holds, by its spec or by what it has
     changed. The first building job to hold a file is the one named."""
-    mine = spec_files(job_dir(job["id"]) / "spec.md")
     out = {}
-    for other in all_jobs():
-        if other["id"] == job["id"] or other["stage"] not in BUILDING:
-            continue
-        for f in sorted(mine & claimed_files(other)):
-            out.setdefault(f, other["id"])
+    for other, files in claims.shared(job, all_jobs(), JOBS, CONFIG, REPO):
+        for f in files:
+            out.setdefault(f, other)
     return out
 
 
@@ -919,6 +884,8 @@ def advance(job, stage, asked=False):
         envsetup.cleanup(REPO, job["id"], CONFIG["worktree"]["isolate"])  # the job's own caches go with it
         record(lambda: causes.event(job, "ended", "ended", stage=stage))
         job.pop("paused", None)
+    if not board.gave_up_place(job):
+        job.pop("paused", None)  # paused on purpose, and it went on
 
     if old in WAITING:
         (d / questions.FILE).unlink(missing_ok=True)  # answers to what the job no longer asks
@@ -987,7 +954,7 @@ def cmd_queue():
     for j in jobs.values():
         if j["stage"] not in TERMINAL and j["pr"] and pr_state(j) == "MERGED":
             save(advance(sync(j), "merged"))
-    if any(j.get("paused") for j in jobs.values()):
+    if any((j.get("paused") or {}).get("kind") == "broken" for j in jobs.values()):
         try:
             fetch_base()
         except Refused as e:
@@ -1031,7 +998,9 @@ def cmd_queue():
             else:
                 queued_rows.append(("resume", n, j["id"], j["stage"], "its files are free"))
         elif j.get("paused") and j["stage"] not in TERMINAL | WAITING:
-            if base_moved(j):
+            if j["paused"]["kind"] == "asked":
+                other_rows.append(("wait", n, j["id"], j["stage"], f"paused on purpose: {j['paused']['why']}. Once that is over: factory-job unpause {j['id']}"))
+            elif base_moved(j):
                 queued_rows.append(("resume", n, j["id"], j["stage"], f"{BASE} has moved since its suites failed there"))
             else:
                 other_rows.append(("wait", n, j["id"], j["stage"], f"paused: {j['paused']['why']}. /factory run {n} tries again"))
@@ -1139,11 +1108,31 @@ def pause(job, gate, mode):
 
 
 def go_on(job):
-    """A paused job is run again: it needs a place like any other."""
+    """A paused job is run again: it needs a place like any other, unless it kept its own."""
     if job.get("paused"):
-        require_slot(job["id"])
+        if board.gave_up_place(job):
+            require_slot(job["id"])
         job.pop("paused")
         save(job)
+
+
+def cmd_pause(job, why):
+    why = " ".join(why.split()).rstrip(".")
+    require(why, "say why: it is all the dashboard can show")
+    require(len(why) <= 300, "say why in 300 characters or fewer")
+    require(job["stage"] not in TERMINAL | WAITING | PARKED, f"{job['id']} is {job['stage']}: it isn't going on by itself anyway")
+    require(not board.gave_up_place(job), f"{job['id']} is paused already: {(job.get('paused') or {}).get('why')}")
+    job["paused"] = {"kind": "asked", "why": why, "at": now()}
+    save(job)
+    print(f"{job['id']}: paused at {job['stage']} (round {job['round']}): {why}")
+
+
+def cmd_unpause(job):
+    require(job.get("paused"), f"{job['id']} isn't paused")
+    require(not board.gave_up_place(job), f"{job['id']} is paused by its suites: run `factory-job {job['paused'].get('mode')} {job['id']}` again")
+    job.pop("paused")
+    save(job)
+    print(f"{job['id']}: {job['stage']} (round {job['round']})")
 
 
 def base_moved(job):
@@ -1777,6 +1766,10 @@ def main(argv):
             cmd_answer(resolve(args[0]))
         elif cmd == "feedback" and len(args) == 1:
             cmd_feedback(resolve(args[0]), sys.stdin.read())
+        elif cmd == "pause" and len(args) == 3 and args[1] == "--why":
+            cmd_pause(resolve(args[0]), args[2])
+        elif cmd == "unpause" and len(args) == 1:
+            cmd_unpause(resolve(args[0]))
         elif cmd == "research" and len(args) == 1:
             cmd_research(resolve(args[0]))
         elif cmd == "researched" and len(args) in (1, 2) and args[1:] in ([], ["--failed"]):

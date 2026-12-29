@@ -273,6 +273,24 @@ def test_a_held_job_says_which_suite_holds_it_and_how_to_try_again(job, kind, wh
     assert what in row["needs"]["what"] and row["needs"]["do"] == [{"say": "/factory run 1", "label": "Try again"}] and j.quiet() is None
 
 
+def test_a_job_paused_on_purpose_says_why_and_since_when_and_asks_nothing_of_a_person(job):
+    j = job("review", [("review", 1, 0)], round=1, now=500, agents={"reviewers": {}}, paused={"kind": "asked", "why": "the dev server restarts", "at": iso(T0 + 60)})
+    j.now += 10 * 3600
+    row = j.row()
+    assert row["text"] == f"Paused on purpose since {board.clock(T0 + 60)}: the dev server restarts. It keeps its round and its place."
+    assert row["needs"] is None and j.quiet() is None and "wait" in states(j) and not board.gave_up_place(j.data)
+
+
+def test_a_test_of_the_job_on_another_machine_is_a_sign_of_work(job):
+    def j(*remote):
+        made = job("review", [("review", 1, 0)], round=1, now=500, agents={"reviewers": {}})
+        made.now += 10 * 3600
+        made.remote = [{"job": "001-a", "host": "dev", "running": r} for r in remote]
+        return made
+    assert j().quiet() and not j(True).quiet() and not j(False).quiet()
+    assert j(False).queue_wait() == "Its tests wait for a free place on dev." and j(True, False).queue_wait() is None
+
+
 def test_the_history_tells_that_a_suite_passed_only_the_second_time(job):
     judged = {"base": "abc", "suites": [{"suite": "front end", "verdict": "intermittent", "tests": ["a.test.ts > x"], "why": "w"}]}
     j = job("approve", [("review", 1, 0), ("full", 1, 5), ("approve", 1, 9)], round=1, files={

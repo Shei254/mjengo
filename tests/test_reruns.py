@@ -259,3 +259,52 @@ def test_a_rerun_tells_the_suites_own_script_to_run_again(project, tmp_path, mac
     sm = machine()
     sm.cmd_full(sm.load("001-a"))
     assert project.job("001-a")["stage"] == "approve"
+
+
+# ---- paused on purpose ----------------------------------------------------------------------------------------------
+
+
+def test_the_orchestrator_pauses_a_job_and_lets_it_go_on(project, machine, capsys):
+    reviewed(project)
+    sm = machine()
+    sm.cmd_pause(sm.load("001-a"), " The dev server\n restarts. ")
+    job = project.job("001-a")
+    assert (job["paused"]["kind"], job["paused"]["why"], job["stage"], job["round"]) == ("asked", "The dev server restarts", "review", 1)
+    assert [j["id"] for j in sm.running([job])] == ["001-a"]  # it keeps its place
+    sm.T.queue = [{"number": 1, "title": "t"}]
+    sm.T.list_queue = lambda label: sm.T.queue
+    capsys.readouterr()
+    sm.cmd_queue()
+    assert "wait\t1\t001-a\treview\tpaused on purpose: The dev server restarts. Once that is over: factory-job unpause 001-a" in capsys.readouterr().out
+    sm.cmd_unpause(sm.load("001-a"))
+    assert not project.job("001-a").get("paused")
+
+
+def test_a_job_that_goes_on_is_no_longer_paused_on_purpose(project, machine):
+    suite(project, "true")
+    reviewed(project)
+    sm = machine()
+    sm.cmd_pause(sm.load("001-a"), "x")
+    sm.cmd_full(sm.load("001-a"))
+    assert project.job("001-a")["stage"] == "approve" and not project.job("001-a").get("paused")
+    sm.cmd_pause(sm.load("001-a"), "y")
+    (project.jobs / "001-a" / "decision.md").write_text("ESCALATE\n\n## Why\nx\n")
+    sm.save(sm.advance(sm.load("001-a"), "needs-human"))
+    assert not project.job("001-a").get("paused")
+
+
+@pytest.mark.parametrize("stage, paused, why, said", [
+    ("review", None, "  ", "say why"), ("review", None, "x" * 301, "300 characters"), ("needs-human", None, "x", "is needs-human"), ("queued", None, "x", "is queued"),
+    ("review", {"kind": "timeout", "why": "e2e ran out of time twice", "mode": "full"}, "x", "paused already: e2e ran out")])
+def test_what_can_not_be_paused_says_so(project, machine, stage, paused, why, said):
+    project.make_job("001-a", stage=stage, worktree=False, round=1, paused=paused)
+    sm = machine()
+    with pytest.raises(common.Refused, match=said):
+        sm.cmd_pause(sm.load("001-a"), why)
+
+
+def test_only_a_pause_on_purpose_is_lifted_by_unpause(project, machine):
+    project.make_job("001-a", stage="review", worktree=False, round=1, paused={"kind": "timeout", "why": "w", "mode": "full"})
+    sm = machine()
+    with pytest.raises(common.Refused, match="run `factory-job full 001-a` again"):
+        sm.cmd_unpause(sm.load("001-a"))

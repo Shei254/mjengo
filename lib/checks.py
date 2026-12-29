@@ -56,7 +56,7 @@ def run_check(command, cwd, timeout_minutes, runner="local", env=None, kind="com
     seconds = timeout_minutes * 60
     if runner == "remote":
         res = runners.run_remote(command, cwd, seconds, env=env, kind=kind, hosts=runners.load_hosts(hosts),
-                                 log_path=log_path, artifacts_dir=artifacts_dir, wait_s=wait_minutes * 60, who=who)
+                                 log_path=log_path, artifacts_dir=artifacts_dir, wait_s=wait_minutes * 60, who=who, name=name)
     else:
         res = runners.run_local(command, cwd, seconds, env=env, kind=kind, log_path=log_path, artifacts_dir=artifacts_dir,
                                 wait_s=wait_minutes * 60, name=name)
