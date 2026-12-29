@@ -1,5 +1,5 @@
 """Whose failure is it? When a suite of a full run fails, it is run again on exactly the same code, and when it fails again, on the base
-(ADR 0025). The runs decide, never an agent's word:
+(ADR 0026). The runs decide, never an agent's word:
 
   intermittent  it passed the second time: the result changed while the code did not
   broken        it fails on the base too: it was there before this job

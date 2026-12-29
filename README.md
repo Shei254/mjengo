@@ -2,8 +2,8 @@
 
 A software factory for [Claude Code](https://code.claude.com). Label an issue `factory`, run `/factory run`, and a
 team of agents takes it through **intake → spec → build → gate → review → full run → approval** to a pull request
-that every check and reviewer agrees on, ready for you to merge, or comes to you with one question when they don't. It can
-merge by itself too, once you turn that on. One PR per issue; up to `concurrency` jobs at once, each in its own git worktree.
+that every check and reviewer agrees on, or comes to you with one question when they don't. It merges that pull request
+by itself if you let it, except for the parts of your project you hold back. One PR per issue; up to `concurrency` jobs at once, each in its own git worktree.
 
 - **Intake** (Opus) decides whether the issue is worth building and at what scope.
 - **Researcher** (Sonnet) runs only when one of the others lacks a fact from outside the project, such as what an API returns. It
@@ -13,7 +13,7 @@ merge by itself too, once you turn that on. One PR per issue; up to `concurrency
 - **Gate** (a script) runs the tests the change touches. A red build never reaches a reviewer.
 - **Reviewers** (code, security, UX, UI; chosen by the issue's risk) run in parallel.
 - **Full run** (a script) runs every suite once the reviews pass, on the branch merged with the latest base.
-- **Approver** (Opus) approves, or escalates to you. An approved job waits for your `/factory merge`, unless `merge.auto` is on.
+- **Approver** (Opus) approves, or escalates to you. An approved job waits for your `/factory merge`, unless [auto-merge](#who-merges) is on.
 
 Everything that differs between projects (the base branch, labels, check commands, which files a test covers,
 what the agents should read first) is read from the project's `.factory/config.json`. Nothing in the plugin names a
@@ -24,7 +24,7 @@ and adapted from two projects that run it; see [NOTICE](NOTICE). GPL-3.0.
 
 ## Status
 
-**0.7.0 is a preview, for Linux (WSL included).** Read what it built before you merge it. [CHANGELOG.md](CHANGELOG.md) says what
+**0.8.0 is a preview, for Linux (WSL included).** Read what it built, before you merge it or, with auto-merge, soon after. [CHANGELOG.md](CHANGELOG.md) says what
 changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot) shows the jobs that tested it.
 
 | | |
@@ -63,7 +63,7 @@ is a dependency, never copied; what it adds, how to install it and the commit mj
 
 ## Set a project up
 
-`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges is one of them, and whether cheaper models in opencode may build parts of a job), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, offers to put open issues in the queue and to have Claude label the tickets it writes from then on, and ends by running each check command once on the base branch. By hand, the same is:
+`/factory init`, once per repository, reads the repository (package.json and workspaces, pom.xml and gradle files, Makefile, pyproject, go.mod, Cargo.toml, CI workflows, AGENTS.md or CLAUDE.md, an older factory/ folder), proposes an answer for every setting with its evidence, asks you to confirm or change each (who merges and what always waits for you are among them, and whether cheaper models in opencode may build parts of a job), writes `.factory/config.json`, adds the `.gitignore` lines, creates the issue labels if you agree, offers to put open issues in the queue and to have Claude label the tickets it writes from then on, and ends by running each check command once on the base branch. By hand, the same is:
 
 1. Copy [examples/config.json](examples/config.json) to `.factory/config.json` in your project, and fill in
    `base_branch` and the `checks` (see [docs/config.md](docs/config.md)). Commit it on the base branch.
@@ -91,6 +91,17 @@ In a project that is already set up, `/factory init tickets` does only this last
 ```
 
 The plugin names its skill `factory`; Claude Code may list it as `/mjengo:factory`.
+
+### Who merges
+
+`/factory init` asks, and suggests auto-merge: the factory merges what every suite, every reviewer, the approver and every check on the pull
+request pass. These still wait for your `/factory merge <n>`, enforced by a script and not by an agent's judgement:
+
+- a change to a path in `merge.held_paths`. Init proposes migrations, sign-in, money and deploy files; add what costs most when it is wrong
+- every job while CI on the base branch is red
+- a job whose checks on the pull request were cancelled or never finished
+
+Without auto-merge, which is also what a config that doesn't mention it means, every job waits for you. [docs/config.md](docs/config.md) has the settings.
 
 ### Watch it
 

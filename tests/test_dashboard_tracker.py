@@ -253,7 +253,7 @@ def test_the_causes_view_answers_without_a_record_and_with_one(site, project):
     assert causes.summary(project.jobs)["causes"][0]["repeats"] and causes.summary(project.jobs)["spared"] == 2
 
 
-def test_a_held_job_takes_no_place(dash, project):
+def test_a_paused_job_takes_no_place(dash, project):
     project.make_job("001-a", stage="review", worktree=False, round=1, agents={"reviewers": {}},
-                     held={"kind": "timeout", "mode": "full", "base": "x", "why": "e2e ran out of time twice", "at": "x"})
+                     paused={"kind": "timeout", "mode": "full", "base": "x", "why": "e2e ran out of time twice", "at": "x"})
     assert dash.state()["busy"] == 0

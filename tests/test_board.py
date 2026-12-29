@@ -177,6 +177,13 @@ def test_an_approved_job_says_what_the_factory_could_not_check_and_how_to_merge(
     assert n["do"] == [{"say": "/factory merge 1"}, {"open": "https://example.com/5", "label": "Pull request #5"}]
 
 
+def test_a_job_the_factory_did_not_merge_by_itself_says_why(job):
+    files = {"decision.md": "APPROVE\nHead: abcdef1\n\n## Summary\n- Good.\n"}
+    j = job("awaiting-merge", [("awaiting-merge", 1, 0)], files, round=1, held_because="it changes held paths (db/1.sql)")
+    why = "The factory didn't merge it by itself: it changes held paths (db/1.sql)."
+    assert j.needs()["why"] == [why, "Good."] and j.sentence() == f"Approved. It waits for you to merge it. {why}"
+
+
 def test_a_stopped_job_offers_the_merge_only_when_the_approver_left_a_commit(job):
     steps = [("approve", 1, 0), ("needs-human", 1, 5)]
     n = job("needs-human", steps, {"decision.md": "ESCALATE\n\n## Why\nToo risky.\n\nAsk legal.\n"}, round=1).needs()
@@ -254,15 +261,15 @@ def test_the_steps_name_who_does_them_in_this_project(project):
     assert by["merge"]["who"] == "you" and "pull request" not in by["merge"]["what"] and "pull request" not in by["build"]["what"]
 
 
-# ---- a job that a failure of someone else's holds ------------------------------------------------------------------
+# ---- a job that a failure of someone else's pauses ------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("kind, what", [("broken", "red on main too"), ("timeout", "ran out of time twice")])
 def test_a_held_job_says_which_suite_holds_it_and_how_to_try_again(job, kind, what):
     j = job("review", [("review", 1, 0), ("full", 1, 5)], round=1, now=500, agents={"reviewers": {}},
-            held={"kind": kind, "mode": "full", "base": "abc", "why": "front end fails on the base too (a.test.ts > x)", "at": "x"})
+            paused={"kind": kind, "mode": "full", "base": "abc", "why": "front end fails on the base too (a.test.ts > x)", "at": "x"})
     row = j.row()
-    assert row["held"] and "a.test.ts > x" in row["text"] and "keeps its round" in row["text"]
+    assert row["paused"] and "a.test.ts > x" in row["text"] and "keeps its round" in row["text"]
     assert what in row["needs"]["what"] and row["needs"]["do"] == [{"say": "/factory run 1", "label": "Try again"}] and j.quiet() is None
 
 

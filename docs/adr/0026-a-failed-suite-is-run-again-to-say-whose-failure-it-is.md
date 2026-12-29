@@ -1,4 +1,4 @@
-# 25. A failed suite is run again to say whose failure it is
+# 26. A failed suite is run again to say whose failure it is
 
 Status: accepted
 
@@ -14,7 +14,7 @@ the change's fault: flaky tests, a loaded server, a test that fails at certain h
   worktree of its own. That gives one of four verdicts: `intermittent`, `broken` (on the base too), `job`, or `timeout` (out of time twice).
 - **A failing test in a file the job changed is always the job's**, without another run: a job can add a flaky test itself.
 - **Only the job's own failure costs it a round.** An intermittent failure counts as passed after one passing rerun, and the approver is told which test it was. A
-  broken base or two timeouts hold the job: it keeps its stage and round, gives up its place, and nothing merges. It goes on when the base moves, or when a person says so.
+  broken base or two timeouts pause the job: it keeps its stage and round, gives up its place, and nothing merges. It goes on when the base moves, or when a person says so.
 - **Reruns come after every suite has ended, one at a time**, because a second run beside the others would fail of the same load. They ignore kept results, and
   set `MJENGO_FRESH=1` for a project's script that keeps results of its own.
 - `checks.full.rerun: false` turns it off.
@@ -28,7 +28,7 @@ the change's fault: flaky tests, a loaded server, a test that fails at certain h
 ## Consequences
 
 A rare real bug, such as a race the job put in application code, can pass the second time and merge. The approver sees the failure, and the same test failing in another
-job shows up as a repeated cause (ADR 0026).
+job shows up as a repeated cause (ADR 0027).
 
 A real failure takes up to two more runs of that suite before the job goes back.
 

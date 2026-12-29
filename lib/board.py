@@ -153,7 +153,7 @@ def steps(cfg, hosted):
         ("full", "Full run", "script", f"Runs every test suite on the change with the newest {base} merged in."),
         ("approve", "Approve", agent_model("approver"), "Reads the whole change against the spec. It approves it, or asks you."),
         ("merge", "Merge", "script" if auto else "you", f"Catches up with {base}, tests again if it moved, and merges the {change}."
-         + ("" if auto else " It starts when you say so.")),
+         + (f" It leaves that to you when the change touches a held path or CI on {base} is red." if auto else " It starts when you say so.")),
     ]
     return [dict(zip(("key", "name", "who", "what"), r)) for r in rows]
 
@@ -343,13 +343,13 @@ class Job:
         signs = [p["last"] for p in self.passes if p["last"]] + [self.at("job.json"), self.visits[-1]["from"] if self.visits else None]
         return max((s for s in signs if s), default=None)
 
-    def held(self):
+    def paused(self):
         """{"kind", "why", ...} while a suite that fails through no fault of this job keeps it from going on, else None."""
-        return self.data.get("held") if self.stage not in WAITING | ENDED else None
+        return self.data.get("paused") if self.stage not in WAITING | ENDED else None
 
     def quiet(self):
         """Seconds without a sign of work, once that is long enough to wonder; else None. Only for a job that should be moving."""
-        if self.stage in WAITING | ENDED | {"queued"} or self.held():
+        if self.stage in WAITING | ENDED | {"queued"} or self.paused():
             return None
         last = self.last_sign()
         return self.now - last if last and self.now - last > QUIET_SECONDS else None
@@ -380,9 +380,9 @@ class Job:
     def sentence(self):
         """What is happening to the job, as one would tell a colleague."""
         step, n = self.step(), self.round
-        if self.held():
-            return f"Held: {self.held()['why']}. It keeps its round" + (
-                f" and goes on when {self.cfg['base_branch']} changes." if self.held()["kind"] == "broken" else ".")
+        if self.paused():
+            return f"Paused: {self.paused()['why']}. It keeps its round" + (
+                f" and goes on when {self.cfg['base_branch']} changes." if self.paused()["kind"] == "broken" else ".")
         if step in ("intake", "spec", "build") and self.research_open():
             return "An agent asked for facts from outside the project. The researcher is looking them up."
         if step == "intake":
@@ -410,7 +410,7 @@ class Job:
         if step == "approve":
             return "The approver is reading the whole change against the spec."
         if step == "awaiting-merge":
-            return "Your answers ask for no change. It waits for you to merge it." if self.settled() else "Approved. It waits for you to merge it."
+            return ("Your answers ask for no change. It waits for you to merge it." if self.settled() else "Approved. It waits for you to merge it.") + self.held()
         if step == "merging":
             run = self.running_checks()
             done = self._progress(run) if run else ""
@@ -473,6 +473,11 @@ class Job:
         """True when the approver asked, and a person's answers on the dashboard sent the job on to its merge."""
         return self.stage == "awaiting-merge" and self.text("decision.md").startswith("ESCALATE")
 
+    def held(self):
+        """Why the factory left an approved job's merge to a person although merge.auto is on, as a sentence to add, or ""."""
+        why = self.data.get("held_because") if self.stage == "awaiting-merge" else None
+        return f" The factory didn't merge it by itself: {why}." if why else ""
+
     def ask(self):
         """What the page can take an answer to (questions.asked), with "given": the answers that wait for the factory, or None."""
         ask = questions.asked(self.dir, self.stage)
@@ -486,7 +491,7 @@ class Job:
         if self.stage == "awaiting-merge":
             settled = self.settled()
             return {"what": "Your answers ask for no change. Merge it when you're ready." if settled else "Approved. Merge it when you're ready.",
-                    "why": items(section(self.text("decision.md"), "Summary"))[:3],
+                    "why": [t for t in [self.held().strip()] if t] + items(section(self.text("decision.md"), "Summary"))[:3],
                     "file": "decision.md", "check": [] if settled else self.unchecked(), "do": [d for d in ({"say": f"/factory merge {self.issue}"}, link) if d]}
         if self.stage == "needs-human":
             text, ask = self.text("decision.md"), self.ask()
@@ -500,13 +505,13 @@ class Job:
             ask = self.ask()
             return {"what": "It asked a question.", "why": [], "check": [], "ask": ask,
                     "do": [d for d in (issue, None if ask else {"say": "/factory run", "label": "Then go on"}) if d]}
-        if self.held():
-            broken = self.held()["kind"] == "broken"
+        if self.paused():
+            broken = self.paused()["kind"] == "broken"
             return {"what": f"Its tests are red on {self.cfg['base_branch']} too." if broken else "A test suite ran out of time twice.", "check": [],
-                    "why": [f"{self.held()['why'][:1].upper()}{self.held()['why'][1:]}.",
+                    "why": [f"{self.paused()['why'][:1].upper()}{self.paused()['why'][1:]}.",
                             f"Fix it on {self.cfg['base_branch']} and the job goes on with the next /factory run. If it passes by now, try again." if broken else
                             "That says nothing about the change. Try again when the machine that runs the tests is less busy."],
-                    "file": f"round-{self.round}/{self.held()['mode']}-checks.md", "do": [{"say": f"/factory run {self.issue}", "label": "Try again"}]}
+                    "file": f"round-{self.round}/{self.paused()['mode']}-checks.md", "do": [{"say": f"/factory run {self.issue}", "label": "Try again"}]}
         if self.quiet():
             return {"what": f"No sign of work since {clock(self.last_sign())}.", "check": [],
                     "why": ["If the Claude session that runs the factory was closed, this job waits for a new one."],
@@ -590,7 +595,7 @@ class Job:
             "pr_url": d.get("pr_url"), "stage": self.stage, "step": self.step(), "column": self.column(), "round": self.round,
             "round_limit": d.get("round_limit"), "risk": (d.get("intake") or {}).get("risk"), "cells": self.cells(),
             "back": {**back, "round": self.round} if back and not done else None, "text": self.sentence(),
-            "held": bool(self.held()), "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
+            "paused": bool(self.paused()), "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
             "queue": None if done else self.queue_wait(), "needs": self.needs(), "cost": d.get("cost_usd"),
             "unpriced": d.get("unpriced_models") or [], "started": common.epoch(d.get("started")), "ended": common.epoch(d.get("ended")),
             "worked": int(spent), "waited": self.waited_for_you(),

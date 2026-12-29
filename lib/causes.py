@@ -1,4 +1,4 @@
-"""Why jobs lose rounds and stop: one line per event in .factory/jobs/causes.jsonl, and which causes came back in another job (ADR 0026).
+"""Why jobs lose rounds and stop: one line per event in .factory/jobs/causes.jsonl, and which causes came back in another job (ADR 0027).
 
 factory-job writes an event when a check fails, a reviewer asks for changes, a job stops for a person, gets feedback, or ends. An event is never
 changed: a name or a verdict given later is a line of its own ("on": the event's id), laid over it when the file is read.

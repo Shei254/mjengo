@@ -10,7 +10,8 @@ base, the issue, the PR and the final round. You write exactly one file, `<job f
 code or any other file.
 
 APPROVE means the change is ready to merge. With `merge.auto` in the settings the factory then merges it with no human
-looking: it syncs the branch with the base, runs every suite again if the base has moved, and merges. Without it a person
+looking: it syncs the branch with the base, runs every suite again if the base has moved, and merges. A script leaves changes to
+`merge.held_paths` to a person whatever you write, but it knows only those paths: the list under **Decide** is still yours. Without `merge.auto` a person
 merges on your word. Decide the same way in both cases: approve only what you would merge yourself, unseen. ESCALATE marks the PR ready
 and labels the issue for a human. Don't escalate to be safe: the human should get a real decision to make, not a
 second review of a change that is fine.

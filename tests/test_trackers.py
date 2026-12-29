@@ -312,6 +312,12 @@ elif a[:2] == ["pr", "view"]:
         refs = subprocess.run(["git", "ls-remote", "origin", "refs/heads/factory/*"], capture_output=True, text=True).stdout
         values["headRefOid"] = refs.split()[0]
     out({{f: values[f] for f in field.split(",")}})
+elif a[:2] == ["pr", "checks"]:
+    print("no checks reported on the 'b' branch", file=sys.stderr); sys.exit(1)
+elif a[0] == "api" and "/actions/workflows?" in a[1]:
+    out({{"workflows": []}})
+elif a[0] == "api" and "/actions/runs?" in a[1]:
+    out({{"workflow_runs": []}})
 elif a[:2] == ["pr", "merge"]:
     s["pr_state"] = "MERGED"
     json.dump(s, open(d + "/state.json", "w"))
@@ -449,6 +455,7 @@ def test_the_github_path_makes_the_same_gh_calls(load, project, tmp_path, monkey
                    checks={"full": {"commands": [{"name": "ok", "command": "true"}]}})
     mod = load("factory-job", project)
     assert mod.HOSTED and mod.BASEREF == "origin/main" and mod.SELF_CLOSING
+    mod.QUIET_SECONDS = 0
     job, jd, wt = walk_to_merging(mod, project, 7)
     assert job["stage"] == "build" and (jd / "issue.md").read_text().count("PR closing line: Closes #7") == 1
     git(wt, "push", "-q", "origin", job["branch"])

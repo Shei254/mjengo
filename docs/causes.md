@@ -4,7 +4,7 @@ The factory keeps a record of what cost its jobs a round, and shows what came ba
 
 ## Whose failure it is
 
-When a suite of a full run or a merge's run fails, the factory runs it again on the same code. When it fails again, it runs it on the base (ADR 0025).
+When a suite of a full run or a merge's run fails, the factory runs it again on the same code. When it fails again, it runs it on the base (ADR 0026).
 
 | Verdict | What happened | What the job does |
 | --- | --- | --- |

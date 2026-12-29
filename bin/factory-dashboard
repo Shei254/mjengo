@@ -228,7 +228,7 @@ def state():
     with ThreadPoolExecutor(max_workers=len(SECTIONS)) as pool:
         values = dict(zip(SECTIONS, pool.map(lambda s: s.get(), SECTIONS.values())))
     jobs = values["jobs"] if isinstance(values.get("jobs"), list) else []
-    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} and not j.get("held") for j in jobs)
+    busy = sum(j["stage"] not in board.ENDED | board.WAITING | {"queued"} and not j.get("paused") for j in jobs)
     return {"at": time.time(), "project": REPO.name, "label": CONFIG["labels"]["queue"], "places": CONFIG["concurrency"], "busy": busy,
             "listening": questions.listening(JOBS),
             "steps": board.steps(CONFIG, common.code_host_type(CONFIG, REPO) == "github"), **values}

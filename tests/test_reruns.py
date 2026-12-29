@@ -183,7 +183,7 @@ def test_a_job_behind_a_broken_base_waits_frees_its_place_and_goes_on_when_the_b
         sm.cmd_full(sm.load("001-a"))
     job = project.job("001-a")
     assert end.value.code == checks.BASE_BROKEN and (job["stage"], job["round"]) == ("review", 1)
-    assert job["held"]["why"] and sm.running([job]) == [] and (rd / "full-checks.md").read_text().startswith("GATE: BROKEN")
+    assert job["paused"]["why"] and sm.running([job]) == [] and (rd / "full-checks.md").read_text().startswith("GATE: BROKEN")
 
     sm.T.list_queue = lambda label: [{"number": 1, "title": "a"}]
     sm.H.in_flight_prs = lambda: []
@@ -195,10 +195,10 @@ def test_a_job_behind_a_broken_base_waits_frees_its_place_and_goes_on_when_the_b
     assert capsys.readouterr().out.startswith("resume\t1\t001-a\treview\t")
     sm.cmd_full(sm.load("001-a"))
     job = project.job("001-a")
-    assert (job["stage"], job["round"]) == ("approve", 1) and not job.get("held")
+    assert (job["stage"], job["round"]) == ("approve", 1) and not job.get("paused")
 
 
-def test_a_held_job_needs_a_free_place_to_go_on(project, machine):
+def test_a_paused_job_needs_a_free_place_to_go_on(project, machine):
     suite(project, "test -e fixed.txt")
     reviewed(project)
     sm = machine()
@@ -208,7 +208,7 @@ def test_a_held_job_needs_a_free_place_to_go_on(project, machine):
         project.make_job(f"00{k}-b", stage="build", round=1, worktree=False)
     with pytest.raises(common.Refused, match="concurrency"):
         sm.cmd_full(sm.load("001-a"))
-    assert project.job("001-a")["held"]
+    assert project.job("001-a")["paused"]
 
 
 def test_a_suite_that_runs_out_of_time_twice_keeps_the_round_and_waits_for_a_person(project, machine):
@@ -219,7 +219,7 @@ def test_a_suite_that_runs_out_of_time_twice_keeps_the_round_and_waits_for_a_per
         sm.cmd_full(sm.load("001-a"))
     job = project.job("001-a")
     assert end.value.code == checks.TIMED_OUT and (job["stage"], job["round"]) == ("review", 1)
-    assert job["held"]["kind"] == "timeout" and (rd / "full-checks.md").read_text().startswith("GATE: TIMEOUT")
+    assert job["paused"]["kind"] == "timeout" and (rd / "full-checks.md").read_text().startswith("GATE: TIMEOUT")
 
 
 def test_a_merge_behind_a_broken_base_waits_and_merges_nothing(project, machine):
@@ -229,7 +229,8 @@ def test_a_merge_behind_a_broken_base_waits_and_merges_nothing(project, machine)
     with pytest.raises(SystemExit) as end:
         sm.cmd_merge(sm.load("001-a"))
     job = project.job("001-a")
-    assert end.value.code == checks.BASE_BROKEN and (job["stage"], job["round"]) == ("merging", 1) and job["held"]
+    assert end.value.code == checks.BASE_BROKEN and (job["stage"], job["round"]) == ("merging", 1) and job["paused"]
+    assert "held_because" not in job  # that is a merge left to a person (merge.held_paths)
     assert not [c for c in sm.T.calls if c[0] == "pr_merge"]
 
 

@@ -1,6 +1,6 @@
 # How the factory could improve itself: what we read
 
-Read on 2026-12-29, for ADR 0025 and 0026. Numbers are the sources' own; none was checked by us.
+Read on 2026-12-29, for ADR 0026 and 0027. Numbers are the sources' own; none was checked by us.
 
 ## What others do
 

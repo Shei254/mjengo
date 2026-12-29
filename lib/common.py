@@ -8,6 +8,7 @@ import copy
 import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -41,7 +42,7 @@ PRICES = {
 DEFAULTS = {
     "base_branch": "main",
     "merge_method": "merge",
-    "merge": {"auto": False, "checks_minutes": 60},
+    "merge": {"auto": False, "held_paths": [], "checks_minutes": 60},
     "concurrency": 2,
     "max_rounds": 3,
     "max_tickets": 5,
@@ -91,7 +92,8 @@ def plugin_bin():
 
 
 def run(cmd, cwd=None, check=True, input=None):
-    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, input=input)
+    # surrogateescape: git can name a file whose name isn't UTF-8, and that must not stop a command
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="surrogateescape", input=input)
     if check and res.returncode != 0:
         raise Refused(f"`{' '.join(map(str, cmd))}` failed: {(res.stderr or res.stdout).strip()}")
     return res
@@ -178,6 +180,16 @@ def problems(cfg):
     want(isinstance(m, dict) and isinstance(m.get("auto"), bool), "merge.auto must be true or false")
     want(isinstance(m, dict) and isinstance(m.get("checks_minutes"), (int, float)) and not isinstance(m["checks_minutes"], bool)
          and m["checks_minutes"] > 0, "merge.checks_minutes must be a number of minutes above 0")
+    held = m.get("held_paths") if isinstance(m, dict) else None
+    want(isinstance(held, list) and all(isinstance(p, str) and p.strip() for p in held),
+         "merge.held_paths must be a list of globs, such as \"db/migrations/\"")
+    for p in held if isinstance(held, list) else ():
+        want(not isinstance(p, str) or not p.strip() or holdable(p),
+             f"merge.held_paths: {p!r} would hold nothing. Write a path from the project's root, one per entry, without {{a,b}}, !, .. or //; "
+             "\"*\" holds everything")
+    # Unlike elsewhere, an unknown key stops the factory here: a misspelled held_paths would let every change merge by itself.
+    for key in sorted(set(m) - set(DEFAULTS["merge"])) if isinstance(m, dict) else ():
+        want(False, f"merge.{key} is not a setting; merge takes {', '.join(DEFAULTS['merge'])}")
     for key in ("concurrency", "max_rounds", "max_tickets"):
         want(isinstance(cfg[key], int) and cfg[key] >= 1, f"{key} must be a whole number of at least 1")
     want(cfg["tracker"].get("type") in TRACKERS,
@@ -270,13 +282,35 @@ def glob(path, pattern):
 
 
 def path_matches(path, patterns):
-    """`glob`; a pattern ending in `/` matches everything under it."""
+    """`glob`; a pattern ending in `/` matches everything under it, also when it holds a `*`."""
     for p in patterns:
-        if p.endswith("/") and path.startswith(p):
+        if p.endswith("/") and (path.startswith(p) or glob(path, p + "*")):
             return True
         if glob(path, p):
             return True
     return False
+
+
+def from_root(pattern):
+    """`./x` and `/x` are `x`."""
+    return re.sub(r"^(\./|/)+", "", pattern.strip())
+
+
+def holdable(pattern):
+    """False for a held path that could never match a file, or says something these globs don't have."""
+    p = from_root(pattern)
+    return p not in ("", ".") and not p.startswith("!") and not re.search(r"[{}\\]|//|(^|/)\.\.(/|$)", p)
+
+
+def held_patterns(cfg):
+    """What `merge.held_paths` holds, for `path_matches`. It errs towards holding, for a pattern that silently holds nothing would let the very
+    change it was written for merge unseen: a folder counts with or without its slash, also when git names it as one entry (a submodule, a
+    link), and `**/` stands for no folder too. The settings file, where the list is, always counts."""
+    out = [".factory/config.json"]
+    for p in map(from_root, cfg["merge"]["held_paths"]):
+        for q in {p, p.removeprefix("**/").replace("/**/", "/")}:
+            out += [q.rstrip("/"), q.rstrip("/") + "/"]
+    return out
 
 
 def origin_url(repo):

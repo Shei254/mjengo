@@ -1,4 +1,4 @@
-# 26. Causes are recorded, and the retro starts when one comes back
+# 27. Causes are recorded, and the retro starts when one comes back
 
 Status: accepted. Built so far: the record and the dashboard's Causes view. Until the rest is built, the retro that runs is the one of ADR 0019, which this replaces.
 

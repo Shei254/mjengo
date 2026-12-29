@@ -37,7 +37,7 @@ BIN = common.plugin_bin()
 ROUND = [sys.executable, str(BIN / "factory-round-checks")]
 FULL = [sys.executable, str(BIN / "factory-full-checks")]
 TAIL = 80
-HELD = {seam.BASE_BROKEN: "BROKEN", seam.TIMED_OUT: "TIMEOUT"}  # a failure that isn't the job's and lets nothing merge
+PAUSES = {seam.BASE_BROKEN: "BROKEN", seam.TIMED_OUT: "TIMEOUT"}  # a failure that isn't the job's and lets nothing merge
 HOOK_WAIT = 1800  # seconds the stop hook waits in the test queue: Claude Code ends the hook after hooks.json's timeout
 REPO = CONFIG = JOBS = None
 
@@ -114,7 +114,7 @@ def gate(job_id, mode):
         print(f"GATE: NOT RUN ({job_id} round {job['round']}, {script}, after {seconds // 60} min): {seam.why_not_run(log)}\n"
               "This is no verdict on the change. The job stays where it is: run this again.")
         sys.exit(seam.NOT_RUN)
-    verdict = "PASS" if code == 0 else HELD.get(code, "FAIL")
+    verdict = "PASS" if code == 0 else PAUSES.get(code, "FAIL")
     if protected:
         verdict = "FAIL"
     again = reruns.read(judged)["suites"]
