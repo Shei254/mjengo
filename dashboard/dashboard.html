@@ -114,6 +114,7 @@
   .ask textarea { display: block; width: 100%; max-width: 820px; margin-top: 10px; padding: 11px 15px; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--ink-3); border-radius: 10px; resize: vertical; } .ask textarea:focus { outline: 2px solid var(--go-fill); outline-offset: -1px; }
   .steps { display: flex; gap: 10px; margin-top: 16px; }
   .send { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 15px 24px; border-top: 1px solid var(--line); } .send > :first-child { flex: 1 1 320px; } .send p { color: var(--ink-2); } .send .saying { margin-top: 8px; } .send p b { color: var(--ink); } .send .btn.main { padding: 9px 24px; font-size: 16px; }
+  .told { margin-top: 8px; } .told summary { cursor: pointer; color: var(--go); font-weight: 600; } .told dl { display: grid; gap: 10px; padding: 10px 0; } .told dt { color: var(--ink-2); } .told dd { font-weight: 650; white-space: pre-wrap; }
   .given { padding: 16px 24px 18px; display: grid; gap: 12px; } .given summary { cursor: pointer; color: var(--go); font-weight: 600; } .given dl { display: grid; gap: 10px; padding-top: 10px; } .given dt { color: var(--ink-2); } .given dd { font-weight: 650; white-space: pre-wrap; } .given .send { padding: 0; border: 0; justify-content: flex-start; } .given .send > :first-child { flex: 0 1 auto; } .given .send .saying { margin-top: 0; }
 
   /* a job is a course of eight bricks, one for each step */
@@ -336,7 +337,7 @@ function line(j, steps) {
 const hero = (...kids) => h('header', { class: 'hero' }, kids)
 const facts = (j) => [j.risk && h('span', { class: j.risk === 'high' ? 'bad' : null }, cap(j.risk) + ' risk'), j.pr && h('span', null, link(j.pr_url, 'Pull request #' + j.pr)), h('span', { title: 'What its Claude agents would cost at API prices. Workers are billed by opencode.' }, usd(j.cost)), h('span', { title: 'Time agents, workers and tests were at it' }, span(j.worked) + ' of work')]
 const live = (j) => !['merged', 'rejected'].includes(j.stage)
-const working = (j) => live(j) && !j.needs && !j.paused && j.stage !== 'queued'
+const working = (j) => live(j) && !j.needs && !j.answered && !j.paused && j.stage !== 'queued'
 const nowText = (j, at) => h('p', { class: 'says' }, inline(j.text), ' ', working(j) && j.since && h('b', null, span(at - j.since) + ' so far'), working(j) && j.usual && h('span', { class: 'dim' }, ' (a full run usually takes ' + span(j.usual) + ')'))
 
 // Every test run there is: in this machine's queue, and on other machines (those have a host).
@@ -353,8 +354,12 @@ function jobBlock(j, steps, at, s) {
   if (j.error) return h('article', { class: 'panel job', 'data-key': j.id }, h('h3', null, h('span', { class: 'no' }, '#' + j.issue), j.title), h('p', { class: 'trouble' }, 'This job could not be read (' + j.error + '). Its stage is ' + j.stage + '.'))
   return h('article', { class: 'panel job', 'data-key': j.id },
     h('header', null, h('h3', null, h('a', { href: jobUrl(j.id) }, h('span', { class: 'no' }, '#' + j.issue), j.title)), h('p', { class: 'meta' }, facts(j))),
-    nowText(j, at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), line(j, steps))
+    nowText(j, at), answers(j), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), line(j, steps))
 }
+// What a person answered to a job that can't go on yet. The answers are on the issue: nothing to fill in here.
+const answers = (j) => j.answered && h('details', { class: 'told' }, h('summary', null, 'What you answered at ' + when(j.answered.at)),
+  h('dl', null, j.answered.answers.map((a) => h('div', null, h('dt', null, inline(a.title)), h('dd', null, a.text)))),
+  h('p', null, 'To change an answer, comment on ', link(j.issue_url, 'issue #' + j.issue), '.'))
 
 // ---- the questions of a waiting job. What is typed stays in drafts, which a refresh of the page draws again and a reload keeps.
 let drafts = {}
@@ -685,7 +690,7 @@ function story(j) {
   for (const e of j.events) {
     if (e.round > 1 && e.round !== round) out.push(h('li', { class: 'round' }, h('span', null, 'Round ' + e.round)))
     round = Math.max(round, e.round)
-    const state = !e.to && live(j) ? (j.needs ? 'you' : e.step === 'queued' ? 'wait' : 'now') : e.tone === 'bad' ? 'stopped' : 'done'
+    const state = !e.to && live(j) ? (j.needs ? 'you' : e.step === 'queued' || j.answered ? 'wait' : 'now') : e.tone === 'bad' ? 'stopped' : 'done'
     out.push(h('li', null, h('time', null, clock(e.from)), dot(state), h('div', null,
       h('h3', null, inline(e.title)), h('span', { class: 'meta' }, e.by.length > 0 && h('span', null, e.by.join(', ')), (e.worked > 0 || !e.to) && !['merged', 'rejected'].includes(e.step) && h('span', null, span(e.worked)), e.cost != null && h('span', null, usd(e.cost))),
       e.points.length > 0 && h('ul', { class: 'points' }, e.points.map((p) => h('li', { class: p.tone ? 't-' + p.tone : null }, inline(p.text), p.seconds != null && h('span', { class: 'dim' }, ' in ' + span(p.seconds) + (p.waited >= 60 ? ', after ' + span(p.waited) + ' in the queue' : '')), p.kept && h('span', { class: 'dim' }, ' earlier, on the same content'),
@@ -722,7 +727,7 @@ function jobPage(j, s) {
   if (!j) return [hero(h('p', { class: 'sub' }, 'Reading the job…'))]
   const cost = Math.max(...j.agents.map((a) => a.cost), 0.01)
   return [
-    hero(h('p', { class: 'crumb' }, h('a', { href: live(j) ? '#/' : '#/finished' }, live(j) ? 'Now' : 'Finished'), ' / ', j.id), h('h1', { class: 'head' }, h('span', { class: 'no' }, '#' + j.issue), j.title), nowText(j, j.at), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), h('p', { class: 'meta' }, facts(j))),
+    hero(h('p', { class: 'crumb' }, h('a', { href: live(j) ? '#/' : '#/finished' }, live(j) ? 'Now' : 'Finished'), ' / ', j.id), h('h1', { class: 'head' }, h('span', { class: 'no' }, '#' + j.issue), j.title), nowText(j, j.at), answers(j), j.queue && h('p', { class: 'held' }, j.queue), slowTest(s, j), h('p', { class: 'meta' }, facts(j))),
     h('section', { class: 'panel job whole lift', 'aria-label': 'Its steps' }, line(j, s.steps)),
     j.needs && h('section', { class: 'needs' }, need(j, j.at, s, false, true)),
     h('div', { class: 'cols' },
