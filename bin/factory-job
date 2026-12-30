@@ -33,7 +33,8 @@ Usage:
   job feedback <job>             needs-human or awaiting-merge → build, with your feedback (stdin) as feedback-<k>.md
   job listen                     wait until a person has answered a job's questions on the dashboard, and name the job. Run it in the
                                  background: it ends when there is something to do, or when the session that started it is gone
-  job answer <job>               act on those answers. needs-info: they go on the issue and the job to intake. needs-human: to build with
+  job answer <job>               act on those answers. needs-info: they go on the issue, once, and the job to intake, now or
+                                 when a place is free. needs-human: to build with
                                  feedback-<k>.md when one asks for a change, else to awaiting-merge with answers-<k>.md
   job pause <job> --why '...'    leave a job lying on purpose, for a reason that has nothing to do with its own tests: the dashboard shows
                                  the reason. It keeps its stage, its round and its place
@@ -194,10 +195,15 @@ def running(jobs):
     return [j for j in jobs if j["stage"] not in TERMINAL | WAITING | PARKED and not board.gave_up_place(j)]
 
 
-def require_slot(job_id):
+def no_slot(job_id):
+    """Why this job gets no place now, or None when one is free."""
     busy = [j["id"] for j in running(all_jobs()) if j["id"] != job_id]
-    require(len(busy) < CONCURRENCY,
-            f"concurrency {CONCURRENCY} reached; running: {', '.join(busy)}")
+    return None if len(busy) < CONCURRENCY else f"concurrency {CONCURRENCY} reached; running: {', '.join(busy)}"
+
+
+def require_slot(job_id):
+    why = no_slot(job_id)
+    require(not why, why)
 
 
 def resolve(arg):
@@ -889,6 +895,7 @@ def advance(job, stage, asked=False):
 
     if old in WAITING:
         (d / questions.FILE).unlink(missing_ok=True)  # answers to what the job no longer asks
+        job.pop("answered", None)
         job.pop("held_because", None)
     job.pop("merge_asked", None)
     if stage == "merging":
@@ -976,8 +983,12 @@ def cmd_queue():
             else:
                 new_rows.append(("new", n, "-", "-", issue["title"]))
         elif j["stage"] == "needs-info":
-            replied = replied_since_question(T.fetch_issue(n))
+            done = questions.recorded(questions.asked(job_dir(j["id"]), j["stage"]), j)
+            replied = done or replied_since_question(T.fetch_issue(n))
             held = T.unapproved(n, LABELS["queue"]) if replied else None
+            if done and done["why"] != held:
+                done["why"] = held  # the page says what the job waits for now
+                save(j)
             if held:
                 other_rows.append(("wait", n, j["id"], j["stage"], held))
             elif replied:
@@ -1518,7 +1529,7 @@ def answered():
             j = json.loads((path.parent / "job.json").read_text())
         except (OSError, ValueError):
             continue
-        if j["stage"] in WAITING and questions.pending(path.parent, j["stage"]):
+        if j["stage"] in WAITING and questions.pending(path.parent, j):
             found.append(j)
     return found
 
@@ -1550,20 +1561,39 @@ def cmd_listen():
         print(f"{j['id']} (#{j['issue']}): answered on the dashboard. Run `factory-job answer {j['id']}`")
 
 
+def on_issue(number, text):
+    """Whether the person who runs the factory has commented exactly this since the factory's last comment, which asked."""
+    same, found = lambda t: "\n".join(line.rstrip() for line in t.strip().splitlines()), False
+    for c in T.fetch_issue(number)["comments"]:
+        found = not from_factory(c) and (found or (c["author"]["login"] == T.operator() and same(c["body"]) == same(text)))
+    return found
+
+
 def cmd_answer(job):
     d, stage = job_dir(job["id"]), job["stage"]
-    ask, given = questions.asked(d, stage), questions.pending(d, stage)
+    ask, given = questions.asked(d, stage), questions.pending(d, job)
+    if questions.recorded(ask, job) and (d / questions.FILE).exists():
+        (d / questions.FILE).unlink()
+        print(f"{job['id']}: the answers are already on issue #{job['issue']}, so nothing was posted. `factory-job queue` says when the job goes on")
+        return
     if not given:
         die(f"{job['id']} ({stage}) has no answers from the dashboard")
     text, wants = questions.render(ask, given["answers"]), questions.outcome(ask, given["answers"])
     if wants == "answer":
-        T.comment_issue(job["issue"], text, factory=False)
-        (d / questions.FILE).unlink()  # the issue has them now, and `queue` resumes the job for that comment
+        if not on_issue(job["issue"], text):
+            T.comment_issue(job["issue"], text, factory=False)
+        job["answered"] = {"asked": ask["id"], "at": given["at"], "answers": given["answers"], "why": None}
+        save(job)  # before anything can refuse: this question is not asked again, and `queue` resumes the job
+        (d / questions.FILE).unlink()
+        held = None
         try:
             held = T.unapproved(job["issue"], LABELS["queue"])
             require(not held, held)
             save(advance(sync(job), "intake"))
         except Refused as e:
+            job = load(job["id"])
+            job["answered"]["why"] = held or (None if no_slot(job["id"]) else str(e))
+            save(job)
             print(f"{job['id']}: the answers are on issue #{job['issue']}, but the job still waits: {e}")
             return
         print(f"{job['id']}: intake: the answers are on issue #{job['issue']}")

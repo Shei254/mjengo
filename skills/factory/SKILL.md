@@ -300,6 +300,9 @@ names first and go on from there (**Research**). A `needs-info` job the author h
   push, and update build.md for round <N>.`
 - `awaiting-merge`: no answer asks for a change, so nothing is built again. It prints the answers: when one asks for a ticket, make it with `factory-issue
   create`, without the queue label, and give the user its number. Then tell them that `/factory merge <n>` merges the job. Their answers are not that request.
+- `the answers are on issue #<n>, but the job still waits`: it is recorded, and the page no longer asks. Start `listen` again; `queue` shows the job as `hold` until a place is free, then as
+  `resume`. When it waits because someone changed the issue, tell the user.
+- `the answers are already on issue #<n>`: nothing was posted. Go on.
 - `has no answers`: another session was first. Go on.
 - Any other refusal: tell the user what it says.
 

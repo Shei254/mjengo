@@ -401,6 +401,9 @@ class Job:
         if step == "intake":
             return "The intake agent is reading the issue to decide whether it can be built."
         if step == "needs-info":
+            done = self.answered()
+            if done:
+                return f"Answered. It can't go on yet: {done['why'].rstrip('.')}." if done["why"] else "Answered. Starts when a place is free."
             return "It asked a question on the issue and goes on when that is answered."
         if step == "spec":
             return "The spec writer is working out what exactly to build."
@@ -498,7 +501,15 @@ class Job:
     def ask(self):
         """What the page can take an answer to (questions.asked), with "given": the answers that wait for the factory, or None."""
         ask = questions.asked(self.dir, self.stage)
-        return {**ask, "given": questions.pending(self.dir, self.stage)} if ask else None
+        return {**ask, "given": questions.pending(self.dir, self.data)} if ask else None
+
+    def answered(self):
+        """What a person answered to the question of a job that can't go on yet: {"at", "why", "answers": [{"title", "text"}]}, or None. The answers are
+        on the issue, so the job needs nobody for them."""
+        ask = questions.asked(self.dir, self.stage) if self.stage == "needs-info" else None
+        done = questions.recorded(ask, self.data)
+        return done and {"at": done["at"], "why": done.get("why"), "answers": [
+            {"title": q["title"], "text": a["text"] if "text" in a else q["options"][a["option"]]["text"]} for q, a in zip(ask["questions"], done["answers"])]}
 
     def needs(self):
         """{"what", "why": [text], "file": where the rest of it is, "check": [text], "do": [{"say"} or {"open", "label"}], "ask"}, or None
@@ -518,6 +529,8 @@ class Job:
                     "why": blocks(section(text, "Why"))[:5] if section(text, "For the human") else [],  # without that section the question holds the reason
                     "check": self.unchecked() if can and not looks else [],
                     "do": [*can, *([] if ask else [{"say": f"/factory #{self.issue}: ", "label": "Tell it what to change"}]), *([link] if link else [])]}
+        if self.stage == "needs-info" and self.answered():
+            return None
         if self.stage == "needs-info":
             ask = self.ask()
             return {"what": "It asked a question.", "why": [], "check": [], "ask": ask,
@@ -541,7 +554,7 @@ class Job:
         """[{"state", "seconds", "notes": [[text, tone]]}] for each of STEPS. State: done, now, you, wait, quiet, stopped or todo."""
         here = STEPS.index(self.column())
         mine = {"queued": "wait", "rejected": "stopped", "merged": "done"}.get(self.stage) or (
-            "you" if self.stage in WAITING else "wait" if self.paused() else "quiet" if self.quiet() else "now")
+            "wait" if self.paused() or self.answered() else "you" if self.stage in WAITING else "quiet" if self.quiet() else "now")
         spent = {}
         for v in self.visits:
             col = COLUMN.get(v["step"])
@@ -556,7 +569,7 @@ class Job:
 
     def _intake_notes(self):
         h = head(self.text("intake.md"))
-        said = {"ACCEPT": ["accepted", "ok"], "REJECT": ["rejected", "bad"], "NEEDS-INFO": ["asked you", "you"]}.get(h.get("DECISION"))
+        said = {"ACCEPT": ["accepted", "ok"], "REJECT": ["rejected", "bad"], "NEEDS-INFO": ["answered", "ok"] if self.answered() else ["asked you", "you"]}.get(h.get("DECISION"))
         return ([said] if said else []) + ([[f"{h['RISK']} risk", "risk" if h["RISK"] == "high" else ""]] if said and h.get("RISK") else [])
 
     def _spec_notes(self):
@@ -613,7 +626,7 @@ class Job:
             "round_limit": d.get("round_limit"), "risk": (d.get("intake") or {}).get("risk"), "cells": self.cells(),
             "back": {**back, "round": self.round} if back and not done else None, "text": self.sentence(),
             "paused": (self.paused() or {}).get("kind"), "since": here["from"] if here else None, "usual": self.usual if self.step() in ("full", "merging") else None,
-            "queue": None if done else self.queue_wait(), "needs": self.needs(), "cost": d.get("cost_usd"),
+            "queue": None if done else self.queue_wait(), "needs": self.needs(), "answered": self.answered(), "cost": d.get("cost_usd"),
             "unpriced": d.get("unpriced_models") or [], "started": common.epoch(d.get("started")), "ended": common.epoch(d.get("ended")),
             "worked": int(spent), "waited": self.waited_for_you(),
         }
@@ -773,6 +786,8 @@ class Job:
         return {"title": "Waited for your decision" if v["to"] else "Waits for your decision", "files": self._have("decision.md", *sorted(p.name for p in self.dir.glob("answers-*.md")))}
 
     def _told_needs_info(self, v):
+        if not v["to"] and self.answered():
+            return {"title": "Answered, and waits to go on"}
         return {"title": "Waited for an answer on the issue" if v["to"] else "Waits for an answer on the issue"}
 
     def _told_merged(self, v):

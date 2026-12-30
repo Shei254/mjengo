@@ -16,7 +16,9 @@ person had to work out what the choices were, and any reply to a stopped job sta
   Claude session, acts on it, so there is still one writer of a job's state.
 - **What the answers ask for decides what happens.** The approver marks the choices that need a change. When none was chosen, the job goes to `awaiting-merge` with the
   branch as the approver read it. Otherwise it goes back to be built with the answers as feedback. A person's own words always count as a change, because a script can't judge them.
-- **Answers to an issue's author question go on the issue** as a comment from the person who runs the factory, as when they answer in Claude.
+- **Answers to an issue's author question go on the issue** as a comment from the person who runs the factory, as when they answer in Claude. `factory-job answer` then records
+  in `job.json` which question was answered, because the job may have to wait for a free place or for someone to read a changed issue. Until it leaves `needs-info` that question is not
+  asked again: the page shows the answers, the server refuses others, and nothing is posted twice. A change of mind is a comment on the issue, which intake reads.
 - **A session listens.** The page can't start Claude. The orchestrator keeps `factory-job listen` running in the background, and Claude Code wakes a session when such a command
   ends. With no session open, the answers wait for the next `/factory run`, and the page says which of the two it is.
 - **Only the page may send.** The server takes an answer only when the browser says it comes from this very page (`Origin`), as JSON, for a question the job still asks. Another

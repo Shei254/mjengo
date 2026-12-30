@@ -130,13 +130,13 @@ def test_the_answers_read_well_and_a_persons_words_stay_a_quote(tmp_path):
 def test_answers_count_only_for_the_question_the_job_asks_now(tmp_path):
     decision(tmp_path)
     questions.save(tmp_path, questions.asked(tmp_path, "needs-human"), [KEEP, LOOKED])
-    assert questions.pending(tmp_path, "needs-human")["answers"] == [{"option": 0}, {"option": 0}]
-    assert questions.pending(tmp_path, "build") is None
+    assert questions.pending(tmp_path, {"stage": "needs-human"})["answers"] == [{"option": 0}, {"option": 0}]
+    assert questions.pending(tmp_path, {"stage": "build"}) is None
     decision(tmp_path, asks=ASKED.replace("Eight", "Nine"))
-    assert questions.pending(tmp_path, "needs-human") is None
+    assert questions.pending(tmp_path, {"stage": "needs-human"}) is None
     for broken in ("{nope", "[]", '{"asked": 1}'):
         (tmp_path / "answers.json").write_text(broken)
-        assert questions.pending(tmp_path, "needs-human") is None
+        assert questions.pending(tmp_path, {"stage": "needs-human"}) is None
 
 
 # ---- what the factory does with them -------------------------------------------------------------------------------
@@ -241,6 +241,106 @@ def test_without_a_free_place_the_answer_is_posted_once_and_the_job_goes_on_late
     data = project.job("002-b")
     (project.jobs / "002-b" / "job.json").write_text(json.dumps({**data, "stage": "merged"}))
     assert project.run("factory-job", "queue").stdout.startswith("resume\t1\t001-a\tneeds-info\tauthor replied")
+
+
+# ---- an answered question whose job has to wait ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def held_up(project, waiting, load, monkeypatch, tmp_path):
+    """The dashboard's module; the job was answered while the only place was taken. Its answers.json is kept as `held_up.sent`."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    project.make_job("002-b", stage="build", worktree=False, round=1)
+    mod = load("factory-dashboard", project)
+    mod.setup()
+    mod.file = project.jobs / "001-a" / "answers.json"
+    mod.sent = mod.file.read_text()
+    res = project.run("factory-job", "answer", "1")
+    assert res.returncode == 0 and "still waits: concurrency 1" in res.stdout, res.stderr
+    return mod
+
+
+def row(dash):
+    return next(j for j in dash.jobs_section() if j["id"] == "001-a")
+
+
+def said(tracked):
+    return [c["body"] for c in tracked.fetch_issue(1)["comments"] if "Who gives a tax number." in c["body"]]
+
+
+def free(project):
+    (project.jobs / "002-b" / "job.json").write_text(json.dumps({**project.job("002-b"), "stage": "merged"}))
+
+
+def lines(project):
+    return [l.split("\t")[0] + " " + l.split("\t")[2] for l in project.run("factory-job", "queue").stdout.splitlines()]
+
+
+def test_an_answered_question_is_not_asked_again_while_its_job_waits_for_a_place(project, waiting, held_up):
+    j = row(held_up)
+    assert j["needs"] is None and j["text"] == "Answered. Starts when a place is free."
+    assert [a["text"] for a in j["answered"]["answers"]] == ["Who gives a tax number", "Revenue & <b>Co</b>"]
+    assert held_up.job_detail("001-a")["events"][-1]["title"] == "Answered, and waits to go on"
+    given = json.loads(held_up.sent)
+    code, why = held_up.keep_answers("001-a", {"asked": given["asked"], "answers": [KEEP, {"n": 2, "text": "Something else"}]})
+    assert code == 409 and "answered already" in why and "issue #1" in why and not held_up.file.exists()
+    assert len(said(waiting)) == 1 and "hold 001-a" in lines(project)
+
+    free(project)
+    assert "resume 001-a" in lines(project)
+    assert project.run("factory-job", "advance", "001-a", "intake").returncode == 0
+    assert "Revenue & <b>Co</b>" in (project.jobs / "001-a" / "issue.md").read_text() and "answered" not in project.job("001-a")
+
+
+def test_answers_left_over_for_an_answered_question_wake_nobody_and_are_not_posted(project, waiting, held_up):
+    held_up.file.write_text(held_up.sent)
+    p = subprocess.Popen([sys.executable, str(BIN / "factory-job"), "listen"], cwd=project.path, stdout=subprocess.PIPE, text=True)
+    try:
+        until(lambda: questions.listening(project.jobs)["now"])
+        with pytest.raises(subprocess.TimeoutExpired):
+            p.wait(timeout=3)  # it looks every two seconds
+    finally:
+        p.kill()
+        p.communicate()
+    assert "answer 001-a" not in lines(project)
+    res = project.run("factory-job", "answer", "1")
+    assert res.returncode == 0 and "already on issue #1" in res.stdout and not held_up.file.exists() and len(said(waiting)) == 1
+
+
+def test_answers_posted_before_there_was_a_record_are_not_posted_again(project, waiting, held_up):
+    path = project.jobs / "001-a" / "job.json"
+    path.write_text(json.dumps({k: v for k, v in project.job("001-a").items() if k != "answered"}))
+    held_up.file.write_text(held_up.sent)
+    assert project.run("factory-job", "answer", "1").returncode == 0
+    assert len(said(waiting)) == 1 and row(held_up)["needs"] is None
+
+
+def test_the_same_answers_to_a_question_asked_later_are_posted(project, waiting, held_up):
+    free(project)
+    assert project.run("factory-job", "advance", "001-a", "intake").returncode == 0
+    folder = project.jobs / "001-a"
+    (folder / "intake.md").write_text("DECISION: NEEDS-INFO\nRISK: low\n\n## Questions\n1. **Which year?**\n   - This one (recommended): now.\n   - Next: later.\n")
+    res = project.run("factory-job", "advance", "001-a", "needs-info")
+    assert res.returncode == 0, res.stderr
+    j = row(held_up)
+    assert j["answered"] is None and [q["title"] for q in j["needs"]["ask"]["questions"]] == ["Which year?"]
+    assert held_up.keep_answers("001-a", {"asked": j["needs"]["ask"]["id"], "answers": [KEEP]}) == (200, "Kept.")
+    assert "answer 001-a" in lines(project)
+
+
+def test_the_page_says_when_a_changed_issue_holds_an_answered_job_up(project, waiting, load, monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    dash, job = load("factory-dashboard", project), load("factory-job", project)
+    dash.setup()
+    why = ["outsider changed the issue: read it, then /factory ok 1"]
+    monkeypatch.setattr(waiting, "unapproved", lambda *a: why[0])
+    job.T = waiting
+    job.cmd_answer(job.load("001-a"))
+    assert row(dash)["needs"] is None and row(dash)["text"] == "Answered. It can't go on yet: outsider changed the issue: read it, then /factory ok 1."
+    why[0] = None  # the person read it, but the place is taken by now
+    project.make_job("002-b", stage="build", worktree=False, round=1)
+    job.cmd_queue()
+    assert row(dash)["text"] == "Answered. Starts when a place is free." and len(said(waiting)) == 1
 
 
 # ---- the session that listens --------------------------------------------------------------------------------------

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1 (2026-12-30)
+
+**Fixed**
+
+- A question from intake or the spec writer that was answered on the dashboard while no place was free is no longer asked again. The page shows the answers and what the job waits for,
+  takes no second set, and points to the issue for a change. `factory-job answer` posts the same answers once, and `listen` no longer ends for them.
+
 ## 0.10.0 (2026-12-29)
 
 **Added**

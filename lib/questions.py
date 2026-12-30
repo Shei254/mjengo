@@ -212,12 +212,20 @@ def save(folder, ask, answers):
     os.replace(tmp, path)
 
 
-def pending(folder, stage):
-    """The answers that wait for the factory: {"at", "answers"}, or None. Answers to a question the job no longer asks don't count."""
+def recorded(ask, job):
+    """job.json's record that this very question was answered and the answers are on the issue: {"asked", "at", "answers", "why"}, or None. `why` is what
+    the job waits for since, or None when that is a free place."""
+    done = job.get("answered")
+    return done if ask and isinstance(done, dict) and done.get("asked") == ask["id"] else None
+
+
+def pending(folder, job):
+    """The answers that wait for the factory: {"at", "answers"}, or None. Answers to a question the job no longer asks, or that was answered already, don't
+    count."""
     try:
         data = json.loads((Path(folder) / FILE).read_text())
-        ask = asked(folder, stage)
-        if not ask or data["asked"] != ask["id"]:
+        ask = asked(folder, job["stage"])
+        if not ask or data["asked"] != ask["id"] or recorded(ask, job):
             return None
         return {"at": float(data["at"]), "answers": check(ask, [{"n": q["n"], **a} for q, a in zip(ask["questions"], data["answers"])])}
     except (OSError, ValueError, KeyError, TypeError, Refused):
