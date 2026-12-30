@@ -217,7 +217,7 @@ def save_changes(repo, changes):
     p.write_text(json.dumps({"changes": changes}, indent=2) + "\n")
 
 
-def add_change(repo, topic, job, files, cause, metric, date, commit=None):
+def add_change(repo, topic, job, files, cause, metric, date, commit=None, keys=()):
     """Record a change as watching. A topic the retro already undid is never proposed again."""
     if not TOPIC_RE.match(topic or ""):
         raise Refused("topic is a short lowercase name such as brief-names-the-test-command")
@@ -233,6 +233,8 @@ def add_change(repo, topic, job, files, cause, metric, date, commit=None):
             raise Refused(f"{topic} is already being watched (change {c['id']})")
     entry = {"id": f"c{len(changes) + 1}", "topic": topic, "job": job, "date": date, "files": list(files),
              "cause": cause, "metric": metric, "commit": commit, "status": "watching", "numbers": None}
+    if keys:
+        entry["keys"] = list(keys)  # the causes it should remove
     changes.append(entry)
     save_changes(repo, changes)
     return entry

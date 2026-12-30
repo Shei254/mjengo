@@ -3,7 +3,7 @@
 
   list [--json]                   every cause, the most widespread first, and whether it came back in a second job
   open JOB                        what of this job has no named cause yet, and the names in use in this project
-  name EVENT NAME --why TEXT      give a review finding, feedback or a failure of the job's own a cause: a name in use when one fits, else a new one
+  name EVENT NAME --why TEXT      give a review finding, feedback, an approver's stop or a failure of the job's own a cause: a name in use when one fits, else a new one
                                   (lowercase words with dashes, for the cause and not for the place: brief-names-no-label)
   import                          record the jobs that ran before there was a record. Reads their files, changes none; a second time adds nothing
   verdict EVENT VERDICT --why TEXT [--test ID]...

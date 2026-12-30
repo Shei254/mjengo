@@ -1,6 +1,7 @@
 # 27. Causes are recorded, and the retro starts when one comes back
 
-Status: accepted. Built so far: the record and the dashboard's Causes view. Until the rest is built, the retro that runs is the one of ADR 0019, which this replaces.
+Status: accepted. Built so far: the record, the dashboard's Causes view, the retro's start and its proposals. Not built yet: judging a change by its cause (a change of a worker text is still
+judged as in ADR 0019), narrowing an escalation rule, and counting mjengo's own flaws across projects.
 
 ## Context
 
@@ -11,7 +12,7 @@ where one job costs up to four times another. The research behind this is in [se
 ## Decision
 
 - **Every lost round, stop and end of a job is recorded** by `factory-job`, without an agent, whether the retro is on or not.
-- **Facts match by script, prose by a shared list.** Failed runs match by test, by suite with its verdict, or by the pull request's check. Findings and feedback get a named
+- **Facts match by script, prose by a shared list.** Failed runs match by test, by suite with its verdict, or by the pull request's check. Findings, feedback and the approver's stops get a named
   cause from the project's list. An agent can't change a verdict of the script.
 - **The retro starts when a cause hits a second job**, or when a person asks. Imported jobs are background and start nothing alone.
 - **It may diagnose anything, and proposes everything outside the worker texts.** Proposals wait on the dashboard for accept, decline or later, three open per project at

@@ -65,8 +65,8 @@ _Avoid_: failure, which is one event; topic
 
 **Repeated cause**: a **Cause** found in at least two jobs, one of them recorded as it happened. Two hits in one job are not one.
 
-**Proposal**: a fix the **Retro** suggests for a **Repeated cause** outside the worker texts. It waits for a person to accept, decline or keep it, and changes nothing before that. (Decided
-in ADR 0027, not built yet.)
+**Proposal**: a fix the **Retro** suggests for a **Repeated cause** outside the worker texts. It waits for a person to accept it, decline it or say later, and changes nothing before that. Three
+at most are open in one project. One put off for later comes back when its cause hits another job.
 _Avoid_: draft, which is a pull request that isn't ready; suggestion
 
 **Runner**: what runs a check command on a worktree's exact content and returns its exit code, log and artifacts. The local
@@ -129,9 +129,8 @@ task is free again.
 **Ledger**: the append-only list of every worker attempt (task, model, tokens if known, duration, outcome) and the foreman's
 verdicts. The ranking's slots and the guards read it.
 
-**Retro**: the agent that runs after a merge when `retro.enabled`: it reads the job's numbers and logs, improves the project's
-worker texts and ranking in a small PR, drafts riskier changes for the user, and undoes its own change when the numbers got worse
-(docs/retro.md). Never edits code, tests or the guardrails.
+**Retro**: the agent that starts when a **Repeated cause** shows up, or when a person asks, with `retro.enabled`. It finds where the cause starts and makes a **Proposal**; the project's
+worker texts it improves itself, in a small PR (docs/retro.md). Never edits code, tests or the guardrails.
 
 **Ranking**: `.factory/workers/ranking.json`: the models in order, best first, each with the number of claims it may hold at once.
 

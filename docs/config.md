@@ -52,8 +52,8 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `workers.same_failure_limit` | `2` | The same normalised failure this many times in a row blocks the task for the foreman. |
 | `workers.fallback_minutes` | `30` | A ready task no worker claimed for this long is built by the foreman itself. |
 | `research.enabled` | `true` | Whether intake, the spec writer and the builder may have facts looked up on the web by the researcher, which sees their questions only; at most two passes a job ([research.md](research.md), ADR 0023). |
-| `retro.enabled` | `false` | Experimental. After each merge, a retro agent improves the factory's worker texts and ranking ([retro.md](retro.md)). |
-| `retro.window` | `3` | Jobs compared before and after one of its changes, to keep or undo it. |
+| `retro.enabled` | `false` | Experimental. When a cause comes back in a second job, an agent looks into it and proposes a fix on the dashboard ([retro.md](retro.md)). |
+| `retro.window` | `3` | Jobs compared before and after a change it made to a worker text, to keep or undo it. |
 | `workers.default_slots` | `4` | Open claims per model when `.factory/workers/ranking.json` doesn't say. |
 | `workers.pause_minutes` | `5` | How long a model that hit a rate limit rests. |
 | `sync.max_attempts` | `3` | How many times a merge's catch-up runs again because the base moved meanwhile, before the job goes to a human. |

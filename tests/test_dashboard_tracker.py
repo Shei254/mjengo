@@ -151,7 +151,7 @@ def test_the_tests_view_answers_on_a_machine_where_nothing_ran_yet(site, tmp_pat
     assert code == 200 and got["commands"] == got["latest"] == got["shares"] == [] and got["files"] in ([], {"loading": True})
 
 
-# ---- the one thing the page can change --------------------------------------------------------------------------------
+# ---- what the page can change --------------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -162,10 +162,10 @@ def answer(dash, project):
     project.make_job("001-a", stage="needs-human", worktree=False, round=1)
     (project.jobs / "001-a" / "decision.md").write_text("ESCALATE\nHead: abcdef1\n\n## For the human\n1. **Which?**\n   - A (recommended): x\n   - B (needs a change): y\n")
 
-    def _answer(body, job="001-a", **headers):
+    def _answer(body, job="001-a", path=None, **headers):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         sent = {"Origin": f"http://127.0.0.1:{srv.server_port}", "Content-Type": "application/json", **{k.replace("_", "-"): v for k, v in headers.items()}}
-        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/api/job/{job}/answer", data=data, headers={k: v for k, v in sent.items() if v is not None})
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/api/{path or f'job/{job}'}/answer", data=data, headers={k: v for k, v in sent.items() if v is not None})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 return r.status, r.read().decode()

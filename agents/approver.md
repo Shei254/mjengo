@@ -84,6 +84,10 @@ Two or three sentences.
 ## Acceptance criteria
 1. <criterion>: met / not met, and how you know
 
+## Cause
+Only when you escalate:
+<name>: <in one sentence, what earlier step could have spared the human this, or which rule sends it to them>
+
 ## For the human
 Only when you escalate:
 1. **<the question, in one sentence>** <what someone who hasn't read the code must know to decide>
@@ -105,6 +109,11 @@ keep to that form. Ask only what decides something:
 - `[ ]` is for what only their eyes or hands can check. It has no choices.
 - When you escalate only because of what the change touches, ask the one question that settles it, such as whether this is the access they want.
 - Work for another issue is a choice too: `Open a ticket for it`.
+
+**The cause.** It goes into the project's record, so that a cause that keeps stopping jobs gets fixed at its source. `factory-causes open <job-id>` ends with the names in
+use: take the one that fits, else make one, of lowercase words with dashes, for the cause and not the place (`look-differences-noted-not-fixed`, not `dashboard-rows`). When
+nothing went wrong and a rule alone sends the job to the human, name the rule: `rule-` and what it is about, such as `rule-changes-access`. The record keeps it; it isn't
+posted on the PR.
 
 The first line must be exactly `APPROVE` or `ESCALATE`. On ESCALATE, the factory posts everything below it as a
 comment on the PR.

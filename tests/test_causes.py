@@ -101,6 +101,27 @@ def test_required_checks_that_failed_on_the_host_are_named():
     assert e["suite"] == "GitGuardian Security Checks" and causes.keys(e) == ["check:GitGuardian Security Checks"]
 
 
+def stopped_by(project, sm, job, cause):
+    """Record the stop of a job whose approver wrote this under `## Cause`, and return the event and the comment on the issue."""
+    (project.jobs / job["id"] / "decision.md").write_text(f"ESCALATE\nHead: abcdef1\n\n## Why\nThe rows differ.\n{cause}\n## For the human\n1. **Fix it?**\n   - Yes (recommended): x\n   - No: y\n")
+    said = []
+    sm.T.comment_issue = lambda n, body, **k: said.append(body)
+    sm.advance(job, "needs-human")
+    return causes.read(project.jobs)[-1], said[-1]
+
+
+@pytest.mark.parametrize("cause, name", [("\n## Cause\nlook-differences-not-fixed: Nobody compared\nthe phone.\n", "look-differences-not-fixed"), ("", None), ("\n## Cause\nNo idea\n", None)])
+def test_the_approver_names_why_it_stopped_a_job(project, machine, cause, name):  # noqa: F811
+    suite(project, "true")
+    job, _ = reviewed(project)
+    job["stage"], job["pr"] = "approve", None
+    e, said = stopped_by(project, machine(), job, cause)
+    assert (e["kind"], e["name"]) == ("stop", name) and "The rows differ." in said and "Fix it?" in said and "Cause" not in said
+    assert (e in causes.unnamed([e])) == (name is None)
+    if name:
+        assert causes.keys(e) == [f"named:{name}"] and e["why"] == "Nobody compared the phone."
+
+
 # ---- factory-causes ------------------------------------------------------------------------------------------------
 
 

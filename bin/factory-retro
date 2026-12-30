@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """The retro add-on's tool: what the retro agent reads, what it may change, and its own log (docs/retro.md).
 
-Off unless .factory/config.json has retro.enabled. Every command prints JSON.
+Off unless .factory/config.json has retro.enabled.
 
+  due [--asked]                 the causes that came back and that nobody looked into: one line each, nothing when no retro is needed.
+                                --asked: a person wants one, so also what was looked into or declined before
+  start [--asked]               take those causes and print all that is known of them. A second retro doesn't get them again
+  propose KIND --title T --cause KEY... [--patch FILE]   a fix for a person to accept on the dashboard, its text on stdin. KIND: issue (in this
+                                project), settings (with the exact patch) or mjengo (a flaw of the factory itself, without project details)
+  proposals                     every proposal with its state
+  carry-out ID [--again]        do what a person accepted: make the issue or open the pull request
   inputs JOB                    the files, worker tasks, ledger rows and metrics rows of a merged job
   guard [--base REF]            run in the retro's worktree: the paths changed against REF (default: origin/<base_branch>),
                                 and why any of them is refused. Exit 1 when one is: draft that change, don't make it
   judge                         each change still being watched: waiting (not in the base yet, or too few jobs since it landed),
-                                kept, or undo (with the numbers that got worse).  add --topic T --job J --file F... --cause TEXT --metric M [--commit SHA]
+                                kept, or undo (with the numbers that got worse).  add --topic T --job J --file F... --cause TEXT --metric M [--commit SHA] [--key KEY]...
                                 log a change as watching; refuses a topic that was undone before
   mark ID kept|undone|dropped [--numbers JSON]   dropped: its PR was closed, never merged
   list                          the log
@@ -25,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import common  # noqa: E402
+import proposals  # noqa: E402
 import retro as R  # noqa: E402
 from common import Refused  # noqa: E402
 
@@ -43,6 +51,34 @@ def setup():
 def log_root():
     """The checkout the log is kept in: the one this command runs in (the retro's worktree), so the log is part of its change."""
     return Path(common.run(["git", "rev-parse", "--show-toplevel"], cwd=Path.cwd()).stdout.strip()).resolve()
+
+
+def cmd_due(a):
+    repo, _ = setup()
+    for g in proposals.due(common.jobs_dir(repo), a.asked):
+        print(f"{g['key']}\t{len(g['jobs'])} jobs: {', '.join(g['jobs'])}")
+
+
+def cmd_start(a):
+    repo, _ = setup()
+    out(proposals.start(common.jobs_dir(repo), a.asked))
+
+
+def cmd_propose(a):
+    repo, cfg = setup()
+    p = proposals.propose(repo, cfg, a.kind, a.title, sys.stdin.read(), a.cause, Path(a.patch).read_text() if a.patch else None)
+    print(f"{p['id']}: waits on the dashboard")
+
+
+def cmd_proposals(a):
+    repo, _ = setup()
+    for p in proposals.listed(common.jobs_dir(repo)):
+        print("\t".join(str(x) for x in (p["id"], p["state"], p["kind"], p["title"], p.get("done") or p.get("failed") or "")).rstrip())
+
+
+def cmd_carry_out(a):
+    repo, cfg = setup()
+    print(f"{a.id}: {proposals.carry_out(repo, cfg, a.id, a.again)}")
 
 
 def cmd_inputs(a):
@@ -66,7 +102,7 @@ def cmd_judge(a):
 
 def cmd_add(a):
     setup()
-    out(R.add_change(log_root(), a.topic, a.job, a.file, a.cause, a.metric, time.strftime("%Y-%m-%d"), a.commit))
+    out(R.add_change(log_root(), a.topic, a.job, a.file, a.cause, a.metric, time.strftime("%Y-%m-%d"), a.commit, a.key or ()))
 
 
 def cmd_mark(a):
@@ -87,13 +123,19 @@ def cmd_list(a):
 def parser():
     p = argparse.ArgumentParser(prog="factory-retro", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    for name, fn in (("due", cmd_due), ("start", cmd_start)):
+        s = sub.add_parser(name); s.add_argument("--asked", action="store_true"); s.set_defaults(fn=fn)
+    s = sub.add_parser("propose"); s.add_argument("kind", choices=proposals.KINDS); s.add_argument("--title", required=True)
+    s.add_argument("--cause", action="append", required=True); s.add_argument("--patch"); s.set_defaults(fn=cmd_propose)
+    s = sub.add_parser("proposals"); s.set_defaults(fn=cmd_proposals)
+    s = sub.add_parser("carry-out"); s.add_argument("id"); s.add_argument("--again", action="store_true"); s.set_defaults(fn=cmd_carry_out)
     s = sub.add_parser("inputs"); s.add_argument("job"); s.set_defaults(fn=cmd_inputs)
     s = sub.add_parser("guard"); s.add_argument("--base"); s.set_defaults(fn=cmd_guard)
     s = sub.add_parser("judge"); s.set_defaults(fn=cmd_judge)
     s = sub.add_parser("add")
     s.add_argument("--topic", required=True); s.add_argument("--job", required=True)
     s.add_argument("--file", action="append", required=True); s.add_argument("--cause", required=True)
-    s.add_argument("--metric", required=True); s.add_argument("--commit")
+    s.add_argument("--metric", required=True); s.add_argument("--commit"); s.add_argument("--key", action="append")
     s.set_defaults(fn=cmd_add)
     s = sub.add_parser("mark"); s.add_argument("id"); s.add_argument("status"); s.add_argument("--numbers")
     s.set_defaults(fn=cmd_mark)
