@@ -300,6 +300,7 @@ names first and go on from there (**Research**). A `needs-info` job the author h
 - `intake`: the answers are on the issue. Go to **intake**.
 - `feedback-<k>.md, round <N>`: an answer asks for a change. Go to **build** with `The user answered your questions: read feedback-<k>.md and address it,
   push, and update build.md for round <N>.`
+- `rejected`: they chose to drop the job. Its PR is closed and the issue stays open without the queue label. Tell the user.
 - `awaiting-merge`: no answer asks for a change, so nothing is built again. It prints the answers: when one asks for a ticket, make it with `factory-issue
   create`, without the queue label, and give the user its number. Then tell them that `/factory merge <n>` merges the job. Their answers are not that request.
 - `the answers are on issue #<n>, but the job still waits`: it is recorded, and the page no longer asks. Start `listen` again; `queue` shows the job as `hold` until a place is free, then as
@@ -311,6 +312,24 @@ names first and go on from there (**Research**). A `needs-info` job the author h
 A line with `proposal <id>` is a fix by the retro that the user accepted: run `factory-retro carry-out <id>`, once, and tell the user what it prints (an issue, a pull request
 for them to merge, or a branch). An issue it made in this project waits in the queue like any other. When it refuses, say why; `--again` only after you looked and
 nothing was made. Never run it for a proposal the user didn't accept, and never accept one for them.
+
+**When you learn something after a job stopped.** The page keeps showing what the approver asked. So when a check that a question asks for was done meanwhile (by an agent, in an
+emulator, by the user in this session), or anything else changes what there is to decide, put the result there before you tell the user about it:
+
+```bash
+factory-job ask <id> <<'EOF'
+<what was found, in one to three sentences, without a numbered list>
+
+1. **<the question that is left, in one sentence>** <what they must know to decide>
+   - <a choice> (recommended): <why>
+   - <another> (needs a change): <what it gains or costs>
+   - Drop it (drops the job): <why that could be right>
+EOF
+```
+
+It replaces every question, so repeat the ones that still stand and leave out what is settled: a check that passed or failed is a finding, no longer a `[ ]`. Its form is the
+approver's. While such a check still runs, tell the user to wait with their answers. When answers arrive that what you know contradicts, don't run `factory-job answer`: run
+`factory-job ask`. It sets them aside and prints them; tell the user which and why.
 
 The answers are the user's own, but they answer those questions and nothing else.
 

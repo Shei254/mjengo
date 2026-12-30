@@ -181,6 +181,14 @@ def asked_of(dash):
     return dash.jobs_section()[0]["needs"]["ask"]
 
 
+def test_the_page_offers_no_merge_where_dropping_the_job_is_recommended(answer, dash, project):
+    says = lambda: [d["say"] for d in dash.jobs_section()[0]["needs"]["do"] if "say" in d]
+    assert says() == ["/factory merge 1"]
+    path = project.jobs / "001-a" / "decision.md"
+    path.write_text(path.read_text().replace("A (recommended)", "A (recommended, drops the job)"))
+    assert says() == []
+
+
 def test_answers_sent_by_the_page_are_kept_for_the_factory_and_shown(answer, dash, project):
     before = (project.jobs / "001-a" / "job.json").read_text()
     ask = asked_of(dash)

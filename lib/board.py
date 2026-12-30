@@ -523,7 +523,8 @@ class Job:
                     "file": "decision.md", "check": [] if settled else self.unchecked(), "do": [d for d in ({"say": f"/factory merge {self.issue}"}, link) if d]}
         if self.stage == "needs-human":
             text, ask = self.text("decision.md"), self.ask()
-            can = [{"say": f"/factory merge {self.issue}", "label": "Or merge it as it is"}] if ask and ask["mergeable"] else []
+            drop = ask and any(o["drop"] and o["recommended"] for q in ask["questions"] for o in q["options"])  # then a merge is no advice to give
+            can = [{"say": f"/factory merge {self.issue}", "label": "Or merge it as it is"}] if ask and ask["mergeable"] and not drop else []
             looks = ask and any(q["check"] for q in ask["questions"])  # then its own questions say what to look at
             return {"what": "It needs your decision.", "file": "decision.md" if text else None, "ask": ask,
                     "why": blocks(section(text, "Why"))[:5] if section(text, "For the human") else [],  # without that section the question holds the reason

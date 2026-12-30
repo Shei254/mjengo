@@ -106,6 +106,7 @@ keep to that form. Ask only what decides something:
   offers it.
 - Mark every choice that the branch doesn't do yet with `(needs a change)`: it sends the job back to the builder. When no answer asks for a change, the
   branch goes to the human to merge exactly as you read it. A recommended choice that needs a change is `(recommended, needs a change)`.
+- When dropping the job is a real choice, because the approach may not be worth it, mark it `(drops the job)`: its PR is then closed without a merge and the issue stays open.
 - `[ ]` is for what only their eyes or hands can check. It has no choices.
 - When you escalate only because of what the change touches, ask the one question that settles it, such as whether this is the access they want.
 - Work for another issue is a choice too: `Open a ticket for it`.

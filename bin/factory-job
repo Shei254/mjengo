@@ -35,7 +35,10 @@ Usage:
                                  background: it ends when there is something to do, or when the session that started it is gone
   job answer <job>               act on those answers. needs-info: they go on the issue, once, and the job to intake, now or
                                  when a place is free. needs-human: to build with
-                                 feedback-<k>.md when one asks for a change, else to awaiting-merge with answers-<k>.md
+                                 feedback-<k>.md when one asks for a change, to rejected when one drops the job, else to awaiting-merge with
+                                 answers-<k>.md
+  job ask <job>                  needs-human: something was found since the job stopped, such as a check that failed. Put it and the questions it
+                                 leaves (stdin, in the approver's form) in the place of the old ones, on the dashboard and on the PR
   job pause <job> --why '...'    leave a job lying on purpose, for a reason that has nothing to do with its own tests: the dashboard shows
                                  the reason. It keeps its stage, its round and its place
   job unpause <job>              the reason is gone. `advance`, `full` and `merge` do the same: the job goes on
@@ -1610,6 +1613,8 @@ def cmd_answer(job):
         print(f"{job['id']}: intake: the answers are on issue #{job['issue']}")
     elif wants == "change":
         cmd_feedback(job, text)
+    elif wants == "drop":
+        cmd_reject(job, text)
     else:
         require(branch_matches_approval(job), f"{job['branch']} holds commits the approver didn't read, so it can't go to awaiting-merge: "
                                               "tell the user, and give feedback instead")
@@ -1617,6 +1622,18 @@ def cmd_answer(job):
         (d / f"answers-{k}.md").write_text(f"# Answers {k}\n\nFrom @{T.operator()} on the dashboard. None asks for a change.\n\n{text}\n")
         save(advance(sync(job), "awaiting-merge"))
         print(f"{job['id']}: awaiting-merge: nothing to change (answers-{k}.md). `/factory merge {job['issue']}` merges it\n\n{text}")
+
+
+def cmd_ask(job, text):
+    if job["stage"] != "needs-human":
+        die(f"{job['id']} is in {job['stage']}, not needs-human: it asks nothing that could change")
+    set_aside = questions.replace(job_dir(job["id"]), text)
+    body = f"### Factory: the questions changed\n\n{text.strip()}"
+    if job["pr"]:
+        H.comment_pr(job["pr"], body)
+    else:
+        T.comment_issue(job["issue"], body)
+    print(f"{job['id']}: the dashboard asks the new questions" + (f". These answers to the old ones were set aside, tell the user:\n\n{set_aside}" if set_aside else ""))
 
 
 def cmd_reject(job, text):
@@ -1805,6 +1822,8 @@ def main(argv):
             cmd_listen()
         elif cmd == "answer" and len(args) == 1:
             cmd_answer(resolve(args[0]))
+        elif cmd == "ask" and len(args) == 1:
+            cmd_ask(resolve(args[0]), sys.stdin.read())
         elif cmd == "feedback" and len(args) == 1:
             cmd_feedback(resolve(args[0]), sys.stdin.read())
         elif cmd == "pause" and len(args) == 3 and args[1] == "--why":

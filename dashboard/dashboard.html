@@ -374,6 +374,7 @@ const advised = (q) => q.options.findIndex((o) => o.recommended)
 
 function follows(a, answers) { // what the answers so far will do
   if (a.stage === 'needs-info') return ['Your answers go on the issue as a comment from you, and ', h('b', null, 'the job goes on'), '.']
+  if (a.questions.some((q, i) => answers[i] && answers[i].text == null && q.options[answers[i].option].drop)) return ['The job ', h('b', null, 'is dropped'), ': its pull request is closed without a merge. The issue stays open.']
   const change = a.questions.some((q, i) => answers[i] && (answers[i].text != null || q.options[answers[i].option].change))
   return !a.mergeable || change ? ['The job ', h('b', null, 'goes back to be built'), ' with your answers.'] : answers.every(Boolean) ? ['Nothing is built again: the job is then ', h('b', null, 'ready for you to merge'), '.'] : 'What happens next depends on your answers.'
 }
@@ -385,7 +386,7 @@ function asks(j, s, ways) {
   if (a.given && !draft.edit) return given(j, a, key, s.listening || {})
   const recs = a.questions.filter((q, i) => advised(q) >= 0 && !answers[i]).length, many = a.questions.length > 1, at = shownAt(a, draft), q = a.questions[at], d = draft[q.n] || {}, name = key + ' ' + q.n
   const pick = (value, text, o) => h('label', { class: 'pick' + (d.pick === value ? ' on' : '') }, h('input', { type: 'radio', name, value, 'data-n': q.n, checked: d.pick === value }),
-    h('span', null, h('b', null, inline(text)), o.recommended && h('span', { class: 'tag ok' }, 'Recommended'), o.change && h('span', { class: 'tag' }, 'Needs a change'), o.why && h('small', null, inline(cap(o.why)))))
+    h('span', null, h('b', null, inline(text)), o.recommended && h('span', { class: 'tag ok' }, 'Recommended'), o.change && h('span', { class: 'tag' }, 'Needs a change'), o.drop && h('span', { class: 'tag' }, 'Drops the job'), o.why && h('small', null, inline(cap(o.why)))))
   const chosen = (q, x) => (x.text != null ? x.text : plain(q.options[x.option].text))
   return h('div', { class: 'ask' + (many || a.text ? ' split' : ''), 'data-key': key },
     (many || a.text) && h('div', { class: 'aside' }, a.text && h('div', { class: 'doc' }, markdown(a.text)),

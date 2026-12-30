@@ -7,7 +7,7 @@ An agent writes its questions as a numbered list (agents/intake.md, spec-writer.
      - Count neighbourhoods too (needs a change): more rows show a place.
   2. [ ] **Look at both pages on a phone.** No words should be clipped.
 
-A question with choices has one that is recommended; `[ ]` marks something only a person can look at; anything else is answered in words. A text
+`(drops the job)` ends the job without a merge. A question with choices has one that is recommended; `[ ]` marks something only a person can look at; anything else is answered in words. A text
 without such questions, from an older job or written by a script, is shown whole with one box for the answer.
 
 The dashboard's server writes the answers to answers.json in the job's folder and does nothing else with them. `factory-job answer` acts on
@@ -27,7 +27,7 @@ FILE = "answers.json"
 SEAT = ".listening"  # in the jobs folder
 MAX_TEXT = 10_000
 HEAD = re.compile(r"^Head:\s*[0-9a-f]{7,40}\s*$", re.M)  # the commit the approver read: with it a person may say "merge it"
-MARKS = re.compile(r"\s*\((recommended|needs a change)(?:[,;] (recommended|needs a change))?\)", re.I)
+MARKS = re.compile(r"\s*\((recommended|needs a change|drops the job)(?:[,;] (recommended|needs a change|drops the job))?\)", re.I)
 
 
 def read(path):
@@ -49,7 +49,8 @@ def _choice(text):
     m = MARKS.search(text)
     marks = {w.lower() for w in m.groups() if w} if m else set()
     said, why = (text[:m.start()], text[m.end():]) if m else (text.partition(": ")[0], text.partition(": ")[2])
-    return {"text": said.strip().rstrip(".:"), "why": why.strip().lstrip(":.").strip(), "recommended": "recommended" in marks, "change": "needs a change" in marks}
+    return {"text": said.strip().rstrip(".:"), "why": why.strip().lstrip(":.").strip(), "recommended": "recommended" in marks, "change": "needs a change" in marks,
+            "drop": "drops the job" in marks}
 
 
 def _title(text):
@@ -59,7 +60,7 @@ def _title(text):
 
 
 def parse(text):
-    """([{"n", "title", "detail", "check", "options": [{"text", "why", "recommended", "change"}]}], the text around them)"""
+    """([{"n", "title", "detail", "check", "options": [{"text", "why", "recommended", "change", "drop"}]}], the text around them)"""
     found, around = [], []
     for line in text.splitlines():
         if m := re.match(r"\d+\.\s+(.*)", line):
@@ -105,11 +106,11 @@ def asked(folder, stage):
     if questions and (stage == "needs-info" or any(q["options"] or q["check"] for q in questions)):
         for q in questions:
             if q["check"]:
-                q["options"] = [{"text": "I looked, and it is right", "why": "", "recommended": False, "change": False}]
+                q["options"] = [{"text": "I looked, and it is right", "why": "", "recommended": False, "change": False, "drop": False}]
             q["own"] = "Something is wrong" if q["check"] else "Something else" if q["options"] else None
     else:
         around = text
-        fine = {"text": "Nothing to change: it is ready to merge", "why": "", "recommended": False, "change": False}
+        fine = {"text": "Nothing to change: it is ready to merge", "why": "", "recommended": False, "change": False, "drop": False}
         questions = [{"n": 1, "title": "Your answer" if stage == "needs-info" else "What should happen?", "detail": "", "check": False,
                       "options": [fine] if mergeable else [], "own": "Change this" if mergeable else None}]
     return {"id": hashlib.sha256(f"{stage}\n{text}".encode()).hexdigest()[:16], "stage": stage, "questions": questions, "text": around, "mergeable": mergeable}
@@ -118,8 +119,11 @@ def asked(folder, stage):
 def nudge(folder, stage):
     """Why an agent should write its questions again, or None: a person answers faster when there is something to choose."""
     text, _ = _source(folder, stage)
-    if not text:
-        return None  # nothing was asked yet, which is for `advance` to refuse
+    return trouble(text) if text else None  # nothing was asked yet, which is for `advance` to refuse
+
+
+def trouble(text):
+    """Why these questions are hard to answer, or None."""
     questions, _ = parse(text)
     form = ("Write them as your instructions say: a numbered list, and under each question 2 to 4 choices with one marked (recommended) and "
             "why, or [ ] in front of what a person has to look at.")
@@ -130,6 +134,32 @@ def nudge(folder, stage):
         return (f"question {', '.join(bare)} has no choices with exactly one marked (recommended). {form} When only the person can know the answer (a "
                 "name, a number), leave it as it is.")
     return None
+
+
+def replace(folder, text):
+    """Put `text`, what was found since and the questions it leaves, in the place of what decision.md asks. The old one is kept as decision-<k>.md, with the
+    answers it had. Returns those answers as text, or None when it had none."""
+    folder, text = Path(folder), text.strip()
+    questions, found = parse(text)
+    if re.search(r"^## ", text, re.M):
+        raise Refused("leave headings out: this is one section of decision.md")
+    if not found:
+        raise Refused("say first what was found, in a sentence or two above the questions: that is why they change")
+    if why := trouble(text):
+        raise Refused(f"the questions are hard to answer: {why}")
+    path = folder / "decision.md"
+    old = read(path)
+    ask, given = asked(folder, "needs-human"), pending(folder, {"stage": "needs-human"})
+    said = render(ask, given["answers"]) if given else None
+    k = len(list(folder.glob("decision-*.md"))) + 1
+    (folder / f"decision-{k}.md").write_text(old + (f"\n## Answers that were set aside\n{said}\n" if said else ""))
+    part = re.compile(r"^## For the human\s*\n.*?(?=^## |\Z)", re.M | re.S)
+    new = f"## For the human\n{text}\n"
+    tmp = path.with_suffix(f".tmp{os.getpid()}")
+    tmp.write_text(part.sub(lambda _: new + "\n", old, count=1).rstrip() + "\n" if part.search(old) else f"{old.rstrip()}\n\n{new}")
+    os.replace(tmp, path)
+    (folder / FILE).unlink(missing_ok=True)
+    return said
 
 
 # ---- who acts on them ----------------------------------------------------------------------------------------------------
@@ -183,9 +213,11 @@ def check(ask, answers):
 
 
 def outcome(ask, answers):
-    """What the answers ask for: "answer" (intake goes on with them), "merge" (nothing is built again) or "change"."""
+    """What the answers ask for: "answer" (intake goes on with them), "drop", "merge" (nothing is built again) or "change"."""
     if ask["stage"] == "needs-info":
         return "answer"
+    if any("option" in a and q["options"][a["option"]]["drop"] for q, a in zip(ask["questions"], answers)):
+        return "drop"
     fine = ask["mergeable"] and all("option" in a and not q["options"][a["option"]]["change"] for q, a in zip(ask["questions"], answers))
     return "merge" if fine else "change"
 
@@ -197,7 +229,7 @@ def render(ask, answers):
     for q, a in zip(ask["questions"], answers):
         if "option" in a:
             o = q["options"][a["option"]]
-            said = [o["text"] + (" (this needs a change)" if o["change"] else "") + "."]
+            said = [o["text"] + (" (this drops the job)" if o["drop"] else " (this needs a change)" if o["change"] else "") + "."]
         else:
             said = ["> " + line for line in a["text"].splitlines()]
         alone = len(ask["questions"]) == 1 and q["title"] in ("Your answer", "What should happen?")
