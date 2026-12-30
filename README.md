@@ -30,7 +30,7 @@ changed since 0.1.0, and [mjengo-pilot](https://github.com/Shei254/mjengo-pilot)
 | | |
 | --- | --- |
 | In it | GitHub Issues or markdown files as the ticket tracker; pull requests on GitHub, or a merge into the local base; checks on this machine or on ssh hosts; reviews that look at screenshots; [research](docs/research.md) of outside facts (one pilot job so far, asked for by intake) |
-| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md). The workers have built one small job in the pilot; `/factory init` asks about them, and no is the default. The retro has built none and isn't offered |
+| Experimental, off | the [opencode workers](docs/workers.md) and the [retro](docs/retro.md), which proposes fixes for what keeps costing jobs a round. The workers have built one small job in the pilot; `/factory init` asks about them, and no is the default. The retro has built none and isn't offered |
 | Not in it | macOS, GitHub merge queues, code hosts other than GitHub |
 
 ## Requirements
@@ -134,7 +134,7 @@ each round's gate and reviews, the approver's decision), so you can read, resume
 | --- | --- |
 | `skills/factory/SKILL.md` | the orchestrator: every step, in order |
 | `agents/` | intake, spec-writer, builder, foreman (with the worker add-on), reviewer-code, reviewer-security, reviewer-ux, reviewer-ui, approver |
-| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's inputs, guard and log), `factory-issue`, `factory-wait` (how an agent waits for a run in the background), `factory-metrics`, `factory-causes` (why jobs lose rounds), `factory-dashboard` |
+| `bin/` | `factory-job` (the only writer of job state), `factory-init` (what `/factory init` runs), `factory-gate`, `factory-route`, `factory-round-checks`, `factory-full-checks`, `factory-task-check`, `factory-task` (the worker add-on's queue), `factory-retro` (the retro add-on's proposals, guard and log), `factory-issue`, `factory-wait` (how an agent waits for a run in the background), `factory-metrics`, `factory-causes` (why jobs lose rounds), `factory-dashboard` |
 | `hooks/hooks.json` | the builder's stop hook: it can't stop on a red build |
 | `lib/` | the shared Python modules: settings, the checks seam, the ticket tracker and code-host seams |
 | `GLOSSARY.md` | the words this project uses, and where they differ from the companion's software-factory vocabulary |

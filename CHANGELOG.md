@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+
+- The retro (experimental, off by default) starts when a cause has hit a second job, or when you type `/factory retro`, instead of after every merge. It finds where the cause starts and proposes a
+  fix on the dashboard's Causes page: an issue, a change of the factory's settings, or a flaw in mjengo itself. You accept, decline or say later; nothing is posted or changed before you accept,
+  and three at most wait at a time ([docs/retro.md](docs/retro.md), ADR 0027).
+- The approver names why it stopped a job for you, so stops with the same cause are counted together like review findings.
+
 ## 0.10.1 (2026-12-30)
 
 **Fixed**

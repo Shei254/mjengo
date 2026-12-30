@@ -29,8 +29,9 @@ your machine, like everything in `.factory/jobs/`.
 
 - **Failed runs** match by themselves: the same test, the same suite with the same verdict, or the same check on the pull request.
 - **Review findings, feedback and the job's own failures** need a reader. The builder or the foreman gives each a named cause when it fixes it, from the project's list where one fits.
+- **Stops for you** get theirs from the approver, in `decision.md` under `## Cause`. That part is left out of the comment on the pull request.
 
-A cause in two jobs is a repeated one. The dashboard's **Causes** view lists those first, with the jobs they hit and the rounds they cost.
+A cause in two jobs is a repeated one. The dashboard's **Causes** view lists those first, with the jobs they hit and the rounds they cost. With the [retro](retro.md) on, an agent looks into it and proposes a fix there.
 
 ## Jobs from before the record
 

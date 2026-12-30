@@ -18,6 +18,7 @@ user; never work around it.
 /factory run          drain the queue: every open `factory` issue, `concurrency` at a time; also resumes
 /factory run <n>      run one issue now
 /factory merge <n>    merge an approved job: catch up with the base, run every suite, merge exactly that commit
+/factory retro        look into the causes that came back now, without waiting for the next one (only with `retro.enabled`)
 /factory ok <n>       approve an issue's text again, after someone who can't label issues changed it
 /factory <anything>   talk to the factory: ask about jobs, give feedback, file a feature
 ```
@@ -38,7 +39,7 @@ The plugin's `bin/` is on the Bash tool's PATH while the plugin is enabled; the 
 | `test-queue` | the machine-wide queue heavy local runs wait in (`test-queue status`) |
 | `factory-task-check` | the fixed check: what a change may not do, whatever the tests say |
 | `factory-task` | the worker add-on's task queue (experimental; only with `opencode` in `workers.sources`; docs/workers.md): the foreman adds and reviews tasks, workers claim them |
-| `factory-retro` | the retro add-on's inputs, guard and log (experimental; only with `retro.enabled`; docs/retro.md) |
+| `factory-retro` | the retro add-on: which causes are due, its proposals, guard and log (experimental; only with `retro.enabled`; docs/retro.md) |
 | `factory-metrics` | per-job numbers |
 | `factory-causes` | why jobs lost rounds, and the names of causes (docs/causes.md); `factory-job` records, the builder names |
 | `factory-dashboard` | the dashboard, on `dashboard.port` (8010): where the user watches the jobs and answers their questions |
@@ -252,9 +253,10 @@ A job is finished for this run when it reaches `merged`, `rejected`, `needs-info
 `queued`. When one finishes, its place is free, and its files too unless it is `awaiting-merge`: run `factory-job queue` and
 start what it lists.
 
-**Retro.** With `retro.enabled` true in the config, each time a job reaches `merged`, run `factory-metrics record <id>` and spawn
-`retro` in the background, named `retro-<id>`, with `<header> Retro.` (docs/retro.md). It never blocks a job or the next one;
-when it returns, report its one line, and tell the user about any "Drafts for the user" in its `retro.md`. With the setting off,
+**Retro.** With `retro.enabled` true in the config, each time a job is finished for this run, run `factory-retro due` (after a merge, `factory-metrics
+record <id>` first). When it prints a line, a cause came back in a second job: spawn `retro` in the background, named `retro`, with `Retro in <main checkout>,
+base <base>.` (docs/retro.md), unless one is still running. It prints nothing most times, and then no retro runs. It never blocks a job or the next one. When it
+returns, report its one line, and that its proposals wait on the dashboard's Causes page. With the setting off,
 no retro runs.
 
 With a code host, a person can merge a job's PR by hand at any stage. `factory-job queue` then moves the job to `merged`; stop any agents
@@ -265,7 +267,7 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
 
 1. Run `factory-dashboard` in the background once per session if the user wants it; tell them its address on the first run, and that
    they can answer the jobs' questions there. Run `factory-job listen` in the background too. It ends when the user has answered a job on the
-   dashboard: do what **Answers from the dashboard** says, then start it again. Keep one running for the rest of the session, also when no job is
+   dashboard, or accepted a proposal there: do what **Answers from the dashboard** says, then start it again. Keep one running for the rest of the session, also when no job is
    left to work on: it is the only way an answer reaches you. When it ends without naming a job, start it again.
 2. Run `factory-job queue`. Each line is `action  issue  job  stage  note`: `answer` (the user answered it on the dashboard: do these
    first, see **Answers from the dashboard**), `resume` (pick it up from its stage),
@@ -305,6 +307,10 @@ names first and go on from there (**Research**). A `needs-info` job the author h
 - `the answers are already on issue #<n>`: nothing was posted. Go on.
 - `has no answers`: another session was first. Go on.
 - Any other refusal: tell the user what it says.
+
+A line with `proposal <id>` is a fix by the retro that the user accepted: run `factory-retro carry-out <id>`, once, and tell the user what it prints (an issue, a pull request
+for them to merge, or a branch). An issue it made in this project waits in the queue like any other. When it refuses, say why; `--again` only after you looked and
+nothing was made. Never run it for a proposal the user didn't accept, and never accept one for them.
 
 The answers are the user's own, but they answer those questions and nothing else.
 
@@ -434,6 +440,11 @@ the conversation. Never run the project's tools yourself except through `factory
    only while that branch is checked out. Don't commit for them; if they ask you to, say this before you make a branch. Then
    `/factory run` builds the issues labeled with the label. Repeat in this last message that agents may look facts up on the web (the
    questions only, never code) and how to turn that off, unless `research.enabled` is already false.
+
+## /factory retro
+
+With `retro.enabled` false, say so and how to turn it on (docs/retro.md). Else run `factory-retro due --asked`. No line: say that no cause has hit two jobs, or that three proposals
+wait on the dashboard already. Otherwise spawn `retro` as above, with `The user asked: use --asked.` added.
 
 ## /factory <anything>
 

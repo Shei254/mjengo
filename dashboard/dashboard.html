@@ -77,6 +77,8 @@
 
   /* what needs a person */
   .calm { color: var(--ink-2); }
+  .proposal + .proposal { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); } .proposal h3 { font-size: 18px; font-weight: 700; } .proposal .doc { padding: 10px 0 0; } .proposal pre { margin-top: 12px; padding: 12px 16px; border-radius: 8px; background: var(--raised); max-height: 420px; overflow: auto; }
+  .proposal > [role=status] { margin-top: 14px; color: var(--ink-2); } .proposal > .bad { color: var(--bad); } .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .needs { display: grid; gap: 16px; }
   .need { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow), 0 0 0 2px var(--hi); min-width: 0; } .need.answered { box-shadow: var(--shadow), 0 0 0 1px var(--line); }
   .need > header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px 32px; padding: 20px 24px 18px; } .need > header > :first-child { flex: 1 1 420px; min-width: 0; }
@@ -201,7 +203,7 @@
 <body>
 <header class="top">
   <h1><a href="#/"><svg viewBox="0 0 26 19" aria-hidden="true"><g fill="#ffb61f"><rect x="7" width="12" height="8.5" rx="2"/><rect y="10.5" width="12" height="8.5" rx="2"/><rect x="14" y="10.5" width="12" height="8.5" rx="2"/></g></svg><span id="project">Software factory</span></a></h1>
-  <nav aria-label="Views"><a href="#/" data-view="now">Now<b id="waiting" hidden></b></a><a href="#/tests" data-view="tests">Tests</a><a href="#/causes" data-view="causes">Causes</a><a href="#/finished" data-view="finished">Finished</a></nav>
+  <nav aria-label="Views"><a href="#/" data-view="now">Now<b id="waiting" hidden></b></a><a href="#/tests" data-view="tests">Tests</a><a href="#/causes" data-view="causes">Causes<b id="proposed" hidden></b></a><a href="#/finished" data-view="finished">Finished</a></nav>
   <p id="status" role="status">Connecting…</p>
   <button id="theme" type="button">Theme</button>
 </header>
@@ -614,16 +616,48 @@ function causeTable(s, list) {
       h('td', null, c.verdicts.length ? c.verdicts.map((v) => h('span', { class: 'pill ' + VERDICT[v][1] }, VERDICT[v][0])) : c.kind === 'check' ? 'Pull request check' : ''),
       h('td', null, c.jobs.map((j, i) => [i > 0 && ', ', h('a', { href: jobUrl(j) }, '#' + c.issues[j])])), h('td', { class: 'r' }, c.times), h('td', { class: 'r' }, c.rounds_lost || ''), h('td', { class: 'r' }, when(c.last))))))
 }
+// What the retro proposes. Nothing leaves this machine before a person accepts it here, so the whole text and the whole patch are shown.
+const KIND = { issue: ['An issue in this project', 'Accept makes this an issue here, and the factory will build it.'], settings: ['A change of the factory’s settings', 'Accept opens a pull request with this change. You merge it.'],
+  mjengo: ['A flaw in mjengo itself', 'Accept posts this text on mjengo’s public issue list, under your GitHub name. Read it for anything private first.'] }
+const FATE = { later: ['Later', ''], declined: ['Declined', ''], accepted: ['Accepted', 'run'], stuck: ['Did not work', 'bad'], done: ['Done', 'ok'] }
+const heard = {} // what the server said to an answer, by proposal
+function proposal(p, claude) {
+  const [kind, does] = KIND[p.kind], button = (say, text, main) => h('button', { type: 'button', class: 'btn' + (main ? ' main' : ''), 'data-proposal': p.id, 'data-say': say, disabled: heard[p.id] === 'sending' }, text)
+  return h('article', { class: 'proposal', 'data-key': p.id },
+    h('h3', null, p.title), h('p', { class: 'dim' }, kind + '. For: ' + p.causes.join('; ') + '.', p.back && ' You said later, and it has hit another job since.'),
+    h('div', { class: 'doc' }, markdown(p.text)), p.patch && h('pre', { class: 'log', tabindex: '0', 'aria-label': 'The change' }, p.patch),
+    h('p', { role: 'status', class: heard[p.id] && heard[p.id] !== 'sending' ? 'bad' : null }, heard[p.id] && heard[p.id] !== 'sending' ? heard[p.id] : does + (claude.now ? '' : ' No Claude session is listening now, so it happens at the next /factory run.')),
+    h('p', { class: 'choices' }, button('accept', 'Accept', true), button('later', 'Later'), button('decline', 'Decline')))
+}
+function proposed(s, list) {
+  const open = list.filter((p) => p.state === 'open'), rest = list.filter((p) => p.state !== 'open').reverse()
+  return [open.length > 0 && h('section', { class: 'panel lift' }, h('header', null, h('h2', null, 'Proposed fixes'), h('p', null, 'Three at most wait for you at a time')), h('div', { class: 'in' }, open.map((p) => proposal(p, s.listening || {})))),
+    rest.length > 0 && h('section', { class: 'panel' + (open.length ? '' : ' lift') }, h('header', null, h('h2', null, 'What became of earlier proposals')), h('div', { class: 'in scroll' }, h('table', null, h('tbody', null, rest.map((p) => h('tr', { 'data-key': p.id },
+      h('td', { class: 'name' }, p.title, p.failed && h('div', { class: 'bad' }, p.failed)), h('td', null, h('span', { class: 'pill ' + FATE[p.state][1] }, FATE[p.state][0])),
+      h('td', null, p.done ? link(p.done, p.done) : p.state === 'accepted' ? 'Claude carries it out' : p.state === 'later' ? 'Comes back when its cause hits another job' : ''), h('td', { class: 'r nowrap' }, when(p.answered))))))))]
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-proposal]'), id = b && b.dataset.proposal
+  if (!b) return
+  heard[id] = 'sending'
+  draw()
+  try {
+    const res = await fetch('/api/proposal/' + id + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: b.dataset.say }) })
+    heard[id] = res.ok ? null : await res.text()
+  } catch { heard[id] = 'Not sent: the dashboard server did not answer.' }
+  await load()
+})
 function causesPage(s, c) {
   if (!c) return [hero(h('p', { class: 'head' }, 'Reading why jobs lost rounds…'))]
   if (c.error) return [hero(h('p', { class: 'head' }, 'The record of causes could not be read'), h('p', { class: 'sub' }, c.error))]
   const more = c.causes.filter((x) => x.jobs.length > 1), once = c.causes.filter((x) => x.jobs.length === 1), notes = []
-  if (c.unnamed) notes.push(plural(c.unnamed, 'finding or failure', 'findings and failures') + ' without a named cause')
+  if (c.unnamed) notes.push(plural(c.unnamed, 'finding, stop or failure', 'findings, stops and failures') + ' without a named cause')
   if (c.unjudged) notes.push(plural(c.unjudged, 'old failed run') + ' without a verdict')
   return [
     hero(h('p', { class: 'head' }, more.length ? plural(more.length, 'cause') + ' hit more than one job' : 'No cause has hit two jobs yet'),
       h('p', { class: 'sub' }, plural(c.lost, 'round') + ' lost in all. ' + (c.spared ? plural(c.spared, 'round') + ' saved by running a failed suite again.' : ''))),
-    h('section', { class: 'panel lift' }, h('header', null, h('h2', null, 'In more than one job'), h('p', null, 'The ones worth fixing at the source')), h('div', { class: 'in scroll' }, more.length ? causeTable(s, more) : h('p', { class: 'dim' }, 'Nothing has come back in a second job.'))),
+    c.proposals && proposed(s, c.proposals),
+    h('section', { class: 'panel' + (c.proposals && c.proposals.length ? '' : ' lift') }, h('header', null, h('h2', null, 'In more than one job'), h('p', null, 'The ones worth fixing at the source')), h('div', { class: 'in scroll' }, more.length ? causeTable(s, more) : h('p', { class: 'dim' }, 'Nothing has come back in a second job.'))),
     once.length > 0 && h('section', { class: 'panel' }, h('header', null, h('h2', null, 'In one job so far')), h('div', { class: 'in scroll' }, causeTable(s, once))),
     notes.length > 0 && h('p', { class: 'calm' }, 'Not in these lists: ' + notes.join(', ') + '.'),
   ]
@@ -727,6 +761,9 @@ function draw() {
   const needs = waitingFor(state).filter((j) => !settled(j)).length
   $('waiting').textContent = needs
   $('waiting').hidden = !needs
+  const proposed = typeof state.proposals === 'number' ? state.proposals : 0
+  $('proposed').textContent = proposed
+  $('proposed').hidden = !proposed
   $('project').textContent = state.project + ' factory'
   document.title = (needs ? '(' + needs + ') ' : '') + state.project + ' factory'
   if (!failed) $('status').textContent = 'Updated ' + new Date(state.at * 1000).toLocaleTimeString([], { hour12: false })

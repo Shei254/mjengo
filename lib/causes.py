@@ -3,8 +3,8 @@
 factory-job writes an event when a check fails, a reviewer asks for changes, a job stops for a person, gets feedback, or ends. An event is never
 changed: a name or a verdict given later is a line of its own ("on": the event's id), laid over it when the file is read.
 
-Failed runs match by facts: the test, the suite with its kind of failure, the host's check. Findings and feedback are prose, so an agent gives them a
-name from the project's list of causes (factory-causes). Two jobs with one cause make it a repeated one. Events read from jobs older than this record
+Failed runs match by facts: the test, the suite with its kind of failure, the host's check. Findings, feedback and why the approver stopped a job are
+prose, so an agent gives them a name from the project's list of causes (factory-causes). Two jobs with one cause make it a repeated one. Events read from jobs older than this record
 ("source": "import") are background: alone they repeat nothing.
 """
 
@@ -20,8 +20,8 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){0,9}\Z")
 LABEL = {"intermittent": "fails now and then", "broken": "was already broken on the base", "timeout": "runs out of time"}
 
 
-def add(jobs, *lines):
-    path = Path(jobs) / FILE
+def add(jobs, *lines, file=FILE):
+    path = Path(jobs) / file
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -31,10 +31,10 @@ def add(jobs, *lines):
         f.write(whole + "".join(json.dumps(l) + "\n" for l in lines))
 
 
-def read(jobs):
+def read(jobs, file=FILE):
     """Every event once, oldest first, with what was said of it later."""
     try:
-        text = (Path(jobs) / FILE).read_text()
+        text = (Path(jobs) / file).read_text()
     except OSError:
         return []
     events, later = {}, []
@@ -75,6 +75,13 @@ def failure(job, where, suite, verdict, tests, why="", lost_round=None, **kw):
 
 def finding(job, reviewer, found, **kw):
     return event(job, "finding", "review", reviewer, reviewer=reviewer, text="\n".join(found), lost_round=True, **kw)
+
+
+def stop(job, where, why, said=""):
+    """A job that stopped for a person. `said` is the approver's own `name: why it came to this` (agents/approver.md); what doesn't read so names nothing."""
+    name, _, reason = " ".join(said.split()).partition(":")
+    named = {"name": name, "why": reason.strip()[:500]} if NAME.match(name) and reason.strip() else {}
+    return event(job, "stop", where, text=why[:2000], **named)
 
 
 def host_checks(job, why, **kw):
@@ -135,9 +142,9 @@ def names(events):
 
 
 def unnamed(events, job=None):
-    """What only a reader can name: findings, feedback, and failures that are the job's own."""
+    """What only a reader can name: findings, feedback, failures that are the job's own, and why the approver stopped it."""
     return [e for e in events if not e.get("name") and (job is None or e["job"] == job)
-            and (e["kind"] in ("finding", "feedback") or (e["kind"] == "failure" and e["where"] != "host" and e["verdict"] == "job"))]
+            and (e["kind"] in ("finding", "feedback") or (e["kind"] == "stop" and e["where"] == "approve") or (e["kind"] == "failure" and e["where"] != "host" and e["verdict"] == "job"))]
 
 
 def summary(jobs):

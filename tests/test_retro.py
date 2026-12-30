@@ -376,7 +376,7 @@ def test_init_neither_asks_about_the_experimental_add_ons_nor_turns_them_on(proj
 
 def test_the_skill_runs_a_retro_only_when_the_settings_say_so():
     skill = (PLUGIN / "skills" / "factory" / "SKILL.md").read_text()
-    assert "With `retro.enabled` true" in skill and "With the setting off,\nno retro runs" in skill
+    assert "With `retro.enabled` true" in skill and "With the setting off,\nno retro runs" in skill and "factory-retro due" in skill
 
 
 # ---- the files say nothing about a project, a person, a tool or a machine ----------------------------------------

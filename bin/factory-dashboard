@@ -13,12 +13,14 @@ and kept for a few seconds:
   workers   with the worker add-on: the tasks that wait, are being built or are being checked, and how each model has done
   next      the labelled issues without a job, and why one can't start yet. Asks the issue tracker, so it is read in the
             background and kept for two minutes
+  proposals how many of the retro's proposals wait for a person (lib/proposals.py)
 One broken section never blanks the page. /api/job/<id> is one job's history, agents, worker tasks and files. /api/tests is what the
 Tests view adds: the project's slowest commands and test files, and the latest runs on this machine (lib/testruns.py). /api/causes is the
 Causes view: why jobs lost rounds, and what came back in a second job (lib/causes.py).
 
-The one thing the page can change: POST /api/job/<id>/answer keeps the answers to a waiting job's questions as answers.json in its folder
-(lib/questions.py). The server runs nothing for them; `factory-job answer` acts on them, in the person's own Claude session.
+The page can change two things. POST /api/proposal/<id>/answer keeps a person's accept, decline or later. POST /api/job/<id>/answer keeps the answers to a waiting job's questions as answers.json in its folder
+(lib/questions.py). The server runs nothing for either; `factory-job answer` and
+`factory-retro carry-out` act on them, in the person's own Claude session.
 Never sent: tokens, keys, or what agents wrote to each other. The job folders' files are served as they are.
 """
 
@@ -41,6 +43,7 @@ import board  # noqa: E402
 import causes  # noqa: E402
 import claims  # noqa: E402
 import common  # noqa: E402
+import proposals  # noqa: E402
 import questions  # noqa: E402
 import remoteruns  # noqa: E402
 import taskqueue  # noqa: E402
@@ -187,7 +190,16 @@ def tests_detail():
 
 
 _tests = Kept(tests_detail, 4)
-_causes = Kept(lambda: causes.summary(JOBS), 4)
+def causes_view():
+    """The Causes view: the record, and with the retro on what it proposes."""
+    found = causes.summary(JOBS)
+    if CONFIG["retro"]["enabled"]:
+        labels = {g["key"]: g["label"] for g in found["causes"]}
+        found["proposals"] = [{**p, "causes": [labels.get(k, k) for k in p["causes"]]} for p in proposals.listed(JOBS)]
+    return found
+
+
+_causes = Kept(causes_view, 4)
 
 
 WHY = {"file": "an earlier task that changes the same files", "job": "job {}, which changes the same files",
@@ -244,7 +256,8 @@ def next_section():
 
 
 SECTIONS = {"jobs": Kept(jobs_section, 3), "tests": Kept(tests_section, 3), "remote": Kept(remote_section, 3), "workers": Kept(workers_section, 5),
-            "next": Kept(next_section, 120, slow=True)}
+            "next": Kept(next_section, 120, slow=True),
+            "proposals": Kept(lambda: sum(p["state"] == "open" for p in proposals.listed(JOBS)) if CONFIG["retro"]["enabled"] else 0, 5)}
 
 
 def state():
@@ -260,6 +273,18 @@ def state():
 def job_detail(job_id):
     jobs = read_jobs()
     return {"at": time.time(), **view(jobs[job_id], jobs).detail()} if job_id in jobs else None
+
+
+def keep_verdict(pid, body):
+    """(HTTP status, what to tell the person) for an answer to one of the retro's proposals."""
+    if not CONFIG["retro"]["enabled"]:
+        return 409, "The retro is off in this project."
+    try:
+        proposals.answer(JOBS, pid, body.get("answer"))
+    except common.Refused as e:
+        return 409, f"Not kept: {e}."
+    _causes.at = SECTIONS["proposals"].at = 0
+    return 200, "Kept."
 
 
 def keep_answers(job_id, body):
@@ -319,7 +344,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.asked_here() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
             return self.send(403, "forbidden", "text/plain")
         found = re.fullmatch(r"/api/job/([^/]+)/answer", unquote(urlparse(self.path).path))
-        if not found:
+        about = re.fullmatch(r"/api/proposal/(p\d+)/answer", unquote(urlparse(self.path).path))
+        if not found and not about:
             return self.send(404, "not found", "text/plain")
         if (self.headers.get("Content-Type") or "").partition(";")[0].strip() != "application/json":
             return self.send(415, "send JSON", "text/plain")
@@ -332,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
             body = None
         if not isinstance(body, dict):
             return self.send(400, "not an answer", "text/plain")
-        self.send(*keep_answers(found.group(1), body), "text/plain")
+        self.send(*(keep_answers(found.group(1), body) if found else keep_verdict(about.group(1), body)), "text/plain")
 
     def do_GET(self):
         if not self.asked_here():

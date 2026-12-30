@@ -31,7 +31,7 @@ Usage:
   job host                       the code host in use: github or none
   job pr <job> --title T         open the job's draft PR (the body on stdin); refused with no code host
   job feedback <job>             needs-human or awaiting-merge → build, with your feedback (stdin) as feedback-<k>.md
-  job listen                     wait until a person has answered a job's questions on the dashboard, and name the job. Run it in the
+  job listen                     wait until a person has answered a job's questions on the dashboard, or accepted a proposal, and name it. Run it in the
                                  background: it ends when there is something to do, or when the session that started it is gone
   job answer <job>               act on those answers. needs-info: they go on the issue, once, and the job to intake, now or
                                  when a place is free. needs-human: to build with
@@ -84,6 +84,7 @@ import checks  # noqa: E402
 import claims  # noqa: E402
 import common  # noqa: E402
 import envsetup  # noqa: E402
+import proposals  # noqa: E402
 import questions  # noqa: E402
 import repeats  # noqa: E402
 import reruns  # noqa: E402
@@ -869,9 +870,11 @@ def advance(job, stage, asked=False):
             T.label_issue(job["issue"], remove=LABELS["needs_human"])
 
     if stage == "needs-human":
-        why = section(d / "decision.md", "Why") or ""
-        record(lambda: causes.event(job, "stop", old, text=why[:2000]))
-        body = f"### Factory: needs a human\n\n{(d / 'decision.md').read_text().split(chr(10), 1)[1].strip()}"
+        why, said = section(d / "decision.md", "Why") or "", section(d / "decision.md", "Cause") or ""
+        record(lambda: causes.stop(job, old, why, said))
+        # The cause is for the factory's own record, not for who reads the pull request.
+        text = re.sub(r"^## Cause\s*\n.*?(?=^## |\Z)", "", (d / "decision.md").read_text(), flags=re.M | re.S)
+        body = f"### Factory: needs a human\n\n{text.split(chr(10), 1)[1].strip()}"
         if job["pr"]:
             if H.pr_is_draft(job["pr"]):
                 H.pr_ready(job["pr"])
@@ -1033,6 +1036,7 @@ def cmd_queue():
     ready = {j["id"] for j in answered()}
     running_rows = [("answer", n, j["id"], j["stage"], f"answered on the dashboard: factory-job answer {j['id']}")
                     for n, j in sorted(jobs.items()) if j["id"] in ready] + running_rows
+    running_rows = [("answer", "-", p["id"], "proposal", f"accepted on the dashboard: factory-retro carry-out {p['id']}") for p in accepted()] + running_rows
     replied_rows, other_rows = ([r for r in rows if r[2] not in ready] for rows in (replied_rows, other_rows))
     for n, j in sorted(jobs.items()):
         if n not in open_numbers and j["stage"] not in TERMINAL | WAITING:
@@ -1534,6 +1538,11 @@ def answered():
     return found
 
 
+def accepted():
+    """The retro's proposals that a person accepted on the dashboard and nobody carried out yet."""
+    return proposals.accepted(JOBS) if CONFIG["retro"]["enabled"] else []
+
+
 def ancestors():
     """The processes this one was started by, up to the first. It changes when one of them ends."""
     chain, pid = [], os.getpid()
@@ -1552,13 +1561,15 @@ def cmd_listen():
     JOBS.mkdir(parents=True, exist_ok=True)
     me = ancestors()
     questions.sit(JOBS)
-    while not (found := answered()):
+    while not ((found := answered()) or accepted()):
         if ancestors() != me:
             return  # the session is gone, and the page must not say that someone listens
         time.sleep(LISTEN_SECONDS)
     questions.sit(JOBS, told=time.time())
     for j in found:
         print(f"{j['id']} (#{j['issue']}): answered on the dashboard. Run `factory-job answer {j['id']}`")
+    for p in accepted():
+        print(f"proposal {p['id']}: accepted on the dashboard. Run `factory-retro carry-out {p['id']}`")
 
 
 def on_issue(number, text):

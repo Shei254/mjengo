@@ -1,6 +1,6 @@
 # 19. The retro edits the factory's worker texts, never its guardrails, and undoes itself
 
-Status: accepted, to be replaced by ADR 0027. This is the retro that runs until that one is built
+Status: replaced by ADR 0027, except for how a change of a worker text is guarded and judged
 
 ## Context
 
