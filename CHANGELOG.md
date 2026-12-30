@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- `factory-job ask <job>`: when something is found after a job stopped for you, such as a check that failed, the factory replaces the old questions on the dashboard with the result and what is
+  left to decide. Answers given to the old questions are set aside and reported, not acted on.
+- A question can offer to drop the job. That closes its pull request without a merge; the issue stays open.
+
 ## 0.11.0 (2026-12-30)
 
 **Changed**

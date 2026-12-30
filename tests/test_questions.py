@@ -41,8 +41,8 @@ def test_a_question_has_its_choices_the_recommended_one_and_why():
     (towns, look), around = questions.parse("Before.\n\n" + ASKED + "\nAfter.\n")
     assert towns["title"] == "Which towns count as served?" and towns["detail"] == 'Eight of the twelve test places would read "not shown".'
     assert towns["options"] == [
-        {"text": "Keep the list as it is", "why": "the ticket prefers the shorter answer.", "recommended": True, "change": False},
-        {"text": "Count suburbs too", "why": "more rows show a place.", "recommended": False, "change": True}]
+        {"text": "Keep the list as it is", "why": "the ticket prefers the shorter answer.", "recommended": True, "change": False, "drop": False},
+        {"text": "Count suburbs too", "why": "more rows show a place.", "recommended": False, "change": True, "drop": False}]
     assert look["check"] and look["title"] == "Look at both pages on a phone." and look["detail"].startswith("No words cut off")
     assert around.split() == ["Before.", "After."]
 
@@ -341,6 +341,55 @@ def test_the_page_says_when_a_changed_issue_holds_an_answered_job_up(project, wa
     project.make_job("002-b", stage="build", worktree=False, round=1)
     job.cmd_queue()
     assert row(dash)["text"] == "Answered. Starts when a place is free." and len(said(waiting)) == 1
+
+
+# ---- questions that change while the job waits ----------------------------------------------------------------------
+
+FOUND = """The check in the emulator failed: the old route still shows.
+
+1. **What should happen with this approach?** It can't hide the route.
+   - Drop it (recommended, drops the job): what is there today is better.
+   - Try another way (needs a change): slower, and it may fail too.
+"""
+
+
+def test_what_a_check_found_takes_the_place_of_the_old_questions(stopped, project, capsys):
+    old = questions.asked(stopped.folder, "needs-human")
+    stopped.reply([KEEP, LOOKED])  # answered without knowing that the check had failed
+    stopped.cmd_ask(stopped.load("001-a"), FOUND)
+    ask = questions.asked(stopped.folder, "needs-human")
+    assert titles(ask) == [("What should happen with this approach?", ["Drop it", "Try another way"], "Something else")]
+    assert ask["id"] != old["id"] and ask["text"].startswith("The check in the emulator failed") and ask["mergeable"]
+    assert stopped.answered() == [] and "Keep the list as it is." in capsys.readouterr().out
+    kept = (stopped.folder / "decision-1.md").read_text()
+    assert "Which towns count as served?" in kept and "Keep the list as it is." in kept
+    assert "Yours to decide." in (stopped.folder / "decision.md").read_text() and project.job("001-a")["stage"] == "needs-human"
+
+
+@pytest.mark.parametrize("option, stage", [(0, "rejected"), (1, "build")])
+def test_the_new_questions_are_answered_like_any_other_and_can_drop_the_job(stopped, project, option, stage):
+    stopped.cmd_ask(stopped.load("001-a"), FOUND)
+    stopped.reply([{"n": 1, "option": option}])
+    stopped.cmd_answer(stopped.load("001-a"))
+    assert project.job("001-a")["stage"] == stage
+    if stage == "rejected":
+        assert "Drop it (this drops the job)." in (stopped.folder / "rejection.md").read_text()
+
+
+@pytest.mark.parametrize("text, why", [("", "what was found"), (FOUND.partition("\n\n")[2], "what was found"), ("It failed.", "hard to answer"),
+                                       ("It failed.\n\n1. **So?** Say.\n", "hard to answer"), ("## Found\n" + FOUND, "headings")])
+def test_questions_that_say_too_little_replace_nothing(stopped, text, why):
+    before = (stopped.folder / "decision.md").read_text()
+    with pytest.raises(Refused, match=why):
+        stopped.cmd_ask(stopped.load("001-a"), text)
+    assert (stopped.folder / "decision.md").read_text() == before and not list(stopped.folder.glob("decision-*.md"))
+
+
+def test_a_stop_the_script_wrote_can_get_questions_too(stopped):
+    (stopped.folder / "decision.md").write_text("ESCALATE\n\n## Why\nThe checks failed.\n")
+    stopped.cmd_ask(stopped.load("001-a"), FOUND)
+    ask = questions.asked(stopped.folder, "needs-human")
+    assert ask["questions"][0]["title"] == "What should happen with this approach?" and not ask["mergeable"]
 
 
 # ---- the session that listens --------------------------------------------------------------------------------------

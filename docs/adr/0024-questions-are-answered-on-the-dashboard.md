@@ -19,6 +19,10 @@ person had to work out what the choices were, and any reply to a stopped job sta
 - **Answers to an issue's author question go on the issue** as a comment from the person who runs the factory, as when they answer in Claude. `factory-job answer` then records
   in `job.json` which question was answered, because the job may have to wait for a free place or for someone to read a changed issue. Until it leaves `needs-info` that question is not
   asked again: the page shows the answers, the server refuses others, and nothing is posted twice. A change of mind is a comment on the issue, which intake reads.
+- **Questions can change while the job waits.** A check may be done after the approver wrote its questions, and fail. `factory-job ask` puts what was found and the questions it leaves in
+  their place, keeps the old ones as `decision-<k>.md`, and sets aside answers that were given to them. Without it the page asked for something already settled, and a click on "it is
+  right" could have led to a merge of what the check had found broken.
+- **A choice can drop the job.** `(drops the job)` closes the pull request without a merge, as `factory-job reject` does. The page says so before the answers are sent.
 - **A session listens.** The page can't start Claude. The orchestrator keeps `factory-job listen` running in the background, and Claude Code wakes a session when such a command
   ends. With no session open, the answers wait for the next `/factory run`, and the page says which of the two it is.
 - **Only the page may send.** The server takes an answer only when the browser says it comes from this very page (`Origin`), as JSON, for a question the job still asks. Another
