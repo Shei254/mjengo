@@ -270,6 +270,8 @@ def keep_answers(job_id, body):
     ask = questions.asked(JOBS / job_id, job["stage"])
     if not ask or body.get("asked") != ask["id"]:
         return 409, "The job has moved on, and no longer asks this."
+    if questions.recorded(ask, job):
+        return 409, f"Not sent: this was answered already, and the answers are on issue #{job['issue']}. To change one, comment on the issue."
     try:
         questions.save(JOBS / job_id, ask, body.get("answers"))
     except common.Refused as e:
