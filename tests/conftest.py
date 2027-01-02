@@ -102,6 +102,9 @@ class Project:
                               capture_output=True, text=True, env={**os.environ, **(env or {})})
 
 
+STATES = "\n## States\nNone: a brief of the tests.\n"  # factory-task refuses a brief without the section
+
+
 def spec_with(*files):
     body = "# Title\n\n## Summary\n- x\n\n## Files\n" + "".join(f"- `{f}`\n" for f in files)
     return body

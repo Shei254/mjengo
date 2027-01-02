@@ -25,6 +25,18 @@ def test_route_uses_the_projects_routing_table(project):
     assert project.job("001-a")["agents"]["reviewers"] == {"code": "haiku"}
 
 
+@pytest.mark.parametrize("workers, split", [({"sources": ["claude", "opencode"]}, "opus"), ({"sources": ["claude"]}, None),
+                                            ({"sources": ["claude", "opencode"], "split_model": "sonnet"}, "sonnet")])
+def test_route_names_the_model_that_splits_the_job_when_workers_are_on(project, workers, split):
+    project.config(workers=workers)
+    project.make_job("001-a", stage="intake", worktree=False)
+    (project.jobs / "001-a" / "intake.md").write_text("DECISION: ACCEPT\nRISK: low\nSURFACES: none\n\nbody\n")
+    res = project.run("factory-route", "001-a")
+    assert res.returncode == 0, res.stderr
+    assert project.job("001-a")["agents"].get("split") == split
+    assert (f"split {split}" in res.stdout) == bool(split)
+
+
 def test_route_refuses_an_unknown_risk(project):
     project.config(routing={"low": {"code": "haiku"}})
     project.make_job("001-a", stage="intake", worktree=False)

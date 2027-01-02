@@ -48,7 +48,7 @@ every command. Each prints JSON.
 A brief, a title and a report are text: they are stored and read, never run, and the paths a task may change are
 checked (relative to the project, no `..`, never `.git` or a protected path). The brief the worker gets is the playbook
 (`workers/playbook.md`: the rules every worker follows; copy it to `.factory/workers/playbook.md` to change it for one project),
-the foreman's brief, any notes from earlier rounds, and the footer. The brief's shape is `workers/brief-template.md`.
+the foreman's brief, any notes from earlier rounds, and the footer. The brief's shape is `workers/brief-template.md`; its `## States` section is required ("The split", below).
 
 Each claim gets its own worktree, `.factory/worktrees/tasks/<task>--a<k>`, on a branch `factory-task/<task>--a<k>` that starts at the
 job's branch (or at the base, before the job has one). The foreman reviews it with `factory-task-check` and merges it into the
@@ -108,14 +108,27 @@ they were added; a task waits until the earlier one is **merged**, so it starts 
 ready task can be claimed at once. `--after` is only for a dependency the files don't show.
 
 When another job is building a file this job's spec names, the job is queued (ADR 0005). With workers on,
-`factory-job queue` lists it as `split` once: its foreman splits the spec anyway. `factory-task add` asks
+`factory-job queue` lists it as `split` once: the spec is split anyway, and a foreman takes what comes back. `factory-task add` asks
 `factory-job holds` which files the other job holds and marks each task that touches one (`hold_for`); those wait until that
 job ends, and start from the new base once it has merged. Every other task is built at once and merged into the job
 branch. Nothing is pushed and no PR opened until the job's files are free.
 
+## The split
+
+In the project with the most jobs, briefs that left something out cost more rounds than anything else: a worker builds nothing its brief leaves out. So a job's first pass is the **split**:
+`agents/foreman.md` on a stronger model, `workers.split_model` (`opus`), splits the spec, writes the briefs, puts the tasks on the queue, writes
+`split.md` in the job's folder and stops. A new foreman on its usual model reads that file and does the rest, later rounds and their briefs included.
+The split is a small part of what a foreman costs: 12% and 25% in the two projects where it was measured, before it had a model of its own.
+
+The model is recorded with the job's reviewers when it is routed, so a change of the setting holds for jobs routed after it. `"split_model": "sonnet"` takes the stronger model out again.
+
+**Every brief has a `## States` section**: each state that what the task changes can be in, and what happens there, or `None: <why>`. `factory-task add` and `rework --brief` refuse a
+brief without it. A script can't tell whether the list is complete; the code and UX reviewers look for what it leaves out. A project with a brief template of its own in
+`.factory/workers/` adds the section to it.
+
 ## The foreman
 
-`agents/foreman.md` splits, briefs, waits, reviews each returned task (the fixed check, the diff, the proof), merges it, runs
+`agents/foreman.md` waits, reviews each returned task (the fixed check, the diff, the proof), merges it, runs
 the round's checks through the runner, pushes, opens the draft PR and writes `build.md` in the builder's format, so the
 gate, the reviewers and the approver don't change. When `factory-task fallback` shows a ready task no worker claimed in
 `workers.fallback_minutes` (30), the foreman takes it and builds it itself.

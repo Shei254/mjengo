@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- With workers, a job is split by a stronger model. A first pass on Opus splits the spec, writes the briefs and stops; the foreman on Sonnet takes over from there. `workers.split_model` changes the
+  model. In the project with the most jobs, briefs that left something out cost the most rounds, and the split is a small part of a foreman's cost ([docs/workers.md](docs/workers.md), "The split").
+- Every brief lists the states that what it changes can be in, and what happens in each. `factory-task` refuses a brief without a `## States` section, so a project with its own
+  `.factory/workers/brief-template.md` should add it there. The code and UX reviewers look for states that are missing.
+- `build.md` lists what the build added beyond the spec, such as a table or a setting, and the code and security reviewers compare it with the project's decision records. The factory refuses
+  a build that doesn't say. Before, such an addition could reach the approver without any reviewer having been told (#25).
+
+**Changed**
+
+- The foreman holds each brief, and each change that comes back, against the requirement and not only against the brief.
+
 ## 0.12.0 (2026-12-30)
 
 **Added**

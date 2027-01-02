@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import PLUGIN, git, spec_with
+from conftest import PLUGIN, STATES, git, spec_with
 from test_queue_real_changes import queue_rows
 from test_state_machine import FakeTracker
 
@@ -19,7 +19,7 @@ def p(project, tmp_path, monkeypatch):
     monkeypatch.setenv("MJENGO_STATE", str(tmp_path / "state"))
     project.config(workers={"sources": ["claude", "opencode"]})
     project.make_job("001-a", stage="build", spec=spec_with("src/a.py"))
-    (tmp_path / "brief.md").write_text("Do the thing.\n")
+    (tmp_path / "brief.md").write_text("Do the thing.\n" + STATES)
     project.brief = str(tmp_path / "brief.md")
     project.tmp = tmp_path
     return project
@@ -115,7 +115,7 @@ def test_a_blocked_task_comes_back_through_rework_with_a_new_brief(p):
     notes = p.tmp / "notes.md"
     notes.write_text("the file is src/real.py\n")
     new = p.tmp / "new-brief.md"
-    new.write_text("Do the other thing.\n")
+    new.write_text("Do the other thing.\n" + STATES)
     r, [t] = task(p, "rework", c["id"], "--reason", "brief named a wrong file", "--notes", str(notes), "--brief", str(new))
     assert t["state"] == "ready"
     r, [c2] = task(p, "next", "--by", "w1")
@@ -154,9 +154,9 @@ def test_hostile_arguments_are_refused_and_change_nothing(p):
 
 def test_a_brief_can_come_on_stdin(p):
     r, [a] = task(p, "add", "--job", "001-a", "--slug", "s", "--title", "t", "--brief", "-", "--allow", "src/s.py",
-                  stdin="from stdin\n")
+                  stdin="from stdin\n" + STATES)
     assert r.returncode == 0
-    assert (p.tmp / "state" / "tasks" / a["id"] / "brief.md").read_text() == "from stdin\n"
+    assert (p.tmp / "state" / "tasks" / a["id"] / "brief.md").read_text() == "from stdin\n" + STATES
 
 
 def test_on_a_queued_job_only_the_tasks_on_held_files_wait(p):
@@ -259,6 +259,13 @@ def test_the_example_files_are_valid_and_the_ranking_loads(project, tmp_path, mo
     assert {m["agent"] for m in Q.load_ranking(project.path, cfg) if m["agent"]} == set(agents)
 
 
+def test_the_brief_template_has_the_section_the_queue_asks_for():
+    import taskqueue as Q
+    text = (PLUGIN / "workers" / "brief-template.md").read_text()
+    Q.require_states(text)
+    assert text.index("## Steps") < text.index("## States") < text.index("## Verify")
+
+
 def test_every_placeholder_in_the_playbook_is_one_the_queue_fills():
     import taskqueue as Q
     found = set()
@@ -291,7 +298,7 @@ def test_two_different_status_codes_do_not_block_a_task(p):
     import common
     import taskqueue as Q
     cfg = common.load_config(p.path)
-    tid = Q.add(p.path, cfg, "001-a", "x", "t", "b", ["src/x.py"])
+    tid = Q.add(p.path, cfg, "001-a", "x", "t", STATES, ["src/x.py"])
     for by, err in (("w1", "expected status 200, got 404"), ("w2", "expected status 200, got 500")):
         c = Q.claim(p.path, cfg, by)
         Q.finish(c["id"], c["token"], "failed", "r", error=err)
@@ -337,7 +344,7 @@ def test_held_tasks_stay_held_after_a_conflicting_catch_up_until_the_foreman_rep
     import taskqueue as Q
     wt = queued_after_split(p, conflict=True)
     cfg = common.load_config(p.path)
-    held = Q.add(p.path, cfg, "002-b", "held", "t", "b", ["src/a.py"], hold_for="001-a")
+    held = Q.add(p.path, cfg, "002-b", "held", "t", STATES, ["src/a.py"], hold_for="001-a")
     assert p.run("factory-job", "advance", "002-b", "build").returncode == 0
     assert p.job("002-b")["stage"] == "build" and "caught_up_at" not in p.job("002-b")
     assert Q.waiting_on(Q.load(held), Q.all_tasks()) == [("catch-up", "002-b")]
@@ -364,7 +371,7 @@ def test_the_fallback_clock_of_a_held_task_starts_at_the_recorded_catch_up_not_a
     import taskqueue as Q
     cfg = common.load_config(p.path)
     p.make_job("002-b", stage="queued", spec=spec_with("src/a.py"))
-    held = Q.add(p.path, cfg, "002-b", "held", "t", "b", ["src/a.py"], hold_for="001-a")
+    held = Q.add(p.path, cfg, "002-b", "held", "t", STATES, ["src/a.py"], hold_for="001-a")
     base = __import__("time").time()
     monkeypatch.setattr(Q, "now", lambda: base)
     job = p.job("002-b")
@@ -382,8 +389,8 @@ def test_a_rejected_job_cancels_its_tasks_and_workers_never_get_them(p):
     import taskqueue as Q
     cfg = common.load_config(p.path)
     p.make_job("002-b", stage="needs-human", spec=spec_with("src/z.py"))
-    a = Q.add(p.path, cfg, "002-b", "a", "t", "b", ["src/z.py"])
-    b = Q.add(p.path, cfg, "001-a", "b", "t", "b", ["src/q.py"])
+    a = Q.add(p.path, cfg, "002-b", "a", "t", STATES, ["src/z.py"])
+    b = Q.add(p.path, cfg, "001-a", "b", "t", STATES, ["src/q.py"])
     job = p.job("002-b")
     job["stage"] = "rejected"
     (p.jobs / "002-b" / "job.json").write_text(json.dumps(job))
@@ -399,7 +406,7 @@ def test_advancing_a_job_to_rejected_cancels_its_tasks(load, p):
     jm = load("factory-job", p)
     jm.T = FakeTracker()
     p.make_job("002-b", stage="needs-human", worktree=False, spec=spec_with("src/z.py"))
-    tid = Q.add(p.path, common.load_config(p.path), "002-b", "a", "t", "b", ["src/z.py"])
+    tid = Q.add(p.path, common.load_config(p.path), "002-b", "a", "t", STATES, ["src/z.py"])
     (p.jobs / "002-b" / "rejection.md").write_text("REJECT\nnot wanted\n")
     claimed = Q.claim(p.path, common.load_config(p.path), "w1")
     assert claimed["id"] == tid

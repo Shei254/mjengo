@@ -31,6 +31,13 @@ Tests first. One file per step. Commit after each step, then send a heartbeat.
 3. Test, in `<path>`: add `<ExactTestName2>` for the failure twin: <invalid, unknown or forbidden input -> expected result>. Run, expect GREEN.
 4. Final step: run every Verify command on the final commit.
 
+## States
+<!-- Every state that what this task changes can be in, found in the code it touches: what opens, closes, clears, hides or reuses it. On a screen: nothing to
+     show, loading, failed, refused, the last row removed, a row added or removed while errors show, a kept value whose source changed, edited as well as read, open
+     beside another form, each width, dark mode. Elsewhere: a blank or missing value, the same call twice or two at once, a record already in its last
+     state. Only what can happen, and each with its test in Steps. When nothing has more than one state: `None: <why>`. The queue refuses a brief without this section. -->
+- <state>: <what the person sees or the code does> (<ExactTestName>)
+
 ## Verify
 Expected: the command's own last line.
 | Command | Expected |

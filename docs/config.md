@@ -50,6 +50,7 @@ checkout) and `FACTORY_JOBS` (the dashboard only) override the first.
 | `workers.max_minutes` | `60` | One claim lasts at most this long, heartbeats or not. |
 | `workers.max_attempts` | `3` | Failed attempts a task gets before it is blocked for the foreman. |
 | `workers.same_failure_limit` | `2` | The same normalised failure this many times in a row blocks the task for the foreman. |
+| `workers.split_model` | `"opus"` | The model of a job's first pass, which splits the spec into tasks and writes their briefs ([workers.md](workers.md), "The split"). The foreman that follows keeps its own. |
 | `workers.fallback_minutes` | `30` | A ready task no worker claimed for this long is built by the foreman itself. |
 | `research.enabled` | `true` | Whether intake, the spec writer and the builder may have facts looked up on the web by the researcher, which sees their questions only; at most two passes a job ([research.md](research.md), ADR 0023). |
 | `retro.enabled` | `false` | Experimental. When a cause comes back in a second job, an agent looks into it and proposes a fix on the dashboard ([retro.md](retro.md)). |

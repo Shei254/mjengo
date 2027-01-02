@@ -116,8 +116,14 @@ stage and its round while one runs.
 **Worker source**: somewhere extra coding capacity comes from, besides the builder agent: today opencode sessions, an experimental
 add-on. `workers.sources` lists them.
 
-**Foreman**: the agent that stands in for the builder when workers are on: it splits a job into tasks, briefs and reviews
-them, merges what comes back and writes `build.md`. Not a worker: it never claims a task, except one no worker took in time.
+**Split**: the first pass of a **Job** with workers: it cuts the **Spec** into **Worker tasks**, briefs them and hands over. Not a **Round**: the round it starts goes on with
+the **Foreman**.
+_Avoid_: plan, which is what a **Queued** job without workers writes while it waits
+
+**State** (in a brief): one condition that what a **Worker task** changes can be in, with what happens there, such as the last row removed. Not a job's stage.
+
+**Foreman**: the agent that stands in for the builder when workers are on: it takes over after the **Split**, reviews the tasks,
+merges what comes back, briefs the fixes of later rounds and writes `build.md`. Not a worker: it never claims a task, except one no worker took in time.
 
 **Worker task** (a Task of the queue, in docs/workers.md): one small piece of a job, with a brief and the paths it may change,
 that a worker claims and hands back. Not the software-factory skill's Task (a kind of work such as intake or review); the

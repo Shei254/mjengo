@@ -4,6 +4,7 @@
 Usage: factory-route <job-id>
 
 The `ui` reviewer is dropped when `screens.command` is not set: it judges pictures, and there are none to judge.
+With a worker source on, the set also holds `split`: the model that splits the job into tasks (`workers.split_model`).
 
 Reads `risk` and `surfaces` from intake.md (through job.json), looks them up in
 .factory/config.json's `routing` and `surface_reviewers` tables, and records the result
@@ -19,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[1]) / "lib"))
 import common  # noqa: E402
 import screens  # noqa: E402
+import taskqueue  # noqa: E402
 
 try:
     REPO = common.repo_root()
@@ -53,10 +55,13 @@ def main(argv):
         reviewers.update(extra)
     reviewers, note = screens.route(CONFIG, reviewers)  # the UI review needs a screenshot command
     agents = {"reviewers": reviewers}
+    if taskqueue.enabled(CONFIG):
+        agents["split"] = CONFIG["workers"]["split_model"]
     res = subprocess.run([sys.executable, job_bin, "agents", job_id, json.dumps(agents)], capture_output=True, text=True)
     if res.returncode != 0:
         die(res.stderr.strip())
-    print(f"{job_id}: reviewers " + ", ".join(f"{k} {v}" for k, v in reviewers.items()))
+    print(f"{job_id}: reviewers " + ", ".join(f"{k} {v}" for k, v in reviewers.items())
+          + (f"; split {agents['split']}" if "split" in agents else ""))
     if note:
         print(f"{job_id}: {note}")
 

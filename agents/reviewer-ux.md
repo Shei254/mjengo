@@ -49,7 +49,8 @@ nothing about how to look at a screen, review from the diff and say so in your S
 ## What to look for
 
 - The flow does what the spec promises, with no dead ends.
-- Loading, empty and error states exist and say something useful.
+- Loading, empty and error states exist and say something useful. With workers, the briefs in `<job folder>/tasks/` list each piece's `## States`: look for one a
+  person can reach that they leave out, such as the last row removed, or a form opened beside another.
 - Each kind of user the change affects gets a sensible path, following the patterns the app already uses. What a
   person may not do is not offered to them. The project's user types are in its context files.
 - The copy is short, plain and consistent with the rest of the app, uses the project's glossary terms, and comes from

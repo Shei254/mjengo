@@ -744,6 +744,9 @@ def advance(job, stage, asked=False):
     elif old == "build" and stage == "gate":
         status = first_line(d / "build.md")
         require(status == "STATUS: READY", f"build.md starts with {status!r}, not STATUS: READY")
+        require(section(d / "build.md", "Beyond the spec"),
+                "build.md has no `## Beyond the spec`: list each table, column, stored value, endpoint or setting that no requirement asks for, "
+                "with why it is needed and the decision records read about it, or write None.")
         require(not git(job, "status", "--porcelain").stdout.strip(), "the worktree has uncommitted changes")
         require(int(git(job, "rev-list", "--count", f"{BASEREF}..HEAD").stdout) > 0,
                 f"{job['branch']} has no commits on top of {BASEREF}")

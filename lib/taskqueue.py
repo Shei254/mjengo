@@ -420,6 +420,17 @@ def claimable_since(t, tasks):
 
 # ---- adding ------------------------------------------------------------------------------------------------------
 
+def require_states(brief):
+    """A worker builds no state its brief leaves out, so a brief lists them. That the list is there is all a script can check."""
+    found = re.search(r"^## States[ \t\r]*\n(.*?)(?=^## |\Z)", brief, re.M | re.S)
+    said = re.sub(r"<!--.*?-->", "", found.group(1), flags=re.S).strip() if found else ""
+    if not said:
+        raise Refused("the brief has no `## States`: list each state that what the task changes can be in, and what happens there "
+                      "(empty, failed, the last one removed, open beside another form), or `None: <why>`")
+    if re.fullmatch(r"[\W_]*none[\W_]*", said, re.I):
+        raise Refused("`## States` says None without a reason: write `None: <why nothing this task changes has more than one state>`")
+
+
 def add(repo, cfg, job, name, title, brief, allowed, allow_delete=(), after=(), easy=False, harness="opencode",
         hold_for=None, by="foreman", no_install=False):
     """Put a task on the queue and return its id. The brief is text; it is stored, never run."""
@@ -440,6 +451,7 @@ def add(repo, cfg, job, name, title, brief, allowed, allow_delete=(), after=(), 
         raise Refused("a task needs at least one allowed path (--allow)")
     if not isinstance(brief, str) or not brief.strip() or "\x00" in brief or len(brief.encode()) > MAX_BRIEF:
         raise Refused(f"the brief must be text of at most {MAX_BRIEF // 1024} KiB")
+    require_states(brief)
     title = line(title)
     if not title:
         raise Refused("a task needs a title")
@@ -778,6 +790,8 @@ def rework(tid, reason, notes, brief=None, failure=None, by="foreman"):
     reason = line(reason, 300)
     if not reason:
         raise Refused("rework needs a reason: one line, the finding")
+    if brief is not None:
+        require_states(brief)
     with Locked():
         t = load(tid)
         if t["state"] not in ("done", "blocked"):

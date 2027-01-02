@@ -233,6 +233,9 @@ The files changed and what each change does.
 1. [x] <criterion>: <evidence>
 2. [x] ...
 
+## Beyond the spec
+- <each table, column, stored value, endpoint or setting you added that no requirement names>: <why the spec can't be met without it; the decision records you read about it>
+
 ## Validation
 The commands you ran and whether each one passed.
 
@@ -248,6 +251,9 @@ merged (short shas), each conflict and how you resolved it, and each change you 
 ```
 
 `## Summary` is 3 to 5 short bullets a human can skim on the dashboard. The detail goes in the sections below it.
+
+`## Beyond the spec` covers the whole branch, not only this round. Leave an addition out when the requirement can be met without it, and write "None." when there is none: the
+factory refuses a READY build.md without the section, and an addition that isn't listed is a finding.
 
 Write `STATUS: BLOCKED` on the first line instead when you can't meet the spec: it contradicts itself, it needs a
 decision only a human can make, or something in the environment fails. Explain exactly what blocks you under a

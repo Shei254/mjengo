@@ -13,7 +13,7 @@ import checks
 import common
 import repeats
 import taskqueue as Q
-from conftest import BIN, git
+from conftest import BIN, STATES, git
 from test_state_machine import FakeTracker, commit, merging_job, write_checks
 
 
@@ -271,7 +271,7 @@ def test_a_worker_whose_command_waits_in_the_queue_keeps_its_claim(busy, project
     project.config(workers={"sources": ["claude", "opencode"]})
     cfg = common.load_config(project.path)
     project.make_job("001-a", stage="build", spec="## Files\n- `a.py`\n")
-    Q.add(project.path, cfg, "001-a", "x", "t", "b\n", ["a.py"])
+    Q.add(project.path, cfg, "001-a", "x", "t", STATES, ["a.py"])
     claim = Q.claim(project.path, cfg, "w1")
     waiting = subprocess.Popen([str(BIN / "test-queue"), "true"], cwd=claim["worktree"], env={**os.environ, "TEST_QUEUE_WAIT": "60"},
                                stderr=subprocess.DEVNULL)

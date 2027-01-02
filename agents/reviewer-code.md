@@ -60,6 +60,14 @@ screen's test, a file the spec moves) or an exception with a sound reason is fin
 the spec doesn't ask for, or an exception whose reason doesn't hold, is a finding in your review. Name each
 fixed-check finding you uphold in your file.
 
+## Beyond the spec, and the states
+
+`## Beyond the spec` in `build.md` lists what the build added that no requirement names: a table, a column, a stored value, an endpoint, a setting. Compare each entry with the
+project's decision records yourself, whatever the entry says of them. One that a record rules out, that the spec can be met without, or that isn't listed is a finding.
+
+With workers, `<job folder>/tasks/` holds the brief of each piece, and its `## States` what it may be in and what happens there. Look for the state a brief
+leaves out: read what opens, closes, clears, hides or reuses the changed code. A missing state that goes wrong is a finding, and so is a listed one that isn't built or has no test.
+
 ## Checks are done
 
 The tests this change touches already passed on this commit: `round-<N>/checks.md` in the job folder has their output,
