@@ -11,7 +11,7 @@ import pytest
 
 import common
 import tracker
-from conftest import PLUGIN, spec_with
+from conftest import PLUGIN, STATES, spec_with
 
 
 @pytest.fixture
@@ -98,10 +98,10 @@ def test_the_worker_tasks_that_wait_say_what_for_and_a_slow_one_is_marked(load, 
     project.make_job("001-a", stage="build", spec=spec_with("src/a.py"))
     mod = load("factory-dashboard", project)
     mod.setup()
-    first = taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "one", "One", "b\n", ["src/a.py"])
-    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "two", "Two", "b\n", ["src/a.py"])
-    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "three", "Three", "b\n", ["src/b.py"], after=[first])
-    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "four", "Four", "b\n", ["src/c.py"])
+    first = taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "one", "One", "b\n" + STATES, ["src/a.py"])
+    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "two", "Two", "b\n" + STATES, ["src/a.py"])
+    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "three", "Three", "b\n" + STATES, ["src/b.py"], after=[first])
+    taskqueue.add(mod.REPO, mod.CONFIG, "001-a", "four", "Four", "b\n" + STATES, ["src/c.py"])
     for _ in range(3):
         taskqueue.ledger_add(kind="attempt", repo=str(mod.REPO), job="001-a", model="m", outcome="done", seconds=60)
     claim = taskqueue.claim(mod.REPO, mod.CONFIG, "w1")
