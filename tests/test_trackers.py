@@ -361,7 +361,7 @@ def walk_to_merging(job_mod, project, n=1):
     (wt / "f.txt").write_text("work\n")
     git(wt, "add", "f.txt")
     git(wt, "commit", "-q", "-m", "work")
-    (d / "build.md").write_text("STATUS: READY\n")
+    (d / "build.md").write_text("STATUS: READY\n\n## Beyond the spec\nNone.\n")
     return job, d, wt
 
 

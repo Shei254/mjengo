@@ -125,7 +125,7 @@ put the detail there for the next agent and for the human, not for you. Your con
 
 Spawn every agent with the Agent tool, in the background, with `subagent_type` set to the agent's name. The plugin's
 name prefixes its agents (`mjengo:builder`); if the Agent tool lists them bare, use the bare name. Pass
-`model` from `job.json` `agents` for the reviewers, and never for intake, spec-writer, researcher, builder or approver: their
+`model` from `job.json` `agents` for the reviewers and for a job's split (below), and never for intake, spec-writer, researcher, builder or approver: their
 frontmatter sets it. Each agent replies with one line; you are notified when it finishes, and you advance that job
 then. While agents run, don't poll and don't wait: end your turn with a one-line status.
 
@@ -143,9 +143,21 @@ Agents that open pages get ports. With `n` the job number (`004` → 4), the bui
 
 With `opencode` in `workers.sources` of `.factory/config.json` (an experimental add-on), spawn `foreman` wherever this
 file says `builder`: same header, same rounds, same `build.md`, same SendMessage resumes, named `foreman-<id>`. The
-builder's stop hook does not run for it; its own checks do. A `split` line of `factory-job queue` is a queued job whose
-foreman should start the tasks that avoid the held files: spawn `foreman-<id>` with `<header> Queued: split only (docs/workers.md).`
-and leave the job queued. When its files are free (`resume`), `factory-job advance <id> build` and resume the same foreman.
+builder's stop hook does not run for it; its own checks do.
+
+**With workers, a job's split comes first, on a model of its own.** While the job folder has neither `split.md` nor a `round-1/` folder, don't spawn
+`foreman-<id>` yet. Spawn `foreman` named `split-<id>`, with the model under `split` in `job.json` `agents` (`opus` when there is none) and the prompt
+`<header> Build round <N>. Split only (docs/workers.md).` plus what the round is for. By what it returns:
+
+- `SPLIT: <n> tasks`: spawn a new `foreman` named `foreman-<id>`, without a model, with `<header> Build round <N>. Port: <port>. The split is done: read split.md.` Never resume
+  `split-<id>` for that: it would stay on its model. From here on everything is as above.
+- `RESEARCH: <n> questions`: as under **Research**; the agent that asked is `split-<id>`.
+- `STATUS: BLOCKED`: as for the builder.
+- Anything else, and no `split.md`: resume it once with that. When the file is still missing, tell the user.
+
+A `split` line of `factory-job queue` is a queued job whose foreman should start the tasks that avoid the held files. The same two passes, with `Queued: split only (docs/workers.md).`
+and then `Queued: the split is done (docs/workers.md).` after the header instead of the round; with a `split.md` already there, only the second. Leave the job queued. When its
+files are free (`resume`), `factory-job advance <id> build` and resume `foreman-<id>`, or spawn it as above when the split has only just ended.
 
 Name the builder `builder-<id>`. Resume it with `SendMessage` to that name when this session spawned it; otherwise
 spawn a new `builder` with that name and tell it that it is resuming (it reads `build.md` and `git log`). Start every
@@ -273,7 +285,7 @@ checkout when no job is building (worktrees may link its dependency folders: `wo
    first, see **Answers from the dashboard**), `resume` (pick it up from its stage),
    `plan` (a queued job with no workers behind it: run `factory-job plan <id>`, which marks the writer as started so the
    line stops coming back, spawn `spec-writer` with `<header> Plan only: write plan.md.`, then it
-   waits as before), `split` (a queued job with workers behind it: spawn its foreman to split only, see "Spawning agents"; then it waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
+   waits as before), `split` (a queued job with workers behind it: spawn its split, see "Spawning agents"; then it waits as before), `new` (no job yet), `hold` (no free place), `blocked` (can't start yet; the note says why), `wait` (needs the
    author or you, or a queued job waiting for another job's files) or `skip`. The script enforces `concurrency`: every
    job in a running stage holds a place, and only as many `new`, replied `needs-info` and freed `queued` lines as there
    are free places come out as `new` or `resume`; the rest are `hold`.

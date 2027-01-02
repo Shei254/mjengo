@@ -30,6 +30,8 @@ def test_config_merges_over_defaults_by_key(project):
     ({"checks": {"runner": "ssh"}}, "checks.runner"),
     ({"merge_method": "fast"}, "merge_method"),
     ({"concurrency": 0}, "concurrency"),
+    ({"workers": {"split_model": None}}, "workers.split_model"),
+    ({"workers": {"split_model": " "}}, "workers.split_model"),
     ({"checks": {"round": {"targets": [{"name": "x"}]}}}, "checks.round.targets"),
     ({"checks": {"full": {"commands": [{"command": "x"}]}}}, "checks.full.commands"),
 ])

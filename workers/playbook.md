@@ -19,6 +19,7 @@ The task tool is {task_tool}. Every call to it passes `--by {by} --token {token}
 
 ## Work
 - Steps in order, one file per step, tests first: see each new test fail for the right reason before you write the code.
+- Every state under the brief's "States" works on your final commit and has its test. One you meet that the brief doesn't list: say so under Deviations, and block when it needs a decision.
 - Use the brief's domain words in code, tests and text.
 - Never edit, skip, delete or loosen a test, an assertion, an expected value or a threshold, and never swap a matcher
   for a weaker one. Never add a skip, focus or ignore marker (`.skip(`, `.only(`, `@Disabled`, `@pytest.mark.skip`, `@ts-ignore`, `eslint-disable`, `noqa`).

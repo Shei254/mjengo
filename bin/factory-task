@@ -10,7 +10,8 @@ A foreman:
                        put a task on the queue. Tasks of one job that allow the same path run in the order they were
                        added, whatever --after says. On a queued job, a task that touches a file another job holds
                        waits for that job (factory-job holds); the others can start at once. --no-install: no Verify
-                       command of the brief needs the project's packages, so the worker doesn't install them
+                       command of the brief needs the project's packages, so the worker doesn't install them. A brief
+                       without a `## States` section is refused, here and in rework
   wait --job J [--timeout S]       return when a task of J needs the foreman (done or blocked), or after S seconds (540)
   rework ID --reason R --notes FILE|- [--brief FILE|-] [--failure TEXT]
                        send a done or blocked task back; the same reason twice blocks it, a new --brief starts afresh

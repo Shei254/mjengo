@@ -9,7 +9,7 @@ import common
 import retro as R
 import taskqueue as Q
 from common import Refused
-from conftest import PLUGIN, git, spec_with
+from conftest import PLUGIN, STATES, git, spec_with
 from test_task_cli import BANNED
 
 # ---- the retro: which inputs it reads ----------------------------------------------------------------------------
@@ -40,7 +40,7 @@ def test_the_retro_reads_the_jobs_files_its_tasks_ledger_and_numbers_only(rp, tm
     write_job_files(rp, "001-a")
     write_job_files(rp, "002-b")
     cfg = common.load_config(rp.path)
-    brief = "do it\n"
+    brief = "do it\n\n## States\nNone: a brief of the tests.\n"
     mine = Q.add(rp.path, cfg, "001-a", "mine", "my task", brief, ["src/a.py"])
     other = Q.add(rp.path, cfg, "002-b", "other", "other task", brief, ["src/b.py"])
     c = Q.claim(rp.path, cfg, "w1")
@@ -69,8 +69,8 @@ def test_task_numbers_join_the_metrics_row_only_when_tasks_were_built(rp):
     rp.make_job("001-a", stage="build", worktree=False)
     rp.make_job("002-b", stage="merged", worktree=False, round=1, ended="2026-01-01T00:30:00Z")
     cfg = common.load_config(rp.path)
-    Q.add(rp.path, cfg, "001-a", "x", "x", "b\n", ["src/x.py"])
-    Q.add(rp.path, cfg, "001-a", "y", "y", "b\n", ["src/y.py"])
+    Q.add(rp.path, cfg, "001-a", "x", "x", STATES, ["src/x.py"])
+    Q.add(rp.path, cfg, "001-a", "y", "y", STATES, ["src/y.py"])
     c = Q.claim(rp.path, cfg, "w1")
     Q.finish(c["id"], c["token"], "done", "r\n")
     Q.merged(c["id"])

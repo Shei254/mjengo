@@ -42,6 +42,9 @@ The project's hot spots come first: `agent_notes.reviewer-security` in the confi
 matter most here (its access checks, its data isolation, how it stores personal data, how sign-in works). Check the
 change against each that it touches.
 
+`## Beyond the spec` in `build.md` lists what the build added that no requirement names: a table, a column, a stored value, an endpoint, a setting. Compare each entry with the
+project's decision records yourself, whatever the entry says of them. One that a record rules out, that the spec can be met without, or that isn't listed is a finding.
+
 Then the general list:
 
 - **Access control**: every new or changed endpoint, handler or query checks who the caller is and that they own what

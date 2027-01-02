@@ -67,7 +67,7 @@ DEFAULTS = {
         "full": {"timeout_minutes": 180, "parallel": False, "rerun": True, "commands": []},
     },
     "workers": {"sources": ["claude"], "lease_minutes": 20, "max_minutes": 60, "max_attempts": 3, "same_failure_limit": 2,
-                "fallback_minutes": 30, "default_slots": 4, "pause_minutes": 5},
+                "fallback_minutes": 30, "default_slots": 4, "pause_minutes": 5, "split_model": "opus"},
     "research": {"enabled": True},
     "retro": {"enabled": False, "window": 3},
     "companions": {"enabled": False},
@@ -230,6 +230,7 @@ def problems(cfg):
         low = 0 if key == "default_slots" else 1
         want(isinstance(w.get(key), int) and not isinstance(w.get(key), bool) and w[key] >= low,
              f"workers.{key} must be a whole number of at least {low}")
+    want(isinstance(w.get("split_model"), str) and w["split_model"].strip(), "workers.split_model must be a model name, such as \"opus\"")
     want(isinstance(cfg["research"], dict) and isinstance(cfg["research"].get("enabled"), bool),
          "research must be an object with enabled: true or false")
     r = cfg["retro"]

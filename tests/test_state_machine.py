@@ -101,7 +101,11 @@ def test_build_to_gate_needs_ready_status_a_clean_tree_and_a_pushed_head(sm, pro
     (d / "build.md").write_text("STATUS: BLOCKED\n")
     with pytest.raises(sm.common.Refused, match="STATUS: READY"):
         sm.advance(job, "gate")
-    (d / "build.md").write_text("STATUS: READY\n")
+    for text in ("STATUS: READY\n", "STATUS: READY\n\n## Beyond the spec\n\n## Log\nx\n"):
+        (d / "build.md").write_text(text)
+        with pytest.raises(sm.common.Refused, match="## Beyond the spec"):
+            sm.advance(job, "gate")
+    (d / "build.md").write_text("STATUS: READY\n\n## Beyond the spec\nNone.\n")
     with pytest.raises(sm.common.Refused, match="no commits"):
         sm.advance(job, "gate")
     commit(job["worktree"])
